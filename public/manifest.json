@@ -1,0 +1,21 @@
+{
+  "name": "Harder Everyday — 2027 Challenge",
+  "short_name": "Harder Everyday",
+  "description": "A playful shared fitness checklist for your 2027 friend-group challenge.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFF9EB",
+  "theme_color": "#FFD44D",
+  "categories": ["health", "fitness", "lifestyle"],
+  "icons": [
+    { "src": "/icons/icon-192.svg", "sizes": "192x192", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/icon-512.svg", "sizes": "512x512", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/maskable-512.svg", "sizes": "512x512", "type": "image/svg+xml", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Log today", "url": "/#today" },
+    { "name": "Friends", "url": "/#friends" }
+  ]
+}

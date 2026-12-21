@@ -1,0 +1,203 @@
+import { X } from 'lucide-react'
+import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react'
+
+import { cx } from '../lib/cx'
+
+export type Tone = 'mint' | 'coral' | 'amber' | 'sky' | 'sos' | 'slate' | 'sun' | 'violet'
+
+const PILL_TONES: Record<Tone, string> = {
+  mint: 'bg-mint-pop text-white border-white',
+  coral: 'bg-coral text-white border-white',
+  amber: 'bg-amber-pop text-amber-ink border-white',
+  sky: 'bg-sky-pop text-white border-white',
+  sos: 'bg-sos text-white border-white',
+  slate: 'bg-slate-400 text-white border-white',
+  sun: 'bg-sun text-ink border-white',
+  violet: 'bg-violet-400 text-white border-white',
+}
+
+export function Pill({ tone, children, className }: { tone: Tone; children: ReactNode; className?: string }) {
+  return (
+    <span
+      className={cx(
+        'inline-flex items-center gap-1 rounded-full border-2 px-2.5 py-0.5 font-display text-[11px] font-semibold tracking-wide whitespace-nowrap uppercase shadow-sm',
+        PILL_TONES[tone],
+        className,
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+const SOFT_TONES: Record<Tone, string> = {
+  mint: 'bg-mint-wash text-mint-deep border-mint-pop/40',
+  coral: 'bg-rose-50 text-rose-600 border-coral/40',
+  amber: 'bg-amber-wash text-amber-ink border-amber-pop/50',
+  sky: 'bg-sky-wash text-sky-ink border-sky-pop/40',
+  sos: 'bg-sos-wash text-sos-ink border-sos/50',
+  slate: 'bg-slate-100 text-slate-600 border-slate-300',
+  sun: 'bg-cream-deep text-ink border-line-strong',
+  violet: 'bg-violet-50 text-violet-700 border-violet-300',
+}
+
+export function Badge({ tone, icon, children, className }: { tone: Tone; icon?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <span className={cx('inline-flex items-center gap-1.5 rounded-xl border-2 px-2.5 py-1 text-xs font-bold', SOFT_TONES[tone], className)}>
+      {icon}
+      {children}
+    </span>
+  )
+}
+
+export function Notice({ tone, icon, title, children, className }: { tone: Tone; icon?: ReactNode; title?: ReactNode; children?: ReactNode; className?: string }) {
+  return (
+    <div className={cx('flex gap-3 rounded-2xl border-2 px-3.5 py-3 text-sm', SOFT_TONES[tone], className)}>
+      {icon && <div className="mt-0.5 shrink-0">{icon}</div>}
+      <div className="min-w-0 flex-1">
+        {title && <div className="font-display text-[15px] font-semibold">{title}</div>}
+        {children && <div className="font-semibold opacity-90">{children}</div>}
+      </div>
+    </div>
+  )
+}
+
+const BUTTON_TONES: Record<'coral' | 'mint' | 'sky' | 'amber' | 'white' | 'sos', string> = {
+  coral: 'bg-gradient-to-b from-coral to-tangerine text-white shadow-[0_5px_0_0_#e05a4a] border-white/70',
+  mint: 'bg-gradient-to-b from-mint-pop to-emerald-500 text-white shadow-[0_5px_0_0_#15803d] border-white/70',
+  sky: 'bg-gradient-to-b from-sky-pop to-blue-500 text-white shadow-[0_5px_0_0_#1d4ed8] border-white/70',
+  amber: 'bg-gradient-to-b from-sun to-amber-pop text-amber-ink shadow-[0_5px_0_0_#d99a0b] border-white/80',
+  white: 'bg-white text-ink shadow-[0_4px_0_0_var(--color-line-strong)] border-line',
+  sos: 'bg-gradient-to-b from-sos to-rose-500 text-white shadow-[0_5px_0_0_#be123c] border-white/70',
+}
+
+export function ChunkyButton({
+  tone = 'coral',
+  size = 'md',
+  className,
+  children,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: keyof typeof BUTTON_TONES; size?: 'sm' | 'md' | 'lg' }) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      className={cx(
+        'btn-press inline-flex items-center justify-center gap-2 rounded-2xl border-2 font-display font-semibold tracking-wide',
+        size === 'lg' && 'min-h-14 px-5 text-lg sm:text-xl',
+        size === 'md' && 'min-h-11 px-4 text-base',
+        size === 'sm' && 'min-h-9 px-3 text-sm',
+        BUTTON_TONES[tone],
+        className,
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+export function Toggle({
+  checked,
+  onChange,
+  label,
+  disabled,
+  tone = 'mint',
+}: {
+  checked: boolean
+  onChange: (next: boolean) => void
+  label: ReactNode
+  disabled?: boolean
+  tone?: 'mint' | 'sky'
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="group inline-flex items-center gap-2.5 text-left disabled:opacity-50"
+    >
+      <span
+        className={cx(
+          'relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border-2 transition-colors',
+          checked ? (tone === 'mint' ? 'border-mint-deep/30 bg-mint-pop' : 'border-sky-ink/20 bg-sky-pop') : 'border-line-strong bg-cream-deep',
+        )}
+      >
+        <span
+          className={cx(
+            'absolute top-0.5 grid size-6 place-items-center rounded-full bg-white text-[13px] shadow transition-transform',
+            checked ? 'translate-x-[26px]' : 'translate-x-0.5',
+          )}
+        >
+          {checked ? '✓' : ''}
+        </span>
+      </span>
+      <span className="font-display text-[15px] leading-tight font-semibold">{label}</span>
+    </button>
+  )
+}
+
+export function Checkbox({ checked, onChange, label, disabled }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cx(
+        'btn-press grid size-9 shrink-0 place-items-center rounded-xl border-2 transition-colors',
+        checked ? 'border-sky-ink/30 bg-sky-pop text-white shadow-[0_3px_0_0_#2f6fc0]' : 'border-line-strong bg-white shadow-[0_3px_0_0_var(--color-line)]',
+      )}
+    >
+      {checked && (
+        <svg viewBox="0 0 24 24" className="size-5 animate-pop" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </svg>
+      )}
+    </button>
+  )
+}
+
+export function SectionTitle({ icon, children, right, className }: { icon?: ReactNode; children: ReactNode; right?: ReactNode; className?: string }) {
+  return (
+    <div className={cx('flex items-center justify-between gap-2', className)}>
+      <h2 className="flex items-center gap-2 font-display text-lg font-semibold tracking-wide uppercase sm:text-xl">
+        {icon && <span className="text-xl">{icon}</span>}
+        {children}
+      </h2>
+      {right}
+    </div>
+  )
+}
+
+export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode }) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prev
+    }
+  }, [open, onClose])
+  if (!open) return null
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true">
+      <button type="button" aria-label="Close" className="absolute inset-0 bg-ink/35 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="card relative max-h-[88dvh] w-full max-w-lg animate-sheet overflow-y-auto rounded-b-none p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:rounded-b-[1.75rem]">
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <h3 className="font-display text-xl font-semibold">{title}</h3>
+          <button type="button" onClick={onClose} className="grid size-9 shrink-0 place-items-center rounded-full bg-cream-deep text-ink-soft" aria-label="Close">
+            <X className="size-5" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}

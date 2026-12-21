@@ -1,0 +1,29 @@
+import { cx } from '../lib/cx'
+import type { ToastMsg } from '../state/appContext'
+
+const TONES = {
+  success: 'bg-mint-pop text-white',
+  error: 'bg-sos text-white',
+  info: 'bg-white text-ink',
+  gold: 'bg-amber-pop text-amber-ink',
+}
+
+export function Toasts({ toasts, onDismiss }: { toasts: ToastMsg[]; onDismiss: (id: number) => void }) {
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-[max(env(safe-area-inset-top),0.75rem)] z-[60] flex flex-col items-center gap-2 px-3" aria-live="polite">
+      {toasts.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          onClick={() => onDismiss(t.id)}
+          className={cx(
+            'pointer-events-auto max-w-md animate-toast rounded-2xl border-[3px] border-white px-4 py-2.5 text-left font-display text-[15px] font-semibold shadow-[0_5px_0_0_rgba(43,35,64,0.15),0_14px_30px_-12px_rgba(43,35,64,0.4)]',
+            TONES[t.tone],
+          )}
+        >
+          {t.text}
+        </button>
+      ))}
+    </div>
+  )
+}
