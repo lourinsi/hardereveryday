@@ -23,7 +23,7 @@ export function BottomNav() {
     <div className="fixed inset-x-0 bottom-0 z-40 pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto max-w-2xl px-3">
         <div className="mx-auto w-fit rounded-t-2xl border-2 border-b-0 border-line bg-cream-deep px-4 py-1.5 font-display text-[13px] font-semibold tracking-wide whitespace-nowrap shadow-[0_-4px_12px_-8px_rgba(146,108,30,0.4)] sm:text-sm">
-          {preLaunch ? 'DAY 1 SKIPS' : 'MY SKIPS'}: {expiring} EXPIRING ⏳ • {banked} BANKED 🪙
+          {preLaunch ? 'DAY 1 SKIPS' : 'MY SKIPS'}: {expiring} EXPIRING ⏳ • {banked} RESERVED 🪙
         </div>
         <nav
           aria-label="Main"

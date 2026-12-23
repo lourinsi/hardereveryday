@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
-import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { cx } from '../lib/cx'
 
@@ -62,8 +63,9 @@ export function Notice({ tone, icon, title, children, className }: { tone: Tone;
   )
 }
 
-const BUTTON_TONES: Record<'coral' | 'mint' | 'sky' | 'amber' | 'white' | 'sos', string> = {
+const BUTTON_TONES: Record<'coral' | 'mint' | 'sky' | 'amber' | 'white' | 'sos' | 'violet', string> = {
   coral: 'bg-gradient-to-b from-coral to-tangerine text-white shadow-[0_5px_0_0_#e05a4a] border-white/70',
+  violet: 'bg-gradient-to-b from-violet-400 to-violet-500 text-white shadow-[0_5px_0_0_#6d28d9] border-white/70',
   mint: 'bg-gradient-to-b from-mint-pop to-emerald-500 text-white shadow-[0_5px_0_0_#15803d] border-white/70',
   sky: 'bg-gradient-to-b from-sky-pop to-blue-500 text-white shadow-[0_5px_0_0_#1d4ed8] border-white/70',
   amber: 'bg-gradient-to-b from-sun to-amber-pop text-amber-ink shadow-[0_5px_0_0_#d99a0b] border-white/80',
@@ -173,23 +175,61 @@ export function SectionTitle({ icon, children, right, className }: { icon?: Reac
   )
 }
 
-export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode }) {
+/** Open sheets, innermost last: Escape closes only the top one, and the page stays locked until the last one closes. */
+const openSheets: symbol[] = []
+let pageOverflow = ''
+
+/**
+ * Bottom sheet (a centered dialog from `sm` up). Portalled to <body>, so a sheet opened from inside
+ * another sheet (whose slide-in transform would otherwise trap and clip it) still covers the screen.
+ */
+export function Sheet({
+  open,
+  onClose,
+  title,
+  children,
+  className,
+}: {
+  open: boolean
+  onClose: () => void
+  title: ReactNode
+  children: ReactNode
+  className?: string
+}) {
+  // Latest onClose without re-running the effect below: callers pass inline arrows, and re-running
+  // would re-stack this sheet above one opened from inside it.
+  const closeRef = useRef(onClose)
+  useEffect(() => {
+    closeRef.current = onClose
+  })
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const id = Symbol('sheet')
+    if (openSheets.length === 0) {
+      pageOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+    }
+    openSheets.push(id)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && openSheets[openSheets.length - 1] === id) closeRef.current()
+    }
     window.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
+      openSheets.splice(openSheets.indexOf(id), 1)
+      if (openSheets.length === 0) document.body.style.overflow = pageOverflow
     }
-  }, [open, onClose])
+  }, [open])
   if (!open) return null
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true">
       <button type="button" aria-label="Close" className="absolute inset-0 bg-ink/35 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="card relative max-h-[88dvh] w-full max-w-lg animate-sheet overflow-y-auto rounded-b-none p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:rounded-b-[1.75rem]">
+      <div
+        className={cx(
+          'card relative max-h-[88dvh] w-full max-w-lg animate-sheet overflow-y-auto rounded-b-none p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:rounded-b-[1.75rem]',
+          className,
+        )}
+      >
         <div className="mb-4 flex items-start justify-between gap-3">
           <h3 className="font-display text-xl font-semibold">{title}</h3>
           <button type="button" onClick={onClose} className="grid size-9 shrink-0 place-items-center rounded-full bg-cream-deep text-ink-soft" aria-label="Close">
@@ -198,6 +238,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

@@ -4,12 +4,21 @@ import { cx } from '../lib/cx'
 import { useApp } from '../state/appContext'
 import { ChunkyButton, Notice } from './ui'
 
+function presetTone(iso: E.ISODate, active: boolean) {
+  if (active) return 'border-violet-400 bg-violet-100 text-violet-900'
+  const info = E.getDayInfo(iso)
+  if (info.isSpecialEvent) return 'border-violet-200 bg-violet-50 text-ink'
+  if (info.isBoss) return 'border-amber-pop/60 bg-amber-wash text-ink'
+  if (info.isUnlockDay) return 'border-amber-pop/40 bg-white text-ink'
+  return info.dayType === 'STRENGTH' ? 'border-sky-pop/40 bg-white text-ink' : 'border-mint-pop/50 bg-white text-ink'
+}
+
 /** Dev "time machine": jump the whole app to any 2027 date to test every rule today. */
 export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
   const { previewDate, setPreviewDate, realToday, today, demo, run, notify } = useApp()
   const jump = (d: E.ISODate | null) => {
     if (d && demo && d < demo.getToday()) {
-      notify('Jumped back in time — later demo days keep their data. Use “Reset demo” for a clean timeline.', 'info')
+      notify('Jumped back in time — later demo days keep their data. Use “Reset Demo Data” for a clean timeline.', 'info')
     }
     setPreviewDate(d)
     onDone?.()
@@ -23,23 +32,34 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
         {previewDate && <span className="ml-1 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-extrabold text-violet-700">PREVIEW</span>}
       </p>
 
-      <div className="flex flex-wrap gap-2">
-        {E.PREVIEW_PRESETS.map((p) => (
-          <button
-            key={p.date}
-            type="button"
-            onClick={() => jump(p.date)}
-            className={cx(
-              'btn-press rounded-full border-2 px-3 py-1.5 text-sm font-extrabold shadow-[0_3px_0_0_var(--color-line)]',
-              previewDate === p.date ? 'border-violet-300 bg-violet-100 text-violet-800' : 'border-line-strong bg-white text-ink',
-            )}
-          >
-            {p.label}
-          </button>
-        ))}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {E.PREVIEW_PRESETS.map((p) => {
+          const info = E.getDayInfo(p.date)
+          const active = previewDate === p.date
+          return (
+            <button
+              key={p.date}
+              type="button"
+              onClick={() => jump(p.date)}
+              aria-pressed={active}
+              className={cx('btn-press rounded-2xl border-2 px-2.5 py-2 text-left shadow-[0_3px_0_0_var(--color-line)]', presetTone(p.date, active))}
+            >
+              <span className="flex items-baseline justify-between gap-1">
+                <span className="font-display text-[15px] font-semibold whitespace-nowrap">
+                  {E.WEEKDAY_SHORT[info.weekday]} {E.formatShortDate(p.date)}
+                </span>
+                <span className="text-[10px] font-extrabold whitespace-nowrap text-ink-soft uppercase">D{info.dayOfYear}</span>
+              </span>
+              <span className="block text-[11px] font-extrabold tracking-wide text-ink-soft uppercase">{p.tag}</span>
+              <span className="block text-xs font-bold">
+                {info.dayType === 'STRENGTH' ? '💪' : '🏃'} {E.previewHint(p.date)}
+              </span>
+            </button>
+          )
+        })}
       </div>
 
-      <label className="flex items-center gap-2 text-sm font-bold">
+      <label className="flex flex-wrap items-center gap-2 text-sm font-bold">
         <FlaskConical className="size-4 text-violet-500" />
         Any 2027 date:
         <input
@@ -61,7 +81,7 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
           <div className="font-display font-semibold text-violet-800">Demo test controls</div>
           <p className="text-xs font-semibold text-violet-700">
             Days you jump over are auto-cleared for you (⏩ autopilot). A day you leave PENDING is closed at “midnight” when you jump
-            past it: auto-skip if you can afford it, otherwise MISSED → eliminated.
+            past it: finished if you already logged enough, else auto-skip if you can afford it, otherwise MISSED → eliminated.
           </p>
           <div className="flex flex-wrap gap-2">
             <ChunkyButton
@@ -79,13 +99,13 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
               size="sm"
               tone="white"
               onClick={() => {
-                if (window.confirm('Reset all demo data (your logs, friends, skips)?')) {
+                if (window.confirm('Reset Demo Data? Your logs, the 4 sample friends and every skip start fresh.')) {
                   demo.reset()
                   notify('Demo data reset ✨', 'success')
                 }
               }}
             >
-              <RotateCcw className="size-4" /> Reset demo
+              <RotateCcw className="size-4" /> Reset Demo Data
             </ChunkyButton>
           </div>
         </div>

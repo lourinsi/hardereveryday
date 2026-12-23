@@ -1,16 +1,10 @@
-import { Cloud, Download, LogOut, Plug, ShieldCheck, Smartphone } from 'lucide-react'
+import { Cloud, Download, LogOut, RotateCcw, ShieldCheck, Smartphone } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
-import {
-  clearDeviceSupabaseConfig,
-  isSupabaseConfigured,
-  looksLikeSupabaseConfig,
-  saveDeviceSupabaseConfig,
-  setForceDemo,
-  supabaseConfig,
-} from '../lib/supabase'
+import { clearDeviceSupabaseConfig, isSupabaseConfigured, setForceDemo, supabaseConfig } from '../lib/supabase'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
+import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
 import { ChunkyButton, Notice, SectionTitle } from './ui'
 
 const EMOJIS = ['🐶', '🦁', '🦊', '🐼', '🐨', '🐯', '🐸', '🐵', '🐰', '🐻', '🐧', '🦄', '🐙', '🐢', '🦖', '🐱']
@@ -80,32 +74,14 @@ function GroupAdmin() {
   )
 }
 
-function ConnectSupabase() {
-  const [url, setUrl] = useState(supabaseConfig.source === 'device' ? supabaseConfig.url : '')
-  const [key, setKey] = useState('')
-  const valid = looksLikeSupabaseConfig(url.trim(), key.trim())
-  return (
-    <form
-      className="space-y-2"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!valid) return
-        saveDeviceSupabaseConfig(url, key)
-        window.location.reload()
-      }}
-    >
-      <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://YOUR-PROJECT.supabase.co" className="w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2 text-sm font-semibold" aria-label="Supabase URL" />
-      <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="anon / publishable key" className="w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2 text-sm font-semibold" aria-label="Supabase anon key" />
-      <ChunkyButton type="submit" tone="sky" size="sm" disabled={!valid}>
-        <Plug className="size-4" /> Connect &amp; reload
-      </ChunkyButton>
-      <p className="text-xs font-semibold text-ink-soft">Saved on this device only. Prefer .env.local (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) for the group build.</p>
-    </form>
-  )
-}
-
 export function SettingsPanel() {
-  const { backend, demo, snapshot, today, realToday, run } = useApp()
+  const { backend, demo, snapshot, today, realToday, run, notify } = useApp()
+  const resetDemo = () => {
+    if (!demo) return
+    if (!window.confirm('Reset Demo Data? Your logs, the 4 sample friends (Leo, Mark, Dave, Sam) and every skip start fresh.')) return
+    demo.reset()
+    notify('Demo data reset ✨ Fresh group, fresh skips.', 'success')
+  }
   const exportBackup = () => {
     const payload = {
       app: 'harder-everyday',
@@ -133,7 +109,8 @@ export function SettingsPanel() {
         <SectionTitle icon="⚙️">Data &amp; mode</SectionTitle>
         {backend.mode === 'demo' ? (
           <Notice tone="violet" icon={<Smartphone className="size-5" />} title="Local Demo Mode">
-            Everything lives in this browser (localStorage) with 4 sample friends. Connect Supabase to play for real with your group.
+            Everything lives in this browser (localStorage) with 4 sample friends — Leo, Mark, Dave &amp; Sam. Connect Supabase to play for
+            real with your group.
           </Notice>
         ) : (
           <Notice tone="sky" icon={<Cloud className="size-5" />} title="Live · Supabase">
@@ -141,6 +118,11 @@ export function SettingsPanel() {
           </Notice>
         )}
         <div className="flex flex-wrap gap-2">
+          {demo && (
+            <ChunkyButton tone="white" size="sm" onClick={resetDemo}>
+              <RotateCcw className="size-4" /> Reset Demo Data
+            </ChunkyButton>
+          )}
           <ChunkyButton tone="amber" size="sm" onClick={exportBackup}>
             <Download className="size-4" /> Export JSON backup
           </ChunkyButton>
@@ -187,10 +169,14 @@ export function SettingsPanel() {
           )}
         </div>
         {backend.mode === 'demo' && supabaseConfig.source === 'none' && (
-          <details className="rounded-2xl border-2 border-dashed border-line-strong p-3">
-            <summary className="font-display font-semibold">Connect Supabase later…</summary>
-            <div className="pt-3">
-              <ConnectSupabase />
+          <details id="connect-supabase" className="rounded-2xl border-2 border-dashed border-line-strong p-3">
+            <summary className="cursor-pointer font-display font-semibold">Connect Supabase — setup steps</summary>
+            <div className="space-y-4 pt-3">
+              <SupabaseSetupSteps />
+              <div className="rounded-2xl bg-cream-deep/60 p-3">
+                <div className="mb-2 font-display text-sm font-semibold">No terminal handy? Connect just this device:</div>
+                <ConnectSupabaseForm />
+              </div>
             </div>
           </details>
         )}

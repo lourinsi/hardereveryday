@@ -1,4 +1,5 @@
 import type {
+  DayMode,
   DayType,
   ISODate,
   LogStatus,
@@ -9,7 +10,7 @@ import type {
   WorkoutValues,
 } from './harderEveryday'
 
-/** Row shapes mirror supabase/schema.sql exactly (snake_case). */
+/** Row shapes mirror supabase/schema.sql exactly (snake_case). Reserved skips are stored as "banked". */
 export interface Profile {
   id: string
   display_name: string
@@ -20,7 +21,6 @@ export interface Profile {
   eliminated_date: ISODate | null
   eliminated_reason: string | null
   banked_skips: number
-  sept_gift_claimed: boolean
   created_at: string
 }
 
@@ -35,9 +35,13 @@ export interface MonthlyWallet {
 export interface DailyLog {
   user_id: string
   log_date: ISODate
+  /** True DOY parity of the date (never changes with the mode). */
   day_type: DayType
-  base_target: number
-  cardio_target_tenths: number
+  mode: DayMode
+  /** Targets of the chosen mode (computed server-side from the date): push-ups, else 0. */
+  target_pushups: number
+  /** Targets of the chosen mode: tenths of a km, else 0. */
+  target_tenths: number
   status: LogStatus
   skip_planned: boolean
   pullups: number
@@ -45,12 +49,13 @@ export interface DailyLog {
   squats: number
   distance_km: number
   plank_seconds: number
+  jumps: number
   video_posted: boolean
   note: string | null
   missed_video_reason: string | null
   expiring_skips_used: number
   banked_skips_used: number
-  farm_awarded: boolean
+  /** Load already committed to carrying friends (Save a Friend). */
   rescue_carry_units: number
   finished_at: string | null
   updated_at: string
@@ -97,6 +102,8 @@ export interface Snapshot {
 
 export interface LogWorkoutInput {
   date: ISODate
+  /** REGULAR, or SPECIAL_EVENT on Days 100/200/300. */
+  mode: DayMode
   values: WorkoutValues
   videoPosted?: boolean
   note?: string | null
@@ -105,7 +112,8 @@ export interface LogWorkoutInput {
 
 export interface ActionResult {
   status?: LogStatus
-  farmed?: boolean
+  /** Reserved skips granted by a Special Event (+3). */
+  specialBonus?: number
   message?: string
 }
 

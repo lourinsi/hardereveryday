@@ -1,18 +1,18 @@
 import { CalendarDays, FlaskConical } from 'lucide-react'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, myOpenClaims, nameOf, reservedUnitsOf } from '../lib/selectors'
+import { findLogIn } from '../lib/selectors'
 import { useApp } from '../state/appContext'
-import { MyDayBanner, SkipCard, VideoReasonCard } from './DayStatus'
+import { DayPlanner } from './DayPlanner'
+import { VideoReasonCard } from './DayStatus'
 import { FriendsStrip } from './FriendsStrip'
 import { Mascot } from './Mascot'
 import { RescueBoard } from './RescueBoard'
-import { WorkoutLogger } from './WorkoutLogger'
 import { ChunkyButton, Notice } from './ui'
 
 function LaunchHero() {
   const { nowMs, setPreviewDate, setTab } = useApp()
   const t = E.splitDuration(E.msUntilLaunch(nowMs))
-  const totals = E.yearTotals()
+  const { regular } = E.yearTotals()
   const cells: [number, string][] = [
     [t.days, 'days'],
     [t.hours, 'hrs'],
@@ -33,7 +33,11 @@ function LaunchHero() {
         ))}
       </div>
       <p className="mt-4 text-sm font-bold">
-        Jan 1: 15 push-ups → Dec 31: 100 · {totals.pushups.toLocaleString()} push-ups &amp; {(totals.cardioTenths / 10).toFixed(1)} km in total
+        Jan 1: 1 push-up → Dec 31: 365 push-ups · {E.formatCount(regular.pushups)} push-ups &amp;{' '}
+        {E.formatKm(regular.cardioTenths)} in total
+      </p>
+      <p className="mt-1 text-xs font-bold text-ink-soft">
+        Odd days 💪 strength · even days 🏃 cardio · last 2 days of every month are 🔒 Boss Days · Days 100 / 200 / 300 are ⭐ Special Events
       </p>
       <div className="mt-4 flex flex-col justify-center gap-2 sm:flex-row">
         <ChunkyButton tone="coral" onClick={() => setPreviewDate('2027-01-01')}>
@@ -48,27 +52,18 @@ function LaunchHero() {
 }
 
 export function TodayTab() {
-  const { snapshot, me, today, realToday, previewDate, selectedDate, canLog } = useApp()
-  const info = E.getDayInfo(selectedDate)
-  const log = findLogIn(snapshot, me.id, selectedDate)
-  const editable =
-    me.status === 'ACTIVE' && E.isInChallenge(selectedDate) && selectedDate >= today && selectedDate >= realToday
-  const canFinish = canLog(selectedDate)
+  const { snapshot, me, today, previewDate, selectedDate } = useApp()
   const preLaunch = today < E.CHALLENGE_START
-  const claims = myOpenClaims(snapshot, me.id, selectedDate)
-  const reserved = reservedUnitsOf(snapshot, me.id, selectedDate)
-  const showLogger = !log || log.status === 'PENDING' || E.isWorkoutDone(log.status)
   const yesterday = E.addDays(today, -1)
   const yLog = selectedDate === today && E.isInChallenge(yesterday) ? findLogIn(snapshot, me.id, yesterday) : undefined
   const yNeedsReason =
     !!yLog && E.videoNeedsReason({ date: yesterday, today, status: yLog.status, videoPosted: yLog.video_posted, reason: yLog.missed_video_reason })
-  const pastNoVideo = !!log && selectedDate < today && E.isSettledStatus(log.status) && !log.video_posted
 
   return (
     <div className="space-y-6">
       {preLaunch && !previewDate && <LaunchHero />}
 
-      {selectedDate > realToday && (
+      {selectedDate > today && E.isInChallenge(today) && (
         <Notice tone="sky" icon={<span className="text-xl">🔭</span>} title={`Plan for ${E.formatWeekdayDate(selectedDate)}`}>
           Plan exercises and schedule a skip now. Finishing and video check-in open on the day itself.
         </Notice>
@@ -79,28 +74,14 @@ export function TodayTab() {
         </Notice>
       )}
       {preLaunch && previewDate === null && (
-        <Notice tone="amber" icon={<span className="text-xl">👀</span>} title="Day 1 preview">
-          Here&apos;s what January 1 looks like — plan with the exercise checkboxes now; finishing and video check-in open on January 1.
+        <Notice tone="amber" icon={<span className="text-xl">👀</span>} title={`${E.formatWeekdayDate(selectedDate)} preview`}>
+          Plan with the exercise checkboxes now — finishing and video check-in open on the day itself. Want to test everything today? Tap
+          <b> Preview date</b> (top right).
         </Notice>
       )}
 
       {yNeedsReason && yLog && <VideoReasonCard log={yLog} />}
-      <MyDayBanner date={selectedDate} log={log} />
-      {pastNoVideo && log && <VideoReasonCard log={log} />}
-
-      {showLogger && (
-        <WorkoutLogger
-          key={`${selectedDate}|${editable}`}
-          info={info}
-          log={log}
-          reservedUnits={reserved}
-          carryNames={claims.map((r) => nameOf(snapshot, r.target_user_id))}
-          editable={editable}
-          canFinish={canFinish}
-        />
-      )}
-
-      {editable && (!log || log.status === 'PENDING') && <SkipCard date={selectedDate} />}
+      <DayPlanner date={selectedDate} />
 
       <RescueBoard date={selectedDate} onlyMine />
 

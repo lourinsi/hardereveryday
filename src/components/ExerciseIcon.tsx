@@ -56,6 +56,18 @@ export function ExerciseIcon({ kind, className }: { kind: ExerciseKey; className
           <path d="M6 30h8M3 38h8M8 46h6" stroke="#BAE6FD" strokeWidth="3" strokeLinecap="round" />
         </g>
       )}
+      {kind === 'jumps' && (
+        <g>
+          <path d="M18 13C3 36 8 57 32 56.5S61 36 46 13" stroke="#FB7185" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+          <circle cx="32" cy="13" r="7" fill={SKIN} stroke={INK} strokeWidth="2.5" />
+          <path d="M29.5 13h.01M34.5 13h.01" {...common} strokeWidth="2.5" />
+          <path d="M32 22v10" stroke={SHIRT} strokeWidth="11" strokeLinecap="round" />
+          <path d="M28 23l-10-10M36 23l10-10" {...common} />
+          <path d="M32 35v2" stroke={SHORTS} strokeWidth="11" strokeLinecap="round" />
+          <path d="M29 40l-7 12M35 40l7 12" {...common} />
+          <path d="M7 8l3 3M57 8l-3 3M5 18h4M55 18h4" stroke="#BAE6FD" strokeWidth="2.5" strokeLinecap="round" />
+        </g>
+      )}
       {kind === 'plankSeconds' && (
         <g>
           <path d="M16 42l30-4" stroke={SHIRT} strokeWidth="9" strokeLinecap="round" />

@@ -1,35 +1,24 @@
 import { cx } from '../lib/cx'
 
-/**
- * Star progress bar. `percent` may exceed 100: the track stretches to 200%
- * when `max` is 200 (Double Load). Stars light up as the fill passes them.
- */
-export function StarProgress({ percent, max = 100, stars = 15 }: { percent: number; max?: 100 | 200; stars?: number }) {
-  const clamped = Math.max(0, Math.min(percent, max))
-  const fill = (clamped / max) * 100
+/** Star progress bar for the day's mission: stars light up as the fill passes them, and the bar stops at 100%. */
+export function StarProgress({ percent, stars = 15 }: { percent: number; stars?: number }) {
+  const fill = Math.max(0, Math.min(percent, 100))
   const cleared = percent >= 100
-  const doubled = percent >= 200
   return (
     <div className="relative pr-12">
       <div
         className="relative h-7 overflow-hidden rounded-full border-[3px] border-white bg-white/70 shadow-[inset_0_2px_4px_rgba(29,79,145,0.18)]"
         role="progressbar"
         aria-valuemin={0}
-        aria-valuemax={max}
-        aria-valuenow={Math.round(clamped)}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(fill)}
       >
         <div
-          className={cx(
-            'absolute inset-y-0 left-0 rounded-full transition-[width] duration-500 ease-out',
-            doubled
-              ? 'bg-gradient-to-r from-sky-pop via-mint-pop to-amber-pop'
-              : 'bg-gradient-to-r from-sky-pop via-sky-400 to-mint-pop',
-          )}
+          className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-sky-pop via-sky-400 to-mint-pop transition-[width] duration-500 ease-out"
           style={{ width: `${fill}%` }}
         >
           <div className="shine absolute inset-0 rounded-full" />
         </div>
-        {max === 200 && <div className="absolute inset-y-0 left-1/2 w-0.5 bg-white/90" aria-hidden="true" />}
         <div className="absolute inset-0 flex items-center justify-around px-2" aria-hidden="true">
           {Array.from({ length: stars }, (_, i) => {
             const at = ((i + 0.5) / stars) * 100
@@ -59,25 +48,9 @@ export function StarProgress({ percent, max = 100, stars = 15 }: { percent: numb
           <path d="M32 3l8.5 17.4 19.2 2.8-13.9 13.5 3.3 19.1L32 46.8 14.9 55.8l3.3-19.1L4.3 23.2l19.2-2.8z" fill="#FBBF24" stroke="#fff" strokeWidth="3.5" strokeLinejoin="round" />
         </svg>
         <span className="relative mt-1 font-display text-[9px] leading-[1.05] font-bold text-amber-ink">
-          {doubled ? (
-            <>
-              2×
-              <br />
-              FARM!
-            </>
-          ) : cleared ? (
-            <>
-              GOAL
-              <br />
-              MET!
-            </>
-          ) : (
-            <>
-              GOAL
-              <br />
-              {Math.floor(percent)}%
-            </>
-          )}
+          GOAL
+          <br />
+          {cleared ? 'MET!' : `${Math.floor(percent)}%`}
         </span>
       </div>
     </div>

@@ -1,54 +1,150 @@
-import { Lock } from 'lucide-react'
-import * as E from '../lib/harderEveryday'
+import { Lock, Sparkles, Unlock } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { cx } from '../lib/cx'
+import * as E from '../lib/harderEveryday'
+import type { MissionPath } from './missionPath'
 import { StarProgress } from './StarProgress'
 import { Badge } from './ui'
 
-export function MissionCard({
+/** Chunky Regular-vs-Special switcher shown at the top of the mission card on Days 100 / 200 / 300. */
+export function PathSwitcher({
   info,
-  units,
-  carryUnits,
-  doubleLoad,
-  carryNames,
+  path,
+  onChange,
+  disabled,
+  specialBlocked,
+  note,
 }: {
   info: E.DayInfo
+  path: MissionPath
+  onChange: (p: MissionPath) => void
+  disabled?: boolean
+  /** Why the Special Event can't be picked right now (e.g. carrying a friend). */
+  specialBlocked?: string
+  note?: ReactNode
+}) {
+  const regular = E.missionFor(info.date)
+  const options: { id: MissionPath; title: string; sub: string; special: boolean }[] = [
+    { id: 'REGULAR', title: `Regular Cardio (${E.targetText(regular.family, regular.target)})`, sub: 'Survive the day · 0 skips earned', special: false },
+    { id: 'SPECIAL', title: `Special Event: ${E.formatCount(info.specialPushups)} Push-ups`, sub: '+3 Reserved Skips!', special: true },
+  ]
+  if (E.SPECIAL_EVENT_ALLOW_CARDIO_ALT) {
+    options.push({ id: 'SPECIAL_CARDIO', title: `Special Event: ${E.formatKm(info.dayOfYear)}`, sub: '+3 Reserved Skips!', special: true })
+  }
+  return (
+    <div className="relative mb-4 space-y-2">
+      <div role="radiogroup" aria-label="Choose today's path" className={cx('grid gap-2', options.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+        {options.map((o) => {
+          const active = path === o.id
+          const blocked = o.special && !!specialBlocked
+          return (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={disabled || blocked}
+              onClick={() => onChange(o.id)}
+              title={blocked ? specialBlocked : undefined}
+              className={cx(
+                'btn-press rounded-2xl border-[3px] px-3 py-2.5 text-left transition-colors',
+                active && o.special && 'border-white bg-gradient-to-br from-violet-400 to-violet-500 text-white shadow-[0_5px_0_0_#7c3aed]',
+                active && !o.special && 'border-white bg-gradient-to-br from-mint-pop to-emerald-500 text-white shadow-[0_5px_0_0_#15803d]',
+                !active && o.special && 'border-violet-200 bg-violet-50 text-violet-800 shadow-[0_4px_0_0_#ddd6fe]',
+                !active && !o.special && 'border-white bg-white/80 text-ink shadow-[0_4px_0_0_#bfdbfe]',
+              )}
+            >
+              <div className="flex items-center gap-1.5 font-display text-[15px] leading-tight font-semibold sm:text-base">
+                <span aria-hidden="true">{o.special ? '⭐' : '🏃'}</span>
+                {o.title}
+              </div>
+              <div className={cx('mt-0.5 text-xs font-extrabold', active ? 'text-white/90' : o.special ? 'text-violet-600' : 'text-ink-soft')}>
+                {o.sub}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+      <p className="text-center text-xs font-bold text-sky-ink/80">
+        {specialBlocked ?? note ?? '…or rest with 1 skip below. Your pick locks when you mark the day done.'}
+      </p>
+    </div>
+  )
+}
+
+/** Violet/gold ribbon for Days 100 / 200 / 300. */
+export function SpecialEventRibbon({ info }: { info: E.DayInfo }) {
+  return (
+    <div className="relative -mx-4 -mt-4 mb-4 flex items-center justify-center gap-2 bg-gradient-to-r from-violet-500 via-violet-400 to-violet-500 px-4 py-2 text-center font-display text-base font-bold tracking-wide text-white sm:-mx-5 sm:-mt-5 sm:text-lg">
+      <span className="text-amber-300" aria-hidden="true">★</span>
+      DAY {info.dayOfYear} SPECIAL EVENT
+      <span className="text-amber-300" aria-hidden="true">★</span>
+    </div>
+  )
+}
+
+export function MissionCard({
+  info,
+  mission,
+  units,
+  carryUnits,
+  carryNames,
+  isToday,
+  switcher,
+}: {
+  info: E.DayInfo
+  mission: E.Mission
   units: number
   carryUnits: number
-  doubleLoad: boolean
   carryNames: string[]
+  isToday: boolean
+  switcher?: ReactNode
 }) {
-  const strength = info.dayType === 'STRENGTH'
-  const own = info.requiredUnits
+  const strength = mission.family === 'STRENGTH'
+  const special = mission.mode === 'SPECIAL_EVENT'
+  const own = mission.requiredUnits
   const ownUnits = Math.max(0, units - carryUnits)
   const percent = own > 0 ? (ownUnits * 100) / own : 0
-  const multiplier = doubleLoad ? 2 : 1
-  const goal = own * multiplier + carryUnits
-  const amount = (u: number) => (strength ? E.formatPoints(u) : (u / 60).toFixed(1))
+  const goal = own + carryUnits
+  const amount = (u: number) => (strength ? E.formatPoints(u) : E.formatKmUnits(u))
   const unitWord = strength ? 'POINTS' : 'KM'
-  const status = percent >= 200 ? '2× FARM LOAD!' : percent >= 100 ? 'CLEARED!' : 'TO GO'
+  const status = percent >= 100 ? (special ? 'SPECIAL CLEARED!' : 'CLEARED!') : 'TO GO'
   return (
-    <section className="relative overflow-hidden rounded-[1.75rem] border-[3px] border-white bg-gradient-to-b from-sky-wash to-sky-soft p-4 shadow-[0_5px_0_0_#93c5fd,0_18px_30px_-20px_rgba(29,79,145,0.6)] sm:p-5">
+    <section
+      className={cx(
+        'relative overflow-hidden rounded-[1.75rem] border-[3px] bg-gradient-to-b from-sky-wash to-sky-soft p-4 sm:p-5',
+        special
+          ? 'border-violet-300 shadow-[0_5px_0_0_#a78bfa,0_18px_30px_-20px_rgba(91,33,182,0.55)]'
+          : 'border-white shadow-[0_5px_0_0_#93c5fd,0_18px_30px_-20px_rgba(29,79,145,0.6)]',
+      )}
+    >
+      {info.isSpecialEvent && <SpecialEventRibbon info={info} />}
       <div className="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full bg-white/40" />
+      {switcher}
       <h2 className="relative text-center font-display text-[22px] leading-tight font-bold tracking-wide text-sky-ink sm:text-[26px]">
-        <span className="mr-1">🏆</span>
-        <span className="sticker text-sky-pop">TODAY&apos;S MISSION:</span>{' '}
-        <span className="sticker block text-amber-pop min-[480px]:inline">{E.missionHeadline(info)}</span>
+        <span className="mr-1">{special ? '🌟' : '🏆'}</span>
+        <span className="sticker text-sky-pop">{isToday ? "TODAY'S MISSION:" : `${E.formatShortDate(info.date).toUpperCase()} MISSION:`}</span>{' '}
+        <span className={cx('sticker block min-[480px]:inline', special ? 'text-violet-500' : 'text-amber-pop')}>
+          {E.missionHeadline(mission)}
+        </span>
       </h2>
       <p className="relative mt-1 text-center text-[15px] font-semibold text-ink">
         Mix &amp; match exercises to reach{' '}
         <b className="font-extrabold">
-          {strength ? `${info.base * multiplier} points` : `${E.formatKm(info.cardioTargetTenths * multiplier)}`}
+          {strength ? `${E.formatCount(mission.target)} points` : E.formatKm(mission.target)}
         </b>
-        {doubleLoad && ' (2× Double Load)'}!
+        !
       </p>
       <p className="relative text-center text-[13px] font-semibold text-ink-soft">
-        {strength ? '(1 Pull-up = 4 pts, 1 Push-up = 1 pt, 1 Squat = 0.5 pt)' : '(1 km run/walk = 1 min plank · 0.1 km = 6 sec)'}
+        {strength
+          ? '(1 Pull-up = 4 pts · 1 Push-up = 1 pt · 1 Squat = 0.5 pt)'
+          : '(1 km run/walk = 1:30 plank = 200 jumps · 0.1 km = 9 sec = 20 jumps)'}
       </p>
       <p className="relative mb-3 text-center text-xs font-bold text-sky-ink/80">
-        Solo options: {E.missionEquivalents(info, multiplier).join(' · ')}
+        Solo options: {E.missionEquivalents(mission).join(' · ')}
       </p>
       <div className="relative">
-        <StarProgress percent={percent} max={doubleLoad || percent >= 200 ? 200 : 100} />
+        <StarProgress percent={percent} />
       </div>
       <p className="relative mt-2 text-center font-display text-lg font-semibold tracking-wide text-ink tabular-nums">
         {amount(units)} / {amount(goal)} {unitWord}{' '}
@@ -58,17 +154,26 @@ export function MissionCard({
       </p>
       {carryUnits > 0 && (
         <p className="relative mt-1 text-center text-sm font-bold text-violet-700">
-          🤝 Includes carrying {carryNames.join(' & ')}: +{strength ? `${E.formatPoints(carryUnits)} pts` : E.formatKm(carryUnits / 6)}
+          🤝 Includes carrying {carryNames.join(' & ')}: +{E.formatUnits(mission.family, carryUnits)}
         </p>
       )}
       <div className="relative mt-3 flex flex-wrap justify-center gap-2">
-        {info.isLocked && (
+        {info.isBoss && (
           <Badge tone="amber" icon={<Lock className="size-3.5" />}>
-            Month-end lock · skipping costs 2
+            Month-End Boss Day · target = Day {info.doyOfMonthEnd} · resting costs {E.BOSS_SKIP_COST} skips
           </Badge>
         )}
-        {info.isUnlockDay && <Badge tone="amber">🎉 May 1 unlock: Double Load &amp; Save a Friend!</Badge>}
-        {info.isSeptGiftDay && <Badge tone="mint">🎁 Sept 1 midway gift: +3 banked skips</Badge>}
+        {special && (
+          <Badge tone="violet" icon={<Sparkles className="size-3.5" />}>
+            Clearing it pays a flat +3 reserved skips
+          </Badge>
+        )}
+        {info.isUnlockDay && (
+          <Badge tone="amber" icon={<Unlock className="size-3.5" />}>
+            May 1 unlock: Save a Friend!
+          </Badge>
+        )}
+        {info.isSeptGiftDay && <Badge tone="mint">🎁 Sept 1 gift: +3 reserved skips</Badge>}
       </div>
     </section>
   )

@@ -138,14 +138,22 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
 
   const me = snapshot?.profiles.find((p) => p.id === snapshot.meId) ?? null
 
+  // The server accepts the effective date when it is the real Manila date, or while its
+  // preview window is open (demo: always; Supabase: before launch or app_config.preview_mode).
+  const serverAccepts = useCallback(
+    (date: E.ISODate, allowLater: boolean) =>
+      !!snapshot?.previewWindowOpen || date === realToday || (allowLater && date > realToday),
+    [snapshot, realToday],
+  )
   const canLog = useCallback(
     (date: E.ISODate) =>
-      !!snapshot &&
-      me?.status === 'ACTIVE' &&
-      date === today &&
-      date === realToday &&
-      E.isInChallenge(date),
-    [snapshot, me, today, realToday],
+      !!snapshot && me?.status === 'ACTIVE' && E.isInChallenge(date) && date === today && serverAccepts(date, false),
+    [snapshot, me, today, serverAccepts],
+  )
+  const canPlan = useCallback(
+    (date: E.ISODate) =>
+      !!snapshot && me?.status === 'ACTIVE' && E.isInChallenge(date) && date >= today && serverAccepts(date, true),
+    [snapshot, me, today, serverAccepts],
   )
 
   const value = useMemo<AppState | null>(
@@ -166,6 +174,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             tab,
             setTab,
             canLog,
+            canPlan,
             notify,
             celebrate,
             run,
@@ -173,7 +182,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             reload,
           }
         : null,
-    [backend, demo, snapshot, me, realToday, today, previewDate, setPreviewDate, selectedDate, nowMs, tab, setTab, canLog, notify, celebrate, run, busy, reload],
+    [backend, demo, snapshot, me, realToday, today, previewDate, setPreviewDate, selectedDate, nowMs, tab, setTab, canLog, canPlan, notify, celebrate, run, busy, reload],
   )
 
   if (!value) {

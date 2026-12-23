@@ -1,7 +1,7 @@
 import { Lock, Video } from 'lucide-react'
 import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, nameOf, rescueForTarget, valuesOfLog, walletOf } from '../lib/selectors'
+import { findLogIn, nameOf, rescueForTarget, summaryOfLog, walletOf } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Mascot } from './Mascot'
@@ -34,7 +34,7 @@ export function MyDayBanner({ date, log }: { date: E.ISODate; log: DailyLog | un
         <Mascot mood="sleepy" className="size-24" />
         <div className="font-display text-2xl font-semibold">Rest day 😴</div>
         <p className="text-sm font-bold text-ink-soft">
-          Used {used} skip{used === 1 ? '' : 's'} ({log.expiring_skips_used} expiring{log.banked_skips_used ? ` + ${log.banked_skips_used} banked` : ''})
+          Used {used} skip{used === 1 ? '' : 's'} ({log.expiring_skips_used} expiring{log.banked_skips_used ? ` + ${log.banked_skips_used} reserved` : ''})
           {log.note ? ` · ${log.note}` : ''}
         </p>
         {videoToggle}
@@ -63,14 +63,15 @@ export function MyDayBanner({ date, log }: { date: E.ISODate; log: DailyLog | un
       </Notice>
     )
   }
-  if (log.status === 'CLEARED' || log.status === 'FARMED_2X') {
+  if (E.isWorkoutDone(log.status)) {
+    const look = {
+      CLEARED: { tone: 'mint', icon: '🎉', title: 'CLEARED! Day done.' },
+      SPECIAL_CLEARED: { tone: 'violet', icon: '🌟', title: `DAY ${E.dayOfYear(date)} SPECIAL EVENT CLEARED! +3 reserved skips` },
+    } as const
+    const l = look[log.status as keyof typeof look]
     return (
-      <Notice
-        tone={log.status === 'FARMED_2X' ? 'amber' : 'mint'}
-        icon={<span className="text-2xl">{log.status === 'FARMED_2X' ? '⭐' : '🎉'}</span>}
-        title={log.status === 'FARMED_2X' ? '2× FARMED! +1 banked skip' : 'CLEARED! Day done.'}
-      >
-        {E.summarizeWorkout(log.day_type, valuesOfLog(log))}
+      <Notice tone={l.tone} icon={<span className="text-2xl">{l.icon}</span>} title={l.title}>
+        {summaryOfLog(log)}
         {log.note ? ` · ${log.note}` : ''}
         {!log.video_posted && editable && <span className="mt-1 block text-sos-ink">📹 Toggle “Sent video to Group Chat!” before midnight.</span>}
       </Notice>
@@ -81,7 +82,7 @@ export function MyDayBanner({ date, log }: { date: E.ISODate; log: DailyLog | un
 
 /** Use-a-skip / SOS card for a PENDING day. */
 export function SkipCard({ date }: { date: E.ISODate }) {
-  const { snapshot, me, backend, run, realToday, busy } = useApp()
+  const { snapshot, me, backend, run, today, canLog, busy } = useApp()
   const [confirm, setConfirm] = useState(false)
   const info = E.getDayInfo(date)
   const wallet = walletOf(snapshot, me.id, date)
@@ -89,7 +90,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
   const sos = rescueForTarget(snapshot, me.id, date)
   const log = findLogIn(snapshot, me.id, date)
 
-  if (date > realToday || log?.skip_planned) {
+  if (date > today || !canLog(date) || log?.skip_planned) {
     return (
       <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
         <div className="flex-1">
@@ -98,7 +99,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
             {log?.skip_planned
               ? `Scheduled for ${E.formatWeekdayDate(date)}. Untick it before the day closes to cancel.`
               : `Schedule a ${info.skipCost}-skip rest day for ${E.formatWeekdayDate(date)}. Nothing is charged now.`}
-            {info.isLocked && ' Month-end days cost 2 skips.'}
+            {info.isBoss && ` Month-End Boss Days cost ${E.BOSS_SKIP_COST} skips.`}
           </p>
         </div>
         <Toggle
@@ -123,20 +124,21 @@ export function SkipCard({ date }: { date: E.ISODate }) {
           <div className="font-display text-lg font-semibold">😴 Need a rest day?</div>
           <p className="text-sm font-bold text-ink-soft">
             Costs {info.skipCost} skip{info.skipCost > 1 ? 's' : ''}
-            {info.isLocked && ' (month-end lock)'} · you have {wallet.expiringLeft} expiring + {wallet.banked} banked
+            {info.isBoss && ' (Month-End Boss Day)'}
+            {info.isSpecialEvent && ' · earns 0 (the Special Event earns +3)'} · you have {wallet.expiringLeft} expiring + {wallet.banked} reserved
           </p>
         </div>
         <ChunkyButton tone="white" onClick={() => setConfirm(true)}>
-          {info.isLocked && <Lock className="size-4 text-amber-ink" />} Use {info.skipCost} skip{info.skipCost > 1 ? 's' : ''}
+          {info.isBoss && <Lock className="size-4 text-amber-ink" />} Use {info.skipCost} skip{info.skipCost > 1 ? 's' : ''}
         </ChunkyButton>
         <Sheet open={confirm} onClose={() => setConfirm(false)} title="Take a rest day?">
           <div className="space-y-4">
             <p className="font-semibold">
-              {E.formatWeekdayDate(date)} {info.isLocked ? 'is a locked month-end day — resting costs 2 skips.' : 'costs 1 skip.'}
+              {E.formatWeekdayDate(date)} {info.isBoss ? `is a Month-End Boss Day 🔒 — resting costs ${E.BOSS_SKIP_COST} skips.` : 'costs 1 skip.'}
             </p>
             <ul className="space-y-1 text-sm font-bold">
               {plan.fromExpiring > 0 && <li>⏳ {plan.fromExpiring} expiring skip{plan.fromExpiring > 1 ? 's' : ''} (burn first)</li>}
-              {plan.fromBanked > 0 && <li>🪙 {plan.fromBanked} banked skip{plan.fromBanked > 1 ? 's' : ''}</li>}
+              {plan.fromBanked > 0 && <li>🪙 {plan.fromBanked} reserved skip{plan.fromBanked > 1 ? 's' : ''}</li>}
             </ul>
             <Notice tone="amber" icon={<Video className="size-5" />}>
               You still need to post your GC video today — every day status counts.
@@ -162,7 +164,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
     <section className="card space-y-3 border-sos/60 bg-sos-wash/40 p-4">
       <div className="font-display text-lg font-semibold text-sos-ink">🆘 Not enough skips to rest today</div>
       <p className="text-sm font-bold text-ink">
-        You have {wallet.expiringLeft} expiring + {wallet.banked} banked{info.isLocked ? ' and this locked day costs 2' : ''}.
+        You have {wallet.expiringLeft} expiring + {wallet.banked} reserved{info.isBoss ? ` and this Boss Day costs ${E.BOSS_SKIP_COST}` : ''}.
         {info.unlocksActive ? ' Clear the mission or ask a friend to carry you.' : ' Clear the mission today — Save a Friend unlocks May 1.'}
       </p>
       {info.unlocksActive && !sos && (

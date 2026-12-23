@@ -2,33 +2,35 @@ import { Bot, Check, HeartHandshake, LogOut } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, nameOf, reservedUnitsOf, rescuesOn, valuesOfLog } from '../lib/selectors'
+import { findLogIn, nameOf, reservedUnitsOf, rescuesOn, unitsOfLog } from '../lib/selectors'
 import type { Profile, RescueRequest } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { RescueSheet } from './RescueSheet'
 import { Checkbox, ChunkyButton, Pill } from './ui'
 
+/** Rescue loads always ride on the day's Regular mission (never the Special Event). */
 function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string | null; share: number }) {
   const { snapshot } = useApp()
-  const info = E.getDayInfo(r.request_date)
+  const mission = E.missionFor(r.request_date)
+  const fmt = (u: number) => E.formatUnits(mission.family, u)
   if (!saviorId) {
     return (
       <li className="flex items-center gap-2 rounded-2xl border-2 border-dashed border-line-strong px-3 py-2 text-sm font-bold text-ink-soft">
         <span className="grid size-9 place-items-center rounded-full bg-cream-deep">?</span>
-        Open slot · {E.formatUnits(info.dayType, share)} to carry
+        Open slot · {fmt(share)} to carry
       </li>
     )
   }
   const p = snapshot.profiles.find((x) => x.id === saviorId)
   const log = findLogIn(snapshot, saviorId, r.request_date)
-  const units = log ? E.workoutUnits(info.dayType, valuesOfLog(log)) : 0
+  const onSpecial = log?.mode === 'SPECIAL_EVENT'
+  const units = log && !onSpecial ? unitsOfLog(log) : 0
   const capacity =
     r.status === 'OPEN'
       ? E.carryCapacity({
           units,
-          requiredUnits: info.requiredUnits,
-          farmAwarded: !!log?.farm_awarded,
+          requiredUnits: mission.requiredUnits,
           carryUnits: log?.rescue_carry_units ?? 0,
           reservedUnits: reservedUnitsOf(snapshot, saviorId, r.request_date) - share,
         })
@@ -40,12 +42,12 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
       <div className="min-w-0 flex-1">
         <div className="truncate font-display font-semibold">{nameOf(snapshot, saviorId)}</div>
         <div className="text-xs font-bold text-ink-soft">
-          Own {E.formatUnits(info.dayType, info.requiredUnits)} + carry {E.formatUnits(info.dayType, share)}
+          Own {fmt(mission.requiredUnits)} + carry {fmt(share)}
         </div>
       </div>
       {r.status === 'OPEN' && (
         <span className={cx('rounded-xl px-2 py-1 text-xs font-extrabold', ready ? 'bg-mint-wash text-mint-deep' : 'bg-amber-wash text-amber-ink')}>
-          {ready ? 'Load ready ✓' : `${E.formatUnits(info.dayType, share - Math.max(0, capacity))} to go`}
+          {onSpecial ? 'On the Special Event' : ready ? 'Load ready ✓' : `${fmt(share - capacity)} to go`}
         </span>
       )}
       {r.skip_recipient_id === saviorId && <Pill tone="amber">+1 skip</Pill>}
@@ -134,13 +136,13 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (p: Profile) => v
       {r.status === 'COMPLETED' && r.mode === 'COOP' && !r.skip_recipient_id && (isTarget || simulatedTarget) && (
         <div className="rounded-2xl border-2 border-amber-pop/60 bg-amber-wash p-3">
           <div className="mb-2 font-display font-semibold text-amber-ink">
-            {isTarget ? 'Pick who gets the +1 banked skip' : `Pick for ${target.display_name} (demo)`}
+            {isTarget ? 'Pick who gets the +1 reserved skip' : `Pick for ${target.display_name} (demo)`}
           </div>
           <div className="flex flex-wrap gap-2">
             {[r.savior_1_id, r.savior_2_id].map(
               (id) =>
                 id && (
-                  <ChunkyButton key={id} tone="amber" size="sm" onClick={() => void run(() => backend.awardCoopSkip(r.id, id), `+1 banked skip → ${nameOf(snapshot, id)}`)}>
+                  <ChunkyButton key={id} tone="amber" size="sm" onClick={() => void run(() => backend.awardCoopSkip(r.id, id), `+1 reserved skip → ${nameOf(snapshot, id)}`)}>
                     🪙 {nameOf(snapshot, id)}
                   </ChunkyButton>
                 ),

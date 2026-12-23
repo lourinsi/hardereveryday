@@ -13,7 +13,23 @@ export function valuesOfLog(log: DailyLog | undefined): E.WorkoutValues {
     squats: log.squats,
     distanceTenths: E.kmToTenths(Number(log.distance_km)),
     plankSeconds: log.plank_seconds,
+    jumps: log.jumps ?? 0,
   }
+}
+
+/** The mission a stored log is scored against (Regular, or the Special Event on Days 100/200/300). */
+export function missionOfLog(log: DailyLog): E.Mission {
+  return E.missionForValues(log.log_date, log.mode ?? 'REGULAR', valuesOfLog(log))
+}
+
+/** "12 push-ups + 2 pull-ups" for a log, in the family it is scored in. */
+export function summaryOfLog(log: DailyLog | undefined): string {
+  if (!log) return ''
+  return E.summarizeWorkout(missionOfLog(log).family, valuesOfLog(log))
+}
+
+export function unitsOfLog(log: DailyLog): number {
+  return E.workoutUnits(missionOfLog(log).family, valuesOfLog(log))
 }
 
 export function walletOf(s: Snapshot, userId: string, date: E.ISODate): E.WalletState & { hasWallet: boolean } {
@@ -45,7 +61,7 @@ export function reservedUnitsOf(s: Snapshot, userId: string, date: E.ISODate): n
   return myOpenClaims(s, userId, date).reduce((sum, r) => sum + shareOf(r, userId), 0)
 }
 
-export type Badge = 'CLEARED' | 'FARMED' | 'RESTING' | 'SAVED' | 'SOS' | 'NOT_YET' | 'MISSED' | 'ELIMINATED' | 'READY'
+export type Badge = 'CLEARED' | 'SPECIAL' | 'RESTING' | 'SAVED' | 'SOS' | 'NOT_YET' | 'MISSED' | 'ELIMINATED' | 'READY'
 
 export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISODate): Badge {
   if (p.status === 'ELIMINATED' && (!p.eliminated_date || p.eliminated_date <= date)) return 'ELIMINATED'
@@ -53,8 +69,8 @@ export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISOD
   switch (log?.status) {
     case 'CLEARED':
       return 'CLEARED'
-    case 'FARMED_2X':
-      return 'FARMED'
+    case 'SPECIAL_CLEARED':
+      return 'SPECIAL'
     case 'SKIPPED':
       return 'RESTING'
     case 'SAVED':
@@ -69,7 +85,7 @@ export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISOD
   return 'NOT_YET'
 }
 
-export const isDoneBadge = (b: Badge) => b === 'CLEARED' || b === 'FARMED' || b === 'RESTING' || b === 'SAVED'
+export const isDoneBadge = (b: Badge) => b === 'CLEARED' || b === 'SPECIAL' || b === 'RESTING' || b === 'SAVED'
 
 export function doneCount(s: Snapshot, date: E.ISODate, today: E.ISODate) {
   const members = s.profiles.filter((p) => p.status === 'ACTIVE' || (p.eliminated_date ?? '9999') > date)

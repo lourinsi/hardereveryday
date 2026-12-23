@@ -1,9 +1,11 @@
 -- =============================================================================
--- Harder Everyday — Supabase schema (Postgres 15+). Idempotent: safe to re-run.
+-- Harder Everyday — Supabase schema (Postgres 15+). Idempotent: safe to re-run,
+-- also on top of a database created by the earlier (15 → 100 push-ups) version.
 -- =============================================================================
 -- ONE-TIME SETUP
 --  1. Create a Supabase project (free tier is plenty: the app stores 0 MB of
 --     media — proof videos stay in your group chat, never in Storage).
+--     Region tip: Southeast Asia (Singapore) is closest to Manila.
 --  2. Authentication → Sign In / Providers:
 --       • Email: enable Email + Password. For a private friend group you can
 --         turn OFF "Confirm email" so friends can sign in right away.
@@ -14,13 +16,13 @@
 --     Authentication → URL Configuration: Site URL = your app URL
 --     (http://localhost:5173 in dev) and add it to Redirect URLs.
 --  3. SQL Editor → New query → paste this whole file → Run.
---  4. Project Settings → API (or the "Connect" button): copy the Project URL and
---     the anon / publishable key into .env.local at the repo root:
+--  4. Project Settings → API Keys / Data API (or the "Connect" button): copy the
+--     Project URL and the anon / publishable key into .env.local at the repo root:
 --         VITE_SUPABASE_URL=https://<project-ref>.supabase.co
 --         VITE_SUPABASE_ANON_KEY=<anon-or-publishable-key>
 --     then restart `npm run dev`. (Empty .env.local = Local Demo Mode.)
---  5. Every friend signs up once; the FIRST account becomes admin. Then
---     Authentication → Settings: disable "Allow new users to sign up".
+--  5. Every friend signs up once; the FIRST account becomes admin. Then turn
+--     off "Allow new users to sign up" (Authentication → Sign In / Providers).
 --
 -- PRE-LAUNCH TESTING: until Jan 1, 2027 00:00 Asia/Manila the server accepts any
 -- 2027 date (the app's Preview Date), so the group can test with real data.
@@ -28,14 +30,38 @@
 -- After launch only the real Manila date is loggable, unless an admin runs:
 --     update public.app_config set preview_mode = true;
 --
--- Integer math (mirrors src/lib/harderEveryday.ts exactly):
---   STRENGTH units = pullups*40 + pushups*10 + squats*5      (points × 10)
---   CARDIO   units = round(distance_km*10)::int*6 + plank_s  (seconds; 0.1 km = 6 s)
---   1× when units >= required, 2× (farm) when units >= 2 × required.
+-- RULES (mirrors src/lib/harderEveryday.ts exactly — integer math only):
+--   Odd day-of-year = STRENGTH, even = CARDIO_CORE (skips never shift it).
+--   Normal days   STRENGTH  monthIndex*10 + dayOfMonth        push-ups
+--                 CARDIO    monthIndex*10 + (dayOfMonth - 1)  tenths of a km
+--   Boss days     last 2 days of a month: target = the month's final day-of-year,
+--                 resting costs 3 skips.
+--   Special Event Days 100 / 200 / 300 only: the day number in push-ups for a
+--                 flat +3 reserved skips (once per member).
+--   STRENGTH units = pullups*8 + pushups*2 + squats                 (points × 2)
+--   CARDIO   units = round(km*10)*180 + plank_seconds*20 + jumps*9  (0.1 km = 9 s = 20 jumps)
+--   Cleared at ≥ target×2 (strength) / ≥ target×180 (cardio). No 2× farming: the only ways
+--   to earn skips are a Special Event (+3) and Save a Friend (+1, May 1+).
+--   Wallets: 4 expiring (EXPIRING) + 1 reserved (stored as BANKED) per month.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- 1. Pure rule helpers (Asia/Manila calendar, 2027 = 365 days)
+-- 1. Policy flags — twins of the flags at the top of src/lib/harderEveryday.ts.
+--    Flip both together (return true here AND set the TS constant), then re-run.
+-- -----------------------------------------------------------------------------
+-- Retired one-time +3 reserved-skip gift on Sept 1 (ENABLE_SEPT_GIFT = false).
+create or replace function public.he_policy_sept_gift()
+returns boolean language sql stable set search_path = ''
+as $$ select false $$;
+
+-- Special Event cardio alternative (SPECIAL_EVENT_ALLOW_CARDIO_ALT = false):
+-- the day number in tenths of a km (Day 100 = 10.0 km …) would also earn the +3.
+create or replace function public.he_policy_special_cardio_alt()
+returns boolean language sql stable set search_path = ''
+as $$ select false $$;
+
+-- -----------------------------------------------------------------------------
+-- 2. Pure rule helpers (Asia/Manila calendar, 2027 = 365 days, never stored)
 -- -----------------------------------------------------------------------------
 create or replace function public.he_today()
 returns date language sql stable set search_path = ''
@@ -45,19 +71,6 @@ create or replace function public.he_day_type(p_date date)
 returns text language sql immutable set search_path = ''
 as $$ select case when extract(doy from p_date)::int % 2 = 1 then 'STRENGTH' else 'CARDIO_CORE' end $$;
 
--- monthStart = 15 + monthIndex*5 ; base = monthStart + (dayOfMonth - 1)
-create or replace function public.he_base_target(p_date date)
-returns int language sql immutable set search_path = ''
-as $$ select 15 + (extract(month from p_date)::int - 1) * 5 + (extract(day from p_date)::int - 1) $$;
-
--- tenths of a km: Jan 2 = 15 (1.5 km), Dec 30 = 100 (10.0 km), otherwise = base
-create or replace function public.he_cardio_tenths(p_date date)
-returns int language sql immutable set search_path = ''
-as $$
-  select case p_date when date '2027-01-02' then 15 when date '2027-12-30' then 100
-         else public.he_base_target(p_date) end
-$$;
-
 create or replace function public.he_days_in_month(p_date date)
 returns int language sql immutable set search_path = ''
 as $$
@@ -65,40 +78,116 @@ as $$
        - date_trunc('month', p_date::timestamp)::date
 $$;
 
--- last 2 days of every month: resting costs 2 skips
-create or replace function public.he_is_locked(p_date date)
+-- Month-End Boss Days: the last 2 days of every month.
+create or replace function public.he_is_boss(p_date date)
 returns boolean language sql immutable set search_path = ''
 as $$ select extract(day from p_date)::int >= public.he_days_in_month(p_date) - 1 $$;
 
-create or replace function public.he_skip_cost(p_date date)
+-- Day-of-year of the month's last day (Jan = 31 … Dec = 365).
+create or replace function public.he_doy_month_end(p_date date)
 returns int language sql immutable set search_path = ''
-as $$ select case when public.he_is_locked(p_date) then 2 else 1 end $$;
+as $$ select extract(doy from date_trunc('month', p_date::timestamp) + interval '1 month' - interval '1 day')::int $$;
 
-create or replace function public.he_required_units(p_date date)
+-- Regular target for the day's own type (push-ups on STRENGTH, tenths on CARDIO_CORE).
+create or replace function public.he_regular_target(p_date date)
 returns int language sql immutable set search_path = ''
 as $$
-  select case when public.he_day_type(p_date) = 'STRENGTH' then public.he_base_target(p_date) * 10
-              else public.he_cardio_tenths(p_date) * 6 end
+  select case
+    when public.he_is_boss(p_date) then public.he_doy_month_end(p_date)
+    when public.he_day_type(p_date) = 'STRENGTH'
+      then (extract(month from p_date)::int - 1) * 10 + extract(day from p_date)::int
+    else (extract(month from p_date)::int - 1) * 10 + extract(day from p_date)::int - 1
+  end
+$$;
+
+-- Days 100 / 200 / 300 — the only days that can earn the +3 reserved skips.
+create or replace function public.he_is_special_event(p_date date)
+returns boolean language sql immutable set search_path = ''
+as $$ select extract(doy from p_date)::int in (100, 200, 300) $$;
+
+-- Boss days cost 3 skips; Days 100/200/300 (never month-end in 2027) and normal days cost 1.
+create or replace function public.he_skip_cost(p_date date)
+returns int language sql immutable set search_path = ''
+as $$ select case when public.he_is_special_event(p_date) then 1 when public.he_is_boss(p_date) then 3 else 1 end $$;
+
+-- 1× target of a mode: REGULAR = he_regular_target, SPECIAL_EVENT = the day number.
+create or replace function public.he_mission_target(p_date date, p_mode text)
+returns int language sql immutable set search_path = ''
+as $$
+  select case when p_mode = 'SPECIAL_EVENT' then extract(doy from p_date)::int
+              else public.he_regular_target(p_date) end
+$$;
+
+-- Exercise family that scores a log: REGULAR → the date's odd/even type;
+-- SPECIAL_EVENT → STRENGTH (CARDIO_CORE only with the cardio-alt policy and cardio-only values).
+create or replace function public.he_mission_family(p_date date, p_mode text, p_strength_units int, p_cardio_units int)
+returns text language sql stable set search_path = ''
+as $$
+  select case
+    when p_mode is distinct from 'SPECIAL_EVENT' then public.he_day_type(p_date)
+    when public.he_policy_special_cardio_alt() and p_strength_units = 0 and p_cardio_units > 0 then 'CARDIO_CORE'
+    else 'STRENGTH'
+  end
+$$;
+
+-- STRENGTH units = points × 2: pull-up 4 pts (8), push-up 1 pt (2), squat 0.5 pt (1).
+create or replace function public.he_strength_units(p_pullups int, p_pushups int, p_squats int)
+returns int language sql immutable set search_path = ''
+as $$ select coalesce(p_pullups, 0) * 8 + coalesce(p_pushups, 0) * 2 + coalesce(p_squats, 0) $$;
+
+-- CARDIO units (LCM 180): 0.1 km = 180, 1 s plank = 20, 1 jump = 9.
+create or replace function public.he_cardio_units(p_distance_km numeric, p_plank_seconds int, p_jumps int)
+returns int language sql immutable set search_path = ''
+as $$
+  select round(coalesce(p_distance_km, 0) * 10)::int * 180
+       + coalesce(p_plank_seconds, 0) * 20 + coalesce(p_jumps, 0) * 9
 $$;
 
 create or replace function public.he_units(
-  p_day_type text, p_pullups int, p_pushups int, p_squats int, p_distance_km numeric, p_plank_seconds int)
+  p_family text, p_pullups int, p_pushups int, p_squats int, p_distance_km numeric, p_plank_seconds int, p_jumps int)
 returns int language sql immutable set search_path = ''
 as $$
-  select case when p_day_type = 'STRENGTH' then p_pullups * 40 + p_pushups * 10 + p_squats * 5
-              else round(p_distance_km * 10)::int * 6 + p_plank_seconds end
+  select case when p_family = 'STRENGTH' then public.he_strength_units(p_pullups, p_pushups, p_squats)
+              else public.he_cardio_units(p_distance_km, p_plank_seconds, p_jumps) end
 $$;
 
+-- 1× requirement in units for a mode + scoring family.
+create or replace function public.he_mission_units(p_date date, p_mode text, p_family text)
+returns int language sql immutable set search_path = ''
+as $$ select public.he_mission_target(p_date, p_mode) * case when p_family = 'STRENGTH' then 2 else 180 end $$;
+
+-- Regular 1× requirement (rescue loads always use this).
+create or replace function public.he_required_units(p_date date)
+returns int language sql immutable set search_path = ''
+as $$ select public.he_mission_units(p_date, 'REGULAR', public.he_day_type(p_date)) $$;
+
+-- Units → "15.5 pts" / "0.25 km" (error messages).
 create or replace function public.he_fmt_units(p_day_type text, p_units int)
 returns text language sql immutable set search_path = ''
 as $$
   select case when p_day_type = 'STRENGTH'
-    then (case when p_units % 10 = 0 then (p_units / 10)::text else to_char(p_units / 10.0, 'FM999990.0') end) || ' pts'
-    else to_char(p_units / 60.0, 'FM99990.0') || ' km' end
+    then (case when p_units % 2 = 0 then (p_units / 2)::text else to_char(p_units / 2.0, 'FM9999990.0') end) || ' pts'
+    else to_char(p_units / 1800.0, case when p_units % 180 = 0 then 'FM9999990.0' else 'FM9999990.00' end) || ' km'
+  end
 $$;
 
+create or replace function public.he_status_word(p_status text)
+returns text language sql immutable set search_path = ''
+as $$
+  select case p_status when 'SPECIAL_CLEARED' then 'cleared as a Special Event'
+                       else lower(p_status) end
+$$;
+
+-- Retired helpers of the earlier rule set (15 → 100 push-ups, 1 km = 1 min plank).
+drop function if exists public.he_base_target(date);
+drop function if exists public.he_cardio_tenths(date);
+drop function if exists public.he_is_locked(date);
+drop function if exists public.he_units(text, integer, integer, integer, numeric, integer);
+drop function if exists public.log_workout(date, integer, integer, integer, numeric, integer, boolean, text, boolean);
+drop function if exists public.he_finish_log(uuid, date, integer); -- took the 2× farm's reserved load
+
 -- -----------------------------------------------------------------------------
--- 2. Tables
+-- 3. Tables
 -- -----------------------------------------------------------------------------
 create table if not exists public.profiles (
   id                uuid primary key references auth.users (id) on delete cascade,
@@ -109,10 +198,11 @@ create table if not exists public.profiles (
   status            text not null default 'ACTIVE' check (status in ('ACTIVE', 'ELIMINATED')),
   eliminated_date   date,
   eliminated_reason text,
-  banked_skips      int not null default 0 check (banked_skips >= 0),
-  sept_gift_claimed boolean not null default false,
+  banked_skips      int not null default 0 check (banked_skips >= 0), -- "Reserved" skips in the app
   created_at        timestamptz not null default now()
 );
+-- The Sept gift is now idempotent through the ledger (reason SEPT_MIDWAY_GIFT).
+alter table public.profiles drop column if exists sept_gift_claimed;
 
 create table if not exists public.monthly_wallets (
   user_id             uuid not null references public.profiles (id) on delete cascade,
@@ -127,29 +217,52 @@ create table if not exists public.daily_logs (
   user_id              uuid not null references public.profiles (id) on delete cascade,
   log_date             date not null check (log_date between date '2027-01-01' and date '2027-12-31'),
   day_type             text not null check (day_type in ('STRENGTH', 'CARDIO_CORE')),
-  base_target          int not null,
-  cardio_target_tenths int not null,
-  status               text not null default 'PENDING'
-                       check (status in ('PENDING', 'CLEARED', 'FARMED_2X', 'SKIPPED', 'SAVED', 'MISSED')),
+  mode                 text not null default 'REGULAR',
+  -- targets of the chosen mode, computed by trigger from (log_date, mode)
+  target_pushups       int not null default 0,
+  target_tenths        int not null default 0,
+  status               text not null default 'PENDING',
   skip_planned         boolean not null default false,
   pullups              int not null default 0 check (pullups between 0 and 99999),
   pushups              int not null default 0 check (pushups between 0 and 99999),
   squats               int not null default 0 check (squats between 0 and 99999),
   distance_km          numeric(5, 1) not null default 0 check (distance_km >= 0),
   plank_seconds        int not null default 0 check (plank_seconds between 0 and 99999),
+  jumps                int not null default 0,
   video_posted         boolean not null default false,
   note                 text check (char_length(note) <= 280),
   missed_video_reason  text check (char_length(missed_video_reason) <= 280),
   expiring_skips_used  int not null default 0 check (expiring_skips_used between 0 and 4),
   banked_skips_used    int not null default 0 check (banked_skips_used >= 0),
-  -- integrity extras: one farm per day, and load already committed to carrying friends
-  farm_awarded         boolean not null default false,
+  -- load already committed to carrying friends (Save a Friend)
   rescue_carry_units   int not null default 0 check (rescue_carry_units >= 0),
   finished_at          timestamptz,
   updated_at           timestamptz not null default now(),
   primary key (user_id, log_date)
 );
+-- Upgrade a daily_logs table created by the earlier rule set.
 alter table public.daily_logs add column if not exists skip_planned boolean not null default false;
+alter table public.daily_logs add column if not exists mode text not null default 'REGULAR';
+alter table public.daily_logs add column if not exists target_pushups int not null default 0;
+alter table public.daily_logs add column if not exists target_tenths int not null default 0;
+alter table public.daily_logs add column if not exists jumps int not null default 0;
+alter table public.daily_logs drop column if exists base_target;
+alter table public.daily_logs drop column if exists cardio_target_tenths;
+-- 2× Double-Load farming is retired: days it marked FARMED_2X become plain CLEARED (skips it
+-- already granted stay in the append-only ledger and in banked_skips).
+alter table public.daily_logs drop constraint if exists daily_logs_status_check;
+update public.daily_logs set status = 'CLEARED' where status = 'FARMED_2X';
+alter table public.daily_logs drop column if exists farm_awarded;
+alter table public.daily_logs add constraint daily_logs_status_check
+  check (status in ('PENDING', 'CLEARED', 'SPECIAL_CLEARED', 'SKIPPED', 'SAVED', 'MISSED'));
+alter table public.daily_logs drop constraint if exists daily_logs_mode_check;
+alter table public.daily_logs add constraint daily_logs_mode_check
+  check (mode = 'REGULAR' or (mode = 'SPECIAL_EVENT' and extract(doy from log_date)::int in (100, 200, 300)));
+alter table public.daily_logs drop constraint if exists daily_logs_special_status_check;
+alter table public.daily_logs add constraint daily_logs_special_status_check
+  check (status <> 'SPECIAL_CLEARED' or mode = 'SPECIAL_EVENT');
+alter table public.daily_logs drop constraint if exists daily_logs_jumps_check;
+alter table public.daily_logs add constraint daily_logs_jumps_check check (jumps between 0 and 99999);
 create index if not exists daily_logs_by_date on public.daily_logs (log_date);
 
 create table if not exists public.rescue_requests (
@@ -175,7 +288,9 @@ create unique index if not exists rescue_requests_one_live_per_day
   on public.rescue_requests (target_user_id, request_date) where status in ('OPEN', 'COMPLETED');
 create index if not exists rescue_requests_by_date on public.rescue_requests (request_date);
 
--- append-only skip ledger
+-- Append-only skip ledger. Reasons: MONTHLY_EXPIRING, MONTHLY_BANKED, SPECIAL_EVENT_BONUS,
+-- RESCUE_SOLO, RESCUE_COOP, SKIP_DAY[_AUTO], SKIP_BOSS_DAY[_AUTO], SEPT_MIDWAY_GIFT
+-- (and FARMED_2X rows from the retired 2× farming rule, if any were ever granted).
 create table if not exists public.skip_transactions (
   id         bigint generated always as identity primary key,
   user_id    uuid not null references public.profiles (id) on delete cascade,
@@ -187,6 +302,7 @@ create table if not exists public.skip_transactions (
   created_at timestamptz not null default now()
 );
 create index if not exists skip_transactions_by_user on public.skip_transactions (user_id, id desc);
+create index if not exists skip_transactions_by_reason on public.skip_transactions (user_id, reason, log_date);
 
 -- single-row app config
 create table if not exists public.app_config (
@@ -202,23 +318,46 @@ create table if not exists public.day_closures (
   videos_closed_at   timestamptz
 );
 
+-- Row helpers: which family scores a stored log, and how many units it holds.
+create or replace function public.he_log_family(l public.daily_logs)
+returns text language sql stable set search_path = ''
+as $$
+  select public.he_mission_family(l.log_date, l.mode,
+           public.he_strength_units(l.pullups, l.pushups, l.squats),
+           public.he_cardio_units(l.distance_km, l.plank_seconds, l.jumps))
+$$;
+
+create or replace function public.he_log_units(l public.daily_logs)
+returns int language sql stable set search_path = ''
+as $$
+  select public.he_units(public.he_log_family(l), l.pullups, l.pushups, l.squats, l.distance_km, l.plank_seconds, l.jumps)
+$$;
+
 -- -----------------------------------------------------------------------------
--- 3. Triggers
+-- 4. Triggers
 -- -----------------------------------------------------------------------------
--- Targets are always computed server-side from the date (clients can't spoof them).
+-- Targets are always computed server-side from (date, mode): clients can't spoof them.
 create or replace function public.he_daily_logs_defaults()
 returns trigger language plpgsql set search_path = ''
 as $$
+declare
+  v_family text;
+  v_target int;
 begin
   new.day_type := public.he_day_type(new.log_date);
-  new.base_target := public.he_base_target(new.log_date);
-  new.cardio_target_tenths := public.he_cardio_tenths(new.log_date);
+  new.mode := coalesce(new.mode, 'REGULAR');
+  v_family := public.he_log_family(new);
+  v_target := public.he_mission_target(new.log_date, new.mode);
+  new.target_pushups := case when v_family = 'STRENGTH' then v_target else 0 end;
+  new.target_tenths := case when v_family = 'CARDIO_CORE' then v_target else 0 end;
   new.updated_at := now();
   return new;
 end $$;
 drop trigger if exists daily_logs_defaults on public.daily_logs;
 create trigger daily_logs_defaults before insert or update on public.daily_logs
   for each row execute function public.he_daily_logs_defaults();
+-- Fill in targets for rows written by the earlier rule set (no-op on a fresh install).
+update public.daily_logs set mode = mode where target_pushups = 0 and target_tenths = 0;
 
 create or replace function public.he_ledger_append_only()
 returns trigger language plpgsql set search_path = ''
@@ -267,20 +406,22 @@ where id = (select id from public.profiles order by created_at limit 1)
   and not exists (select 1 from public.profiles where role = 'admin');
 
 -- -----------------------------------------------------------------------------
--- 4. Membership & date gates (used by RLS and RPCs)
+-- 5. Membership & date gates (used by RLS and RPCs)
 -- -----------------------------------------------------------------------------
 create or replace function public.he_is_member()
 returns boolean language sql stable security definer set search_path = ''
 as $$ select exists (select 1 from public.profiles where id = (select auth.uid())) $$;
+
+create or replace function public.he_preview_mode()
+returns boolean language sql stable security definer set search_path = ''
+as $$ select coalesce((select c.preview_mode from public.app_config c where c.id), false) $$;
 
 -- Pre-launch: any 2027 date (testing). From Jan 1, 2027: only today in Manila.
 create or replace function public.he_can_log_date(p_date date)
 returns boolean language sql stable security definer set search_path = ''
 as $$
   select p_date between date '2027-01-01' and date '2027-12-31'
-     and (public.he_today() < date '2027-01-01'
-          or p_date = public.he_today()
-          or coalesce((select c.preview_mode from public.app_config c where c.id), false))
+     and (public.he_today() < date '2027-01-01' or p_date = public.he_today() or public.he_preview_mode())
 $$;
 
 -- Planning can be saved for any remaining challenge day; completion actions
@@ -289,14 +430,12 @@ create or replace function public.he_can_plan_date(p_date date)
 returns boolean language sql stable security definer set search_path = ''
 as $$
   select p_date between date '2027-01-01' and date '2027-12-31'
-     and (public.he_today() < date '2027-01-01'
-          or p_date >= public.he_today()
-          or coalesce((select c.preview_mode from public.app_config c where c.id), false))
+     and (public.he_today() < date '2027-01-01' or p_date >= public.he_today() or public.he_preview_mode())
 $$;
 
 -- -----------------------------------------------------------------------------
--- 5. Row Level Security — members read everything; writes go through RPCs,
---    except own display info, own PENDING drafts and own thank-you Story boxes.
+-- 6. Row Level Security — members read everything; every write goes through
+--    the SECURITY DEFINER RPCs below (auth.uid() + FOR UPDATE row locks).
 -- -----------------------------------------------------------------------------
 alter table public.profiles          enable row level security;
 alter table public.monthly_wallets   enable row level security;
@@ -306,6 +445,7 @@ alter table public.skip_transactions enable row level security;
 alter table public.app_config        enable row level security;
 alter table public.day_closures      enable row level security;
 
+-- Table-level revokes also drop any column grants left by earlier versions.
 revoke all on public.profiles, public.monthly_wallets, public.daily_logs, public.rescue_requests,
               public.skip_transactions, public.app_config, public.day_closures from anon;
 revoke insert, update, delete, truncate, references, trigger
@@ -314,13 +454,15 @@ revoke insert, update, delete, truncate, references, trigger
 grant select on public.profiles, public.monthly_wallets, public.daily_logs, public.rescue_requests,
                 public.skip_transactions, public.app_config, public.day_closures to authenticated;
 
+-- Direct-write policies of earlier versions (replaced by update_profile / log_workout / confirm_thank_you).
+drop policy if exists "update own display info" on public.profiles;
+drop policy if exists "insert own draft" on public.daily_logs;
+drop policy if exists "update own draft" on public.daily_logs;
+drop policy if exists "saved friend confirms stories" on public.rescue_requests;
+
 drop policy if exists "members read profiles" on public.profiles;
 create policy "members read profiles" on public.profiles
   for select to authenticated using (public.he_is_member());
-drop policy if exists "update own display info" on public.profiles;
-create policy "update own display info" on public.profiles
-  for update to authenticated using (id = (select auth.uid())) with check (id = (select auth.uid()));
-grant update (display_name, avatar_emoji, avatar_color) on public.profiles to authenticated;
 
 drop policy if exists "members read wallets" on public.monthly_wallets;
 create policy "members read wallets" on public.monthly_wallets
@@ -329,31 +471,10 @@ create policy "members read wallets" on public.monthly_wallets
 drop policy if exists "members read logs" on public.daily_logs;
 create policy "members read logs" on public.daily_logs
   for select to authenticated using (public.he_is_member());
-drop policy if exists "insert own draft" on public.daily_logs;
-create policy "insert own draft" on public.daily_logs
-  for insert to authenticated
-  with check (user_id = (select auth.uid()) and status = 'PENDING' and public.he_can_plan_date(log_date)
-              and (public.he_can_log_date(log_date) or not video_posted));
-drop policy if exists "update own draft" on public.daily_logs;
-create policy "update own draft" on public.daily_logs
-  for update to authenticated
-  using (user_id = (select auth.uid()) and status = 'PENDING' and public.he_can_plan_date(log_date))
-  with check (user_id = (select auth.uid()) and status = 'PENDING' and public.he_can_plan_date(log_date)
-              and (public.he_can_log_date(log_date) or not video_posted));
-grant insert (user_id, log_date, pullups, pushups, squats, distance_km, plank_seconds, video_posted, note)
-  on public.daily_logs to authenticated;
-grant update (pullups, pushups, squats, distance_km, plank_seconds, video_posted, note)
-  on public.daily_logs to authenticated;
 
 drop policy if exists "members read rescues" on public.rescue_requests;
 create policy "members read rescues" on public.rescue_requests
   for select to authenticated using (public.he_is_member());
-drop policy if exists "saved friend confirms stories" on public.rescue_requests;
-create policy "saved friend confirms stories" on public.rescue_requests
-  for update to authenticated
-  using (target_user_id = (select auth.uid()) and status = 'COMPLETED')
-  with check (target_user_id = (select auth.uid()) and status = 'COMPLETED');
-grant update (fb_story_posted, ig_story_posted) on public.rescue_requests to authenticated;
 
 drop policy if exists "members read ledger" on public.skip_transactions;
 create policy "members read ledger" on public.skip_transactions
@@ -368,7 +489,7 @@ create policy "members read closures" on public.day_closures
   for select to authenticated using (public.he_is_member());
 
 -- -----------------------------------------------------------------------------
--- 6. Internal helpers (NOT callable by clients — see grants in section 8)
+-- 7. Internal helpers (NOT callable by clients — see grants in section 9)
 -- -----------------------------------------------------------------------------
 create or replace function public.he_me()
 returns public.profiles language plpgsql stable security definer set search_path = ''
@@ -394,7 +515,19 @@ as $$
   where id = p_user and status = 'ACTIVE'
 $$;
 
--- Spend a rest day: cost 2 on locked days, expiring burns before banked.
+-- Carry shares a savior has claimed in still-OPEN rescues that day.
+create or replace function public.he_reserved_units(p_user uuid, p_date date, p_exclude uuid)
+returns int language sql stable security definer set search_path = ''
+as $$
+  select coalesce(sum(case when r.savior_1_id = p_user then r.savior_1_share_units else 0 end
+                    + case when r.savior_2_id = p_user then r.savior_2_share_units else 0 end), 0)::int
+    from public.rescue_requests r
+   where r.request_date = p_date and r.status = 'OPEN'
+     and (p_exclude is null or r.id <> p_exclude)
+     and (r.savior_1_id = p_user or r.savior_2_id = p_user)
+$$;
+
+-- Spend a rest day: 3 on Boss days, else 1; expiring burns before reserved (mixing allowed).
 create or replace function public.he_spend_skip(p_user uuid, p_date date, p_auto boolean)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
@@ -405,12 +538,12 @@ declare
   v_cost   int := public.he_skip_cost(p_date);
   v_exp    int;
   v_bank   int;
-  v_reason text := case when public.he_is_locked(p_date) then 'SKIP_LOCKED_DAY' else 'SKIP_DAY' end
+  v_reason text := case when public.he_skip_cost(p_date) > 1 then 'SKIP_BOSS_DAY' else 'SKIP_DAY' end
                    || case when p_auto then '_AUTO' else '' end;
 begin
   insert into public.daily_logs (user_id, log_date) values (p_user, p_date) on conflict do nothing;
   select * into v_log from public.daily_logs where user_id = p_user and log_date = p_date for update;
-  if v_log.status <> 'PENDING' then raise exception 'This day is already %', lower(v_log.status); end if;
+  if v_log.status <> 'PENDING' then raise exception 'This day is already %', public.he_status_word(v_log.status); end if;
   select * into v_wallet from public.monthly_wallets
    where user_id = p_user and year_month = to_char(p_date, 'YYYY-MM') for update;
   if not found then raise exception 'No skip wallet for %', to_char(p_date, 'YYYY-MM'); end if;
@@ -418,7 +551,8 @@ begin
   v_exp := least(v_cost, v_wallet.expiring_skips_left);
   v_bank := v_cost - v_exp;
   if v_bank > v_prof.banked_skips then
-    raise exception '%', case when v_cost = 2 then 'Month-end lock: this rest day costs 2 skips' else 'No skips left' end;
+    raise exception '%', case when v_cost > 1 then format('Month-End Boss Day: resting costs %s skips', v_cost)
+                              else 'No skips left' end;
   end if;
   update public.monthly_wallets set expiring_skips_left = expiring_skips_left - v_exp
    where user_id = p_user and year_month = v_wallet.year_month;
@@ -438,16 +572,46 @@ begin
   return jsonb_build_object('cost', v_cost, 'expiring_used', v_exp, 'banked_used', v_bank);
 end $$;
 
--- Lock a savior's log, verify free load (no double-dipping a farm or other carries), commit the carry.
+-- Mark a log finished. Only a Special Event pays a bonus — finishing a Regular day earns
+-- nothing extra (the other way to earn skips is Save a Friend):
+--   SPECIAL_EVENT → SPECIAL_CLEARED, +3 reserved (once per member & day)
+--   REGULAR       → CLEARED
+-- Callers have validated the load and hold the row lock.
+create or replace function public.he_finish_log(p_user uuid, p_date date)
+returns jsonb language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_log    public.daily_logs;
+  v_status text := 'CLEARED';
+  v_bonus  int := 0;
+begin
+  select * into v_log from public.daily_logs where user_id = p_user and log_date = p_date for update;
+  if not found then raise exception 'Nothing logged for %', p_date; end if;
+  if v_log.mode = 'SPECIAL_EVENT' then
+    if not exists (select 1 from public.skip_transactions t
+                    where t.user_id = p_user and t.log_date = p_date and t.reason = 'SPECIAL_EVENT_BONUS') then
+      update public.profiles set banked_skips = banked_skips + 3 where id = p_user;
+      insert into public.skip_transactions (user_id, log_date, bucket, delta, reason)
+      values (p_user, p_date, 'BANKED', 3, 'SPECIAL_EVENT_BONUS');
+      v_bonus := 3;
+    end if;
+    v_status := 'SPECIAL_CLEARED';
+  end if;
+  update public.daily_logs
+     set status = v_status, finished_at = coalesce(finished_at, now())
+   where user_id = p_user and log_date = p_date;
+  return jsonb_build_object('status', v_status, 'special_bonus', v_bonus);
+end $$;
+
+-- Lock a savior's REGULAR log, verify free load (beyond their own 1× and other carries), commit the carry.
 create or replace function public.he_commit_carry(p_savior uuid, p_request_id uuid, p_date date, p_share int)
 returns void language plpgsql security definer set search_path = ''
 as $$
 declare
   v_prof     public.profiles;
   v_log      public.daily_logs;
+  v_you      boolean := p_savior = (select auth.uid());
   v_req      int := public.he_required_units(p_date);
-  v_units    int;
-  v_reserved int;
   v_capacity int;
 begin
   select * into v_prof from public.profiles where id = p_savior;
@@ -455,19 +619,19 @@ begin
   insert into public.daily_logs (user_id, log_date) values (p_savior, p_date) on conflict do nothing;
   select * into v_log from public.daily_logs where user_id = p_savior and log_date = p_date for update;
   if v_log.status in ('SKIPPED', 'SAVED', 'MISSED') then
-    raise exception '% didn''t work out today', v_prof.display_name;
+    raise exception '%', case when v_you then 'You must do your own workout today to carry a friend'
+                              else v_prof.display_name || ' didn''t work out today' end;
   end if;
-  v_units := public.he_units(v_log.day_type, v_log.pullups, v_log.pushups, v_log.squats, v_log.distance_km, v_log.plank_seconds);
-  select coalesce(sum(case when r.savior_1_id = p_savior then r.savior_1_share_units else 0 end
-                    + case when r.savior_2_id = p_savior then r.savior_2_share_units else 0 end), 0)
-    into v_reserved
-    from public.rescue_requests r
-   where r.request_date = p_date and r.status = 'OPEN' and r.id <> p_request_id
-     and (r.savior_1_id = p_savior or r.savior_2_id = p_savior);
-  v_capacity := v_units - v_req * (case when v_log.farm_awarded then 2 else 1 end) - v_log.rescue_carry_units - v_reserved;
+  if v_log.mode = 'SPECIAL_EVENT' then
+    raise exception '%', case when v_you then 'You''re on the Special Event today — rescues use the Regular workout'
+                              else v_prof.display_name || ' is on the Special Event today' end;
+  end if;
+  v_capacity := public.he_log_units(v_log) - v_req
+              - v_log.rescue_carry_units - public.he_reserved_units(p_savior, p_date, p_request_id);
   if v_capacity < p_share then
-    raise exception '% needs % more to carry this load', v_prof.display_name,
-      public.he_fmt_units(v_log.day_type, p_share - greatest(v_capacity, 0));
+    raise exception '% % more to carry this load',
+      case when v_you then 'You need' else v_prof.display_name || ' needs' end,
+      public.he_fmt_units(v_log.day_type, p_share - v_capacity); -- includes their own 1× if not done yet
   end if;
   update public.daily_logs
      set rescue_carry_units = rescue_carry_units + p_share,
@@ -476,22 +640,23 @@ begin
    where user_id = p_savior and log_date = p_date;
 end $$;
 
+-- Saved players get SAVED on the Regular track — never the +3 Special Event bonus.
 create or replace function public.he_mark_saved(p_target uuid, p_date date)
 returns void language plpgsql security definer set search_path = ''
 as $$
 begin
   insert into public.daily_logs (user_id, log_date) values (p_target, p_date) on conflict do nothing;
-  update public.daily_logs set status = 'SAVED', finished_at = now()
+  update public.daily_logs set status = 'SAVED', mode = 'REGULAR', finished_at = now()
    where user_id = p_target and log_date = p_date and status = 'PENDING';
-  if not found then raise exception 'That day is already settled'; end if;
+  if not found then raise exception 'Target day is already settled'; end if;
 end $$;
 
 -- -----------------------------------------------------------------------------
--- 7. Client RPCs (SECURITY DEFINER, auth.uid(), FOR UPDATE row locks)
+-- 8. Client RPCs (SECURITY DEFINER, auth.uid(), FOR UPDATE row locks)
 -- -----------------------------------------------------------------------------
 
--- Idempotently backfills Jan..p_year_month for ACTIVE members: 4 expiring + 1 banked
--- per month, plus the one-time +3 banked Sept 1 midway gift.
+-- Idempotently backfills Jan..p_year_month for ACTIVE members:
+-- 4 expiring + 1 reserved (banked) per month.
 create or replace function public.ensure_wallets_for_month(p_year_month text)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -534,11 +699,17 @@ begin
     select id, v_first, 'BANKED', 1, 'MONTHLY_BANKED' from bumped;
   end loop;
 
-  if v_target >= 9 then
+  -- Sept 1 midway gift (+3 reserved): OFF by default. To enable it, make
+  -- he_policy_sept_gift() return true (section 1) AND set ENABLE_SEPT_GIFT = true
+  -- in src/lib/harderEveryday.ts. Idempotent through the ledger (one gift per member).
+  if public.he_policy_sept_gift() and v_target >= 9 then
+    perform pg_advisory_xact_lock(hashtext('harder-everyday:sept-gift'));
     with gifted as (
-      update public.profiles set banked_skips = banked_skips + 3, sept_gift_claimed = true
-       where status = 'ACTIVE' and not sept_gift_claimed
-      returning id
+      update public.profiles p set banked_skips = p.banked_skips + 3
+       where p.status = 'ACTIVE'
+         and not exists (select 1 from public.skip_transactions t
+                          where t.user_id = p.id and t.reason = 'SEPT_MIDWAY_GIFT')
+      returning p.id
     )
     insert into public.skip_transactions (user_id, log_date, bucket, delta, reason)
     select id, date '2027-09-01', 'BANKED', 3, 'SEPT_MIDWAY_GIFT' from gifted;
@@ -546,101 +717,109 @@ begin
 end $$;
 
 -- Save progress (p_mark_finished = false keeps PENDING for split sets) or finish the day.
--- Farming: May 1+, once per day, only on load not committed/reserved for rescues.
+-- p_is_special_event: Days 100/200/300 only — the day number in push-ups for a flat +3
+-- reserved skips (once). The mode can change while PENDING and locks once the day is
+-- finished. Finishing always needs exactly 1× (plus any friend you carry): no 2× farming.
 create or replace function public.log_workout(
-  p_date          date,
-  p_pullups       int default 0,
-  p_pushups       int default 0,
-  p_squats        int default 0,
-  p_distance_km   numeric default 0,
-  p_plank_seconds int default 0,
-  p_video_posted  boolean default null,
-  p_note          text default null,
-  p_mark_finished boolean default false
+  p_date             date,
+  p_pullups          int     default 0,
+  p_pushups          int     default 0,
+  p_squats           int     default 0,
+  p_distance_km      numeric default 0,
+  p_plank_seconds    int     default 0,
+  p_jumps            int     default 0,
+  p_is_special_event boolean default false,
+  p_video_posted     boolean default null,
+  p_note             text    default null,
+  p_mark_finished    boolean default false
 )
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
 declare
   v_me        public.profiles;
   v_log       public.daily_logs;
-  v_type      text := public.he_day_type(p_date);
-  v_req       int := public.he_required_units(p_date);
+  v_mode      text := case when coalesce(p_is_special_event, false) then 'SPECIAL_EVENT' else 'REGULAR' end;
   v_pull      int := coalesce(p_pullups, 0);
   v_push      int := coalesce(p_pushups, 0);
   v_squat     int := coalesce(p_squats, 0);
-  v_dist      numeric(5, 1) := round(coalesce(p_distance_km, 0), 1);
+  v_dist      numeric := round(coalesce(p_distance_km, 0), 1);
   v_plank     int := coalesce(p_plank_seconds, 0);
+  v_jumps     int := coalesce(p_jumps, 0);
+  v_family    text;
+  v_req       int;
   v_units     int;
   v_need      int;
   v_reserved  int;
-  v_finishing boolean;
-  v_farmed    boolean := false;
+  v_finishing boolean := coalesce(p_mark_finished, false);
+  v_result    jsonb;
 begin
   v_me := public.he_me();
   perform public.he_require_active(v_me);
   if not public.he_can_plan_date(p_date) then raise exception 'You can only plan today or a future challenge day'; end if;
-  if least(v_pull, v_push, v_squat, v_plank) < 0 or v_dist < 0 then raise exception 'Values must be zero or more'; end if;
-  if greatest(v_pull, v_push, v_squat, v_plank) > 99999 or v_dist > 9999 then raise exception 'That is a suspicious amount of exercise'; end if;
+  if v_mode = 'SPECIAL_EVENT' and not public.he_is_special_event(p_date) then
+    raise exception 'Special Event is only on Days 100, 200 and 300';
+  end if;
+  if least(v_pull, v_push, v_squat, v_plank, v_jumps) < 0 or v_dist < 0 then raise exception 'Values must be zero or more'; end if;
+  if greatest(v_pull, v_push, v_squat, v_plank, v_jumps) > 99999 or v_dist > 9999.9 then
+    raise exception 'That is a suspicious amount of exercise';
+  end if;
 
-  -- only the day's own exercise family counts
-  if v_type = 'STRENGTH' then v_dist := 0; v_plank := 0; else v_pull := 0; v_push := 0; v_squat := 0; end if;
-  v_units := public.he_units(v_type, v_pull, v_push, v_squat, v_dist, v_plank);
+  -- Only the mission's own exercise family counts (the Special Event is the strength mix).
+  v_family := public.he_mission_family(p_date, v_mode,
+                public.he_strength_units(v_pull, v_push, v_squat),
+                public.he_cardio_units(v_dist, v_plank, v_jumps));
+  if v_family = 'STRENGTH' then
+    v_dist := 0; v_plank := 0; v_jumps := 0;
+  else
+    v_pull := 0; v_push := 0; v_squat := 0;
+  end if;
+  v_units := public.he_units(v_family, v_pull, v_push, v_squat, v_dist, v_plank, v_jumps);
+  v_req := public.he_mission_units(p_date, v_mode, v_family);
 
   perform public.ensure_wallets_for_month(to_char(p_date, 'YYYY-MM'));
   insert into public.daily_logs (user_id, log_date) values (v_me.id, p_date) on conflict do nothing;
   select * into v_log from public.daily_logs where user_id = v_me.id and log_date = p_date for update;
   if v_log.status in ('SKIPPED', 'SAVED', 'MISSED') then
-    raise exception 'This day is already %', lower(v_log.status);
+    raise exception 'This day is already %', public.he_status_word(v_log.status);
   end if;
-  if coalesce(p_mark_finished, false) and v_log.skip_planned then
+  if v_log.status in ('CLEARED', 'SPECIAL_CLEARED') and v_log.mode <> v_mode then
+    raise exception 'You already finished today''s % — that choice is locked',
+      case when v_log.mode = 'SPECIAL_EVENT' then 'Special Event' else 'Regular workout' end;
+  end if;
+  if v_finishing and v_log.skip_planned then
     raise exception 'Untick your scheduled skip before finishing this workout';
   end if;
-  if p_date > public.he_today() and public.he_today() >= date '2027-01-01'
-     and not coalesce((select c.preview_mode from public.app_config c where c.id), false)
-     and (coalesce(p_mark_finished, false) or p_video_posted is not null or v_log.status in ('CLEARED', 'FARMED_2X')) then
+  if p_date > public.he_today() and public.he_today() >= date '2027-01-01' and not public.he_preview_mode()
+     and (v_finishing or p_video_posted is not null or v_log.status <> 'PENDING') then
     raise exception 'Future days can only have workout progress planned';
   end if;
+  v_reserved := public.he_reserved_units(v_me.id, p_date, null);
+  if v_mode = 'SPECIAL_EVENT' and (v_log.rescue_carry_units > 0 or v_reserved > 0) then
+    raise exception 'You''re carrying a friend today — rescues use the Regular workout, so the Special Event is off';
+  end if;
 
-  v_finishing := coalesce(p_mark_finished, false) or v_log.status in ('CLEARED', 'FARMED_2X');
-  v_need := v_req * (case when v_log.farm_awarded then 2 else 1 end) + v_log.rescue_carry_units;
+  v_finishing := v_finishing or v_log.status in ('CLEARED', 'SPECIAL_CLEARED');
+  v_need := v_req + v_log.rescue_carry_units;
   if v_finishing and v_units < v_need then
-    raise exception 'Not enough yet — % / %', public.he_fmt_units(v_type, v_units), public.he_fmt_units(v_type, v_need);
+    raise exception 'Not enough yet — % / %', public.he_fmt_units(v_family, v_units), public.he_fmt_units(v_family, v_need);
   end if;
 
   update public.daily_logs
-     set pullups = v_pull, pushups = v_push, squats = v_squat, distance_km = v_dist, plank_seconds = v_plank,
+     set mode = v_mode, pullups = v_pull, pushups = v_push, squats = v_squat,
+         distance_km = v_dist, plank_seconds = v_plank, jumps = v_jumps,
          video_posted = coalesce(p_video_posted, video_posted),
          note = case when p_note is null then note else nullif(left(trim(p_note), 280), '') end
-   where user_id = v_me.id and log_date = p_date
-  returning * into v_log;
+   where user_id = v_me.id and log_date = p_date;
 
   if v_finishing then
-    select coalesce(sum(case when r.savior_1_id = v_me.id then r.savior_1_share_units else 0 end
-                      + case when r.savior_2_id = v_me.id then r.savior_2_share_units else 0 end), 0)
-      into v_reserved
-      from public.rescue_requests r
-     where r.request_date = p_date and r.status = 'OPEN' and (r.savior_1_id = v_me.id or r.savior_2_id = v_me.id);
-
-    if p_date >= date '2027-05-01' and not v_log.farm_awarded
-       and v_units - v_log.rescue_carry_units - v_reserved >= v_req * 2 then
-      update public.profiles set banked_skips = banked_skips + 1 where id = v_me.id;
-      insert into public.skip_transactions (user_id, log_date, bucket, delta, reason)
-      values (v_me.id, p_date, 'BANKED', 1, 'FARMED_2X');
-      v_farmed := true;
-      v_log.farm_awarded := true;
-    end if;
-
-    update public.daily_logs
-       set status = case when v_log.farm_awarded then 'FARMED_2X' else 'CLEARED' end,
-           farm_awarded = v_log.farm_awarded,
-           finished_at = coalesce(finished_at, now())
-     where user_id = v_me.id and log_date = p_date
-    returning * into v_log;
+    v_result := public.he_finish_log(v_me.id, p_date);
+  else
+    v_result := jsonb_build_object('status', v_log.status, 'special_bonus', 0);
   end if;
-
-  return jsonb_build_object('status', v_log.status, 'farmed', v_farmed, 'units', v_units, 'required', v_req);
+  return v_result || jsonb_build_object('units', v_units, 'required', v_req);
 end $$;
 
+-- Rest day: 3 skips on Boss days, 1 on Days 100/200/300 and normal days; expiring first.
 create or replace function public.use_skip(p_date date)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
@@ -663,7 +842,7 @@ begin
   if not public.he_can_plan_date(p_date) then raise exception 'You can only plan a skip for today or a future challenge day'; end if;
   insert into public.daily_logs (user_id, log_date) values (v_me.id, p_date) on conflict do nothing;
   update public.daily_logs
-     set skip_planned = coalesce(p_planned, false), updated_at = now()
+     set skip_planned = coalesce(p_planned, false)
    where user_id = v_me.id and log_date = p_date and status = 'PENDING';
   if not found then raise exception 'This day is already settled'; end if;
 end $$;
@@ -698,7 +877,8 @@ begin
    where user_id = v_me.id and log_date = p_date;
 end $$;
 
--- Open an SOS for a friend (or yourself) who can't afford today's skip. May 1+.
+-- Open an SOS for a friend (or yourself) who can't afford today's skip
+-- (0 skips on a normal day, fewer than 3 on a Boss day). May 1+.
 create or replace function public.request_rescue(p_target_user_id uuid, p_date date)
 returns uuid language plpgsql security definer set search_path = ''
 as $$
@@ -724,7 +904,7 @@ begin
    where target_user_id = p_target_user_id and request_date = p_date and status in ('OPEN', 'COMPLETED');
   if found then return v_id; end if;
   if v_log.status <> 'PENDING' then
-    raise exception '%''s day is already %', v_target.display_name, lower(v_log.status);
+    raise exception '%''s day is already %', v_target.display_name, public.he_status_word(v_log.status);
   end if;
   select coalesce(max(w.expiring_skips_left), 0) into v_exp from public.monthly_wallets w
    where w.user_id = p_target_user_id and w.year_month = to_char(p_date, 'YYYY-MM');
@@ -737,6 +917,7 @@ begin
 end $$;
 
 -- First savior picks SOLO (carries the full 1×) or COOP (splits it); a 2nd savior turns it COOP.
+-- Rescue loads always use the REGULAR mission; a savior on the Special Event can't carry.
 create or replace function public.claim_rescue(p_request_id uuid, p_mode text)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -757,6 +938,9 @@ begin
   select * into v_own from public.daily_logs where user_id = v_me.id and log_date = r.request_date;
   if found and v_own.status in ('SKIPPED', 'SAVED', 'MISSED') then
     raise exception 'You must do your own workout today to carry a friend';
+  end if;
+  if found and v_own.mode = 'SPECIAL_EVENT' then
+    raise exception 'You''re on the Special Event today — rescues use the Regular workout';
   end if;
   v_req := public.he_required_units(r.request_date);
   v_half := v_req / 2;
@@ -806,7 +990,7 @@ begin
   end if;
 end $$;
 
--- Solo: savior did own 1× + target's 1× (2× total) → target SAVED, savior +1 banked.
+-- Solo: savior did own 1× + target's 1× (2× total) → target SAVED, savior strictly +1 reserved.
 create or replace function public.complete_rescue_solo(p_request_id uuid)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
@@ -836,7 +1020,7 @@ begin
   return jsonb_build_object('awarded_to', r.savior_1_id);
 end $$;
 
--- Co-op: both saviors did own 1× + their share → target SAVED. The +1 waits for award_coop_skip.
+-- Co-op: both saviors did own 1× + their share → target SAVED. The single +1 waits for award_coop_skip.
 create or replace function public.complete_rescue_coop(p_request_id uuid)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
@@ -862,7 +1046,8 @@ begin
   return jsonb_build_object('awaiting_pick', true);
 end $$;
 
--- Saved friend picks which co-op savior receives the single +1 banked skip.
+-- Saved friend picks which co-op savior receives the single +1 reserved skip
+-- (strictly +1 total, even on Boss days; the rescued friend never gets the +3).
 create or replace function public.award_coop_skip(p_request_id uuid, p_recipient_id uuid)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -873,6 +1058,7 @@ begin
   v_me := public.he_me();
   select * into r from public.rescue_requests where id = p_request_id for update;
   if not found or r.status <> 'COMPLETED' or r.mode <> 'COOP' then raise exception 'Rescue is not a completed co-op'; end if;
+  if r.request_date < date '2027-05-01' then raise exception 'Save a Friend unlocks May 1, 2027'; end if;
   if r.skip_recipient_id is not null then raise exception 'The skip was already awarded'; end if;
   if v_me.id <> r.target_user_id then raise exception 'Only the saved friend picks'; end if;
   if p_recipient_id is distinct from r.savior_1_id and p_recipient_id is distinct from r.savior_2_id then
@@ -894,8 +1080,24 @@ begin
   if not found then raise exception 'Only the saved friend can confirm, after the rescue completes'; end if;
 end $$;
 
+-- Own display info (name / emoji / color). Table checks validate the values.
+create or replace function public.update_profile(p_display_name text, p_avatar_emoji text, p_avatar_color text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare v_me public.profiles;
+begin
+  v_me := public.he_me();
+  update public.profiles
+     set display_name = coalesce(nullif(left(trim(p_display_name), 40), ''), display_name),
+         avatar_emoji = coalesce(nullif(trim(p_avatar_emoji), ''), avatar_emoji),
+         avatar_color = coalesce(nullif(trim(p_avatar_color), ''), avatar_color)
+   where id = v_me.id;
+end $$;
+
 -- Settle a past day for the whole group (idempotent; any member may call):
---  • PENDING with enough load → CLEARED (finished late)
+--  • planned skip (if affordable) → SKIPPED
+--  • saved progress that meets the target → finished exactly as tapping FINISHED
+--    (a Special Event still pays +3)
 --  • else auto-skip if affordable, else MISSED → ELIMINATED (libre food)
 --  • after the grace day: settled day without video and without reason → ELIMINATED
 create or replace function public.close_day(p_date date)
@@ -906,6 +1108,8 @@ declare
   v_log    public.daily_logs;
   v_prof   public.profiles;
   v_exp    int;
+  v_afford boolean;
+  v_need   int;
   v_label  text := to_char(p_date, 'Mon FMDD');
   rec      record;
 begin
@@ -931,22 +1135,20 @@ begin
       select * into v_prof from public.profiles where id = rec.id;
       select coalesce(max(w.expiring_skips_left), 0) into v_exp from public.monthly_wallets w
        where w.user_id = rec.id and w.year_month = to_char(p_date, 'YYYY-MM');
-      if v_log.skip_planned and v_exp + v_prof.banked_skips >= public.he_skip_cost(p_date) then
+      v_afford := v_exp + v_prof.banked_skips >= public.he_skip_cost(p_date);
+      if v_log.skip_planned and v_afford then
         perform public.he_spend_skip(rec.id, p_date, true);
         continue;
       end if;
-      if public.he_units(v_log.day_type, v_log.pullups, v_log.pushups, v_log.squats, v_log.distance_km, v_log.plank_seconds)
-         >= public.he_required_units(p_date) + v_log.rescue_carry_units then
-        update public.daily_logs set status = 'CLEARED', finished_at = now()
-         where user_id = rec.id and log_date = p_date;
+      v_need := public.he_mission_units(p_date, v_log.mode, public.he_log_family(v_log)) + v_log.rescue_carry_units;
+      if public.he_log_units(v_log) >= v_need then
+        perform public.he_finish_log(rec.id, p_date);
+      elsif v_afford then
+        perform public.he_spend_skip(rec.id, p_date, true);
       else
-        if v_exp + v_prof.banked_skips >= public.he_skip_cost(p_date) then
-          perform public.he_spend_skip(rec.id, p_date, true);
-        else
-          update public.daily_logs set status = 'MISSED' where user_id = rec.id and log_date = p_date;
-          perform public.he_eliminate(rec.id, p_date,
-            format('Missed %s with no skips left & no rescue — owes libre food 🍕', v_label));
-        end if;
+        update public.daily_logs set status = 'MISSED' where user_id = rec.id and log_date = p_date;
+        perform public.he_eliminate(rec.id, p_date,
+          format('Missed %s with no skips left & no rescue — owes libre food 🍕', v_label));
       end if;
     end loop;
     update public.day_closures set statuses_closed_at = now() where log_date = p_date;
@@ -956,7 +1158,7 @@ begin
     for rec in
       select l.user_id from public.daily_logs l join public.profiles p on p.id = l.user_id
        where l.log_date = p_date and p.status = 'ACTIVE'
-         and l.status in ('CLEARED', 'FARMED_2X', 'SKIPPED', 'SAVED')
+         and l.status in ('CLEARED', 'SPECIAL_CLEARED', 'SKIPPED', 'SAVED')
          and not l.video_posted and coalesce(trim(l.missed_video_reason), '') = ''
     loop
       perform public.he_eliminate(rec.user_id, p_date,
@@ -1012,7 +1214,7 @@ begin
 end $$;
 
 -- -----------------------------------------------------------------------------
--- 8. Function privileges: internal helpers are private; RPCs are for signed-in members.
+-- 9. Function privileges: internal helpers are private; RPCs are for signed-in members.
 -- -----------------------------------------------------------------------------
 do $$
 declare f text;
@@ -1021,7 +1223,9 @@ begin
     'public.he_me()',
     'public.he_require_active(public.profiles)',
     'public.he_eliminate(uuid, date, text)',
+    'public.he_reserved_units(uuid, date, uuid)',
     'public.he_spend_skip(uuid, date, boolean)',
+    'public.he_finish_log(uuid, date)',
     'public.he_commit_carry(uuid, uuid, date, integer)',
     'public.he_mark_saved(uuid, date)',
     'public.he_handle_new_user()',
@@ -1032,7 +1236,7 @@ begin
 
   foreach f in array array[
     'public.ensure_wallets_for_month(text)',
-    'public.log_workout(date, integer, integer, integer, numeric, integer, boolean, text, boolean)',
+    'public.log_workout(date, integer, integer, integer, numeric, integer, integer, boolean, boolean, text, boolean)',
     'public.use_skip(date)',
     'public.set_skip_planned(date, boolean)',
     'public.set_video_posted(date, boolean)',
@@ -1044,10 +1248,12 @@ begin
     'public.complete_rescue_coop(uuid)',
     'public.award_coop_skip(uuid, uuid)',
     'public.confirm_thank_you(uuid, boolean, boolean)',
+    'public.update_profile(text, text, text)',
     'public.close_day(date)',
     'public.close_overdue_days()',
     'public.admin_set_member_status(uuid, text)',
     'public.he_is_member()',
+    'public.he_preview_mode()',
     'public.he_can_log_date(date)',
     'public.he_can_plan_date(date)'
   ] loop
@@ -1057,7 +1263,7 @@ begin
 end $$;
 
 -- -----------------------------------------------------------------------------
--- 9. Realtime: push group changes to every open app
+-- 10. Realtime: push group changes to every open app
 -- -----------------------------------------------------------------------------
 do $$
 declare t text;
@@ -1075,12 +1281,14 @@ begin
   end loop;
 end $$;
 
+-- Ask the API (PostgREST) to pick up the new function signatures right away.
+notify pgrst, 'reload schema';
+
 -- -----------------------------------------------------------------------------
 -- RESET TEST DATA — run manually before Jan 1, 2027 after pre-launch testing:
 --
 --   truncate public.skip_transactions, public.rescue_requests, public.daily_logs,
 --            public.monthly_wallets, public.day_closures;
 --   update public.profiles
---      set banked_skips = 0, sept_gift_claimed = false, status = 'ACTIVE',
---          eliminated_date = null, eliminated_reason = null;
+--      set banked_skips = 0, status = 'ACTIVE', eliminated_date = null, eliminated_reason = null;
 -- -----------------------------------------------------------------------------

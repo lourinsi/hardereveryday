@@ -5,7 +5,7 @@ import * as E from '../lib/harderEveryday'
 import { useApp } from '../state/appContext'
 import { Mascot } from './Mascot'
 import { PreviewDateSwitcher } from './PreviewDateSwitcher'
-import { Sheet } from './ui'
+import { Pill, Sheet } from './ui'
 
 function Title() {
   return (
@@ -16,6 +16,19 @@ function Title() {
         ⭐
       </span>
     </h1>
+  )
+}
+
+/** Special Event / Boss Day / Unlock Day / Sept gift pills for a day (nothing on an ordinary day). */
+export function DayBadges({ info }: { info: E.DayInfo }) {
+  if (!(info.isSpecialEvent || info.isBoss || info.isUnlockDay || info.isSeptGiftDay)) return null
+  return (
+    <div className="flex flex-wrap justify-center gap-1.5">
+      {info.isSpecialEvent && <Pill tone="violet">⭐ Special Event · +3 skips</Pill>}
+      {info.isBoss && <Pill tone="amber">🔒 Boss Day · skip costs {E.BOSS_SKIP_COST}</Pill>}
+      {info.isUnlockDay && <Pill tone="amber">🔓 Unlock Day</Pill>}
+      {info.isSeptGiftDay && <Pill tone="mint">🎁 Sept gift</Pill>}
+    </div>
   )
 }
 
@@ -77,7 +90,14 @@ export function Header() {
             <div className="flex min-w-0 flex-1 flex-col items-center gap-2.5">
               <div className="flex items-center gap-1.5">
                 <Mascot mood={preLaunch ? 'sleepy' : 'happy'} className="-my-3 hidden size-14 shrink-0 animate-bob min-[350px]:block min-[400px]:hidden" />
-                <div className="rounded-full border-[3px] border-white bg-gradient-to-b from-sun to-amber-pop px-5 py-1.5 font-display text-lg font-bold tracking-wide shadow-[0_4px_0_0_#d99a0b] sm:text-2xl">
+                <div
+                  className={cx(
+                    'rounded-full border-[3px] border-white px-5 py-1.5 font-display text-lg font-bold tracking-wide sm:text-2xl',
+                    info.isSpecialEvent
+                      ? 'bg-gradient-to-b from-violet-400 to-violet-500 text-white shadow-[0_4px_0_0_#6d28d9]'
+                      : 'bg-gradient-to-b from-sun to-amber-pop shadow-[0_4px_0_0_#d99a0b]',
+                  )}
+                >
                   2027 CHALLENGE • DAY {info.dayOfYear}
                 </div>
               </div>
@@ -97,7 +117,10 @@ export function Header() {
                   className="min-w-0 flex-1 truncate px-2 py-2 text-center font-display text-[15px] font-semibold tracking-wide uppercase sm:text-lg"
                   title="Back to today"
                 >
-                  {E.formatLongDate(selectedDate)} • {info.dayType === 'STRENGTH' ? '💪 Strength Day' : '🏃 Cardio / Core Day'}
+                  {E.formatLongDate(selectedDate)} •{' '}
+                  <span className={info.dayType === 'STRENGTH' ? 'text-sky-ink' : 'text-mint-deep'}>
+                    {info.dayType === 'STRENGTH' ? '💪 Strength Day' : '🏃 Cardio / Core Day'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -109,6 +132,7 @@ export function Header() {
                   <ChevronRight className="size-6" strokeWidth={3} />
                 </button>
               </div>
+              <DayBadges info={info} />
               <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[13px] font-bold text-ink/80">
                 <Countdown />
                 {selectedDate !== home && (

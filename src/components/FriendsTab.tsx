@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Video, VideoOff } from 'lucide-react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, findLogIn, valuesOfLog, walletOf } from '../lib/selectors'
+import { badgeFor, findLogIn, missionOfLog, summaryOfLog, unitsOfLog, walletOf } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -12,9 +12,9 @@ import { Pill, SectionTitle } from './ui'
 
 const DOT: Record<E.LogStatus, string> = {
   CLEARED: 'bg-mint-pop',
-  FARMED_2X: 'bg-amber-pop',
+  SPECIAL_CLEARED: 'bg-violet-400',
   SKIPPED: 'bg-slate-300',
-  SAVED: 'bg-violet-400',
+  SAVED: 'bg-sky-pop',
   MISSED: 'bg-sos',
   PENDING: 'bg-white border-2 border-line-strong',
 }
@@ -38,7 +38,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
           </div>
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[13px] font-bold text-ink-soft">
             <span>⏳ {wallet.expiringLeft} expiring ({E.MONTH_SHORT[E.parseISODate(date).monthIndex]})</span>
-            <span>🪙 {wallet.banked} banked</span>
+            <span>🪙 {wallet.banked} reserved</span>
             {p.status === 'ELIMINATED' && p.eliminated_reason && <span className="text-sos-ink">{p.eliminated_reason}</span>}
           </div>
         </div>
@@ -46,15 +46,16 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-cream px-3 py-2 text-sm font-bold">
-        {log && (log.status === 'CLEARED' || log.status === 'FARMED_2X' || (log.status === 'PENDING' && E.workoutUnits(log.day_type, valuesOfLog(log)) > 0)) ? (
+        {log && (E.isWorkoutDone(log.status) || (log.status === 'PENDING' && unitsOfLog(log) > 0)) ? (
           <span>
+            {log.mode === 'SPECIAL_EVENT' && '⭐ Special Event: '}
             {log.status === 'PENDING' ? 'So far: ' : ''}
-            {E.summarizeWorkout(log.day_type, valuesOfLog(log))} ={' '}
-            <b>{E.formatUnits(log.day_type, E.workoutUnits(log.day_type, valuesOfLog(log)))}</b>
+            {summaryOfLog(log)} = <b>{E.formatUnits(missionOfLog(log).family, unitsOfLog(log))}</b>
+            {log.status === 'SPECIAL_CLEARED' && <span className="text-violet-700"> · +3 reserved</span>}
           </span>
         ) : log?.status === 'SKIPPED' ? (
           <span>
-            Rest day · −{log.expiring_skips_used} expiring{log.banked_skips_used ? `, −${log.banked_skips_used} banked` : ''}
+            Rest day · −{log.expiring_skips_used} expiring{log.banked_skips_used ? `, −${log.banked_skips_used} reserved` : ''}
           </span>
         ) : log?.status === 'SAVED' ? (
           <span>Saved by friends 🤝</span>

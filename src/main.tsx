@@ -15,3 +15,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('SW registration failed', err))
   })
 }
+
+// Dev only: re-verify the 2027 rule engine (anchors, totals, balancer) in the console on each reload.
+if (import.meta.env.DEV) {
+  window.setTimeout(() => void import('./lib/ruleSelfTest.ts').then((m) => m.logRuleSelfTest()), 1500)
+}

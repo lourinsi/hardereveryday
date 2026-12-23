@@ -8,21 +8,26 @@ import * as E from './harderEveryday'
 import * as R from './demoRules'
 import { BackendError, type ActionResult, type Backend, type LogWorkoutInput, type Profile, type ProfilePatch, type Snapshot } from './types'
 
-const STORAGE_KEY = 'he.demo.v1'
+const STORAGE_KEY = 'he.demo.v3'
+/** Demo data saved under earlier rulesets (v2 still had 2× farming) — dropped on first load. */
+const LEGACY_KEYS = ['he.demo.v1', 'he.demo.v2']
 export const DEMO_ME = 'me'
+
+type SpecialChoice = 'SPECIAL' | 'REGULAR' | 'SKIP'
 
 interface Persona {
   keys: Record<E.DayType, E.ExerciseKey[]>
   skipRate: number
-  farmer?: boolean
+  /** What they do on Days 100 / 200 / 300. */
+  special: SpecialChoice
   forgetful?: boolean
 }
 
 const PERSONAS: Record<string, Persona> = {
-  leo: { keys: { STRENGTH: ['pushups'], CARDIO_CORE: ['distanceTenths'] }, skipRate: 0.05 },
-  mark: { keys: { STRENGTH: ['pushups', 'pullups'], CARDIO_CORE: ['distanceTenths', 'plankSeconds'] }, skipRate: 0.04, farmer: true },
-  dave: { keys: { STRENGTH: ['pushups', 'squats'], CARDIO_CORE: ['distanceTenths'] }, skipRate: 0.45, forgetful: true },
-  sam: { keys: { STRENGTH: ['squats'], CARDIO_CORE: ['plankSeconds'] }, skipRate: 0.15 },
+  leo: { keys: { STRENGTH: ['pushups'], CARDIO_CORE: ['distanceTenths'] }, skipRate: 0.05, special: 'SPECIAL' },
+  mark: { keys: { STRENGTH: ['pushups', 'pullups'], CARDIO_CORE: ['distanceTenths', 'plankSeconds'] }, skipRate: 0.04, special: 'SPECIAL' },
+  dave: { keys: { STRENGTH: ['pushups', 'squats'], CARDIO_CORE: ['distanceTenths', 'jumps'] }, skipRate: 0.45, special: 'SKIP', forgetful: true },
+  sam: { keys: { STRENGTH: ['squats'], CARDIO_CORE: ['plankSeconds', 'jumps'] }, skipRate: 0.15, special: 'REGULAR' },
 }
 const FRIEND_IDS = Object.keys(PERSONAS)
 const SAVIOR_PREFERENCE = ['mark', 'leo', 'sam', 'dave']
@@ -38,11 +43,10 @@ function seed(): R.DemoDB {
     eliminated_date: null,
     eliminated_reason: null,
     banked_skips: 0,
-    sept_gift_claimed: false,
     created_at: '2026-12-01T00:00:00.000Z',
   })
   return {
-    version: 1,
+    version: 3,
     profiles: [
       p(DEMO_ME, 'You', '🐶', '#FFE27A', 'admin'),
       p('leo', 'Leo', '🦁', '#FFD8A8'),
@@ -78,56 +82,82 @@ function safe(fn: () => void) {
   }
 }
 
-function personaWorkout(db: R.DemoDB, id: string, date: E.ISODate, multiplier: number, videoPosted = true) {
-  const info = E.getDayInfo(date)
+function personaWorkout(db: R.DemoDB, id: string, date: E.ISODate, videoPosted = true, mode: E.DayMode = 'REGULAR') {
+  const mission = E.missionFor(date, mode)
   const existing = R.findLog(db, id, date)
-  const total =
-    info.requiredUnits * multiplier + (existing?.rescue_carry_units ?? 0) + R.reservedUnits(db, id, date)
-  const values = E.autoFill(info.dayType, PERSONAS[id]?.keys[info.dayType] ?? ['pushups', 'distanceTenths'], total)
-  R.logWorkout(db, id, { date, values, markFinished: true, videoPosted })
+  const carry = mode === 'REGULAR' ? (existing?.rescue_carry_units ?? 0) + R.reservedUnits(db, id, date) : 0
+  const total = mission.requiredUnits + carry
+  const keys = PERSONAS[id]?.keys[mission.family] ?? [E.exercisesFor(mission.family)[0].key]
+  const values = E.autoFill(mission.family, keys, total)
+  R.logWorkout(db, id, { date, mode, values, markFinished: true, videoPosted })
+}
+
+function restDay(db: R.DemoDB, id: string, date: E.ISODate) {
+  R.spendSkip(db, id, date)
+  R.setVideoPosted(db, id, date, true)
 }
 
 function simulateFriendPast(db: R.DemoDB, id: string, date: E.ISODate) {
   const persona = PERSONAS[id]
-  const profile = R.profileOf(db, id)
-  if (profile.status !== 'ACTIVE') return
+  if (R.profileOf(db, id).status !== 'ACTIVE') return
   const log = R.findLog(db, id, date)
   if (log && log.status !== 'PENDING') return
   const info = E.getDayInfo(date)
   const busySaving = R.reservedUnits(db, id, date) > 0
-  if (!busySaving && rand(id, date, 'skip') < persona.skipRate && E.canAffordSkip(date, R.walletState(db, id, date))) {
-    R.spendSkip(db, id, date)
-    R.setVideoPosted(db, id, date, true)
-    return
+  const canRest = !busySaving && E.canAffordSkip(date, R.walletState(db, id, date))
+  if (info.isSpecialEvent && !busySaving) {
+    if (persona.special === 'SPECIAL') return personaWorkout(db, id, date, true, 'SPECIAL_EVENT')
+    if (persona.special === 'SKIP' && canRest) return restDay(db, id, date)
   }
-  const farm = persona.farmer && info.unlocksActive && rand(id, date, 'farm') < 0.5
+  if (canRest && rand(id, date, 'skip') < persona.skipRate) return restDay(db, id, date)
   const forgot = !!persona.forgetful && rand(id, date, 'video') < 0.1
-  personaWorkout(db, id, date, farm ? 2 : 1, !forgot)
+  personaWorkout(db, id, date, !forgot)
   if (forgot) R.getOrCreateLog(db, id, date).missed_video_reason = 'Phone died 🔋 — sent it the next morning'
 }
 
+/** Today's live picture: Leo and Mark done (or on the Special Event), Sam resting, Dave not yet / SOS. */
 function simulateFriendToday(db: R.DemoDB, id: string, today: E.ISODate) {
   if (R.profileOf(db, id).status !== 'ACTIVE' || R.findLog(db, id, today)) return
   const info = E.getDayInfo(today)
-  if (id === 'leo') personaWorkout(db, id, today, 1)
-  else if (id === 'mark') personaWorkout(db, id, today, info.unlocksActive ? 2 : 1)
+  if (info.isSpecialEvent && PERSONAS[id].special === 'SPECIAL') return personaWorkout(db, id, today, true, 'SPECIAL_EVENT')
+  if (id === 'leo' || id === 'mark') personaWorkout(db, id, today)
   else if (id === 'sam') {
-    if (E.canAffordSkip(today, R.walletState(db, id, today))) {
-      R.spendSkip(db, id, today)
-      R.setVideoPosted(db, id, today, true)
-    } else personaWorkout(db, id, today, 1)
+    if (!info.isSpecialEvent && E.canAffordSkip(today, R.walletState(db, id, today))) restDay(db, id, today)
+    else personaWorkout(db, id, today)
   } else {
     R.getOrCreateLog(db, id, today)
     if (E.rescueEligible(today, R.walletState(db, id, today))) R.requestRescue(db, id, id, today)
   }
 }
 
-/** Days you jump over with Preview Date are auto-cleared so you stay in the game. */
+/**
+ * Days you jump over with Preview Date play out the way you planned them, so you stay in the game:
+ * a scheduled rest is taken (when you can afford it), a saved plan is finished as planned (topped up
+ * to a Regular 1× with the same exercises if it was short), and an untouched day is auto-cleared
+ * (Regular, 1×). Each one counts its GC video as posted.
+ */
 function autopilotMe(db: R.DemoDB, date: E.ISODate) {
-  if (R.profileOf(db, DEMO_ME).status !== 'ACTIVE' || R.findLog(db, DEMO_ME, date)) return
-  const info = E.getDayInfo(date)
-  const values = E.autoFill(info.dayType, info.dayType === 'STRENGTH' ? ['pushups'] : ['distanceTenths'], info.requiredUnits)
-  R.logWorkout(db, DEMO_ME, { date, values, markFinished: true, videoPosted: true, note: '⏩ Auto-filled (time travel)' })
+  if (R.profileOf(db, DEMO_ME).status !== 'ACTIVE') return
+  const log = R.findLog(db, DEMO_ME, date)
+  if (log && log.status !== 'PENDING') return
+  if (log?.skip_planned) {
+    if (E.canAffordSkip(date, R.walletState(db, DEMO_ME, date))) {
+      R.spendSkip(db, DEMO_ME, date)
+      R.setVideoPosted(db, DEMO_ME, date, true)
+      return
+    }
+    R.setSkipPlanned(db, DEMO_ME, date, false)
+  }
+  if (log && R.logUnits(log) > 0 && R.logUnits(log) >= E.finishNeed(R.logMission(log), log.rescue_carry_units)) {
+    const note = log.note ?? '⏩ Done as planned (time travel)'
+    R.logWorkout(db, DEMO_ME, { date, mode: log.mode, values: R.logValues(log), markFinished: true, videoPosted: true, note })
+    return
+  }
+  const mission = E.missionFor(date)
+  const defs = E.exercisesFor(mission.family)
+  const planned = log ? defs.filter((d) => R.logValues(log)[d.key] > 0).map((d) => d.key) : []
+  const values = E.autoFill(mission.family, planned.length ? planned : [defs[0].key], mission.requiredUnits)
+  R.logWorkout(db, DEMO_ME, { date, mode: 'REGULAR', values, markFinished: true, videoPosted: true, note: '⏩ Auto-filled (time travel)' })
 }
 
 function advance(db: R.DemoDB, today: E.ISODate) {
@@ -154,10 +184,11 @@ function advance(db: R.DemoDB, today: E.ISODate) {
 
 function loadDB(): R.DemoDB | null {
   try {
+    for (const key of LEGACY_KEYS) localStorage.removeItem(key)
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as R.DemoDB
-    return parsed?.version === 1 && Array.isArray(parsed.profiles) ? parsed : null
+    return parsed?.version === 3 && Array.isArray(parsed.profiles) ? parsed : null
   } catch {
     return null
   }
@@ -236,6 +267,7 @@ export class DemoBackend implements Backend {
     void this.mutate((db) => advance(db, today))
   }
 
+  /** Reset Demo Data: fresh group, re-simulated up to the current (preview) date. */
   reset() {
     const db = seed()
     advance(db, this.today)
@@ -262,7 +294,7 @@ export class DemoBackend implements Backend {
     })
   }
 
-  /** Simulated friends claim the empty savior slot(s) and log the load they need. */
+  /** Simulated friends claim the empty savior slot(s) and log the load they need (Regular track). */
   simulateSaviors(requestId: string, mode: E.RescueMode) {
     return this.mutate((db) => {
       const r = db.rescues.find((x) => x.id === requestId)
@@ -273,22 +305,21 @@ export class DemoBackend implements Backend {
           if ([r.target_user_id, r.savior_1_id, r.savior_2_id].includes(c)) return false
           if (R.profileOf(db, c).status !== 'ACTIVE') return false
           const own = R.findLog(db, c, r.request_date)
-          return !own || own.status === 'PENDING' || E.isWorkoutDone(own.status)
+          return !own || (own.mode === 'REGULAR' && (own.status === 'PENDING' || own.status === 'CLEARED'))
         })
-        if (!id) throw new BackendError('No free friends left to help')
+        if (!id) throw new BackendError('No free friends left to help (anyone on the Special Event can’t carry)')
         return id
       }
       if (!r.savior_1_id) R.claimRescue(db, pick(), r.id, mode)
       if ((mode === 'COOP' || r.mode === 'COOP') && !r.savior_2_id) R.claimRescue(db, pick(), r.id, 'COOP')
+      const mission = E.missionFor(r.request_date)
       for (const sid of [r.savior_1_id, r.savior_2_id]) {
         if (!sid || sid === DEMO_ME) continue
         const log = R.getOrCreateLog(db, sid, r.request_date)
-        const multiplier = log.farm_awarded ? 2 : 1
-        const total = E.requiredUnitsFor(r.request_date) * multiplier + log.rescue_carry_units + R.reservedUnits(db, sid, r.request_date)
+        const total = mission.requiredUnits + log.rescue_carry_units + R.reservedUnits(db, sid, r.request_date)
         if (R.logUnits(log) < total) {
-          const info = E.getDayInfo(r.request_date)
-          const values = E.autoFill(info.dayType, PERSONAS[sid].keys[info.dayType], total)
-          R.logWorkout(db, sid, { date: r.request_date, values, markFinished: true, videoPosted: true })
+          const values = E.autoFill(mission.family, PERSONAS[sid].keys[mission.family], total)
+          R.logWorkout(db, sid, { date: r.request_date, mode: 'REGULAR', values, markFinished: true, videoPosted: true })
         }
       }
     })
@@ -305,7 +336,7 @@ export class DemoBackend implements Backend {
       logs: db.logs,
       rescues: db.rescues,
       transactions: db.transactions.filter((t) => t.user_id === DEMO_ME),
-      previewWindowOpen: false,
+      previewWindowOpen: true,
     })
   }
 

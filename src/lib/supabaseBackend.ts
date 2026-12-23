@@ -100,18 +100,20 @@ export class SupabaseBackend implements Backend {
 
   async logWorkout(input: LogWorkoutInput): Promise<ActionResult> {
     const v = input.values
-    const res = await this.rpc<{ status: E.LogStatus; farmed: boolean }>('log_workout', {
+    const res = await this.rpc<{ status: E.LogStatus; special_bonus: number }>('log_workout', {
       p_date: input.date,
       p_pullups: v.pullups,
       p_pushups: v.pushups,
       p_squats: v.squats,
       p_distance_km: E.tenthsToKm(v.distanceTenths),
       p_plank_seconds: v.plankSeconds,
+      p_jumps: v.jumps,
+      p_is_special_event: input.mode === 'SPECIAL_EVENT',
       p_video_posted: input.videoPosted ?? null,
       p_note: input.note ?? null,
       p_mark_finished: input.markFinished,
     })
-    return { status: res?.status, farmed: Boolean(res?.farmed) }
+    return { status: res?.status, specialBonus: Number(res?.special_bonus ?? 0) }
   }
 
   async spendSkip(date: E.ISODate): Promise<ActionResult> {
@@ -146,7 +148,7 @@ export class SupabaseBackend implements Backend {
 
   async completeRescueSolo(requestId: string): Promise<ActionResult> {
     await this.rpc('complete_rescue_solo', { p_request_id: requestId })
-    return { message: 'Rescue complete! +1 banked skip' }
+    return { message: 'Rescue complete! +1 reserved skip' }
   }
 
   async completeRescueCoop(requestId: string): Promise<ActionResult> {
@@ -163,8 +165,11 @@ export class SupabaseBackend implements Backend {
   }
 
   async updateProfile(patch: ProfilePatch) {
-    const { error } = await this.client.from('profiles').update(patch).eq('id', this.userId)
-    if (error) throw new BackendError(error.message)
+    await this.rpc('update_profile', {
+      p_display_name: patch.display_name ?? null,
+      p_avatar_emoji: patch.avatar_emoji ?? null,
+      p_avatar_color: patch.avatar_color ?? null,
+    })
   }
 
   async adminSetStatus(userId: string, status: E.MemberStatus) {

@@ -29,8 +29,10 @@ export interface AppState {
   nowMs: number
   tab: TabId
   setTab: (t: TabId) => void
-  /** True when the signed-in user may log/skip on `date` right now. */
+  /** True when the signed-in user may finish / skip / post video on `date` right now (date is "today"). */
   canLog: (date: ISODate) => boolean
+  /** True when the user may save workout progress or schedule a skip on `date` (today or later). */
+  canPlan: (date: ISODate) => boolean
   notify: (text: string, tone?: ToastTone) => void
   celebrate: () => void
   /** Run a backend action with busy state, toasts and a reload. */
