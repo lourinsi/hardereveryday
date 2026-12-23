@@ -2,19 +2,29 @@ import { Lock, Video } from 'lucide-react'
 import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
 import { findLogIn, nameOf, rescueForTarget, summaryOfLog, walletOf } from '../lib/selectors'
-import type { DailyLog } from '../lib/types'
+import type { DailyLog, Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Mascot } from './Mascot'
 import { ChunkyButton, Notice, Sheet, Toggle } from './ui'
 
-/** Banner for a settled / special day of mine. */
-export function MyDayBanner({ date, log }: { date: E.ISODate; log: DailyLog | undefined }) {
+/**
+ * Banner for a settled / special day: mine, or a friend's (read-only, from the Calendar's Date View).
+ * Only my own day, on the day itself, gets a live GC video toggle.
+ */
+export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLog | undefined; person: Profile }) {
   const { snapshot, me, backend, run, canLog } = useApp()
-  const editable = canLog(date)
-  if (me.status === 'ELIMINATED') {
-    return (
+  const isMe = person.id === me.id
+  const editable = isMe && canLog(date)
+  // A friend's days before they were knocked out still show what they did.
+  const out = person.status === 'ELIMINATED' && (isMe || !person.eliminated_date || person.eliminated_date <= date)
+  if (out) {
+    return isMe ? (
       <Notice tone="sos" icon={<span className="text-2xl">🍕</span>} title="You're out — libre food time!">
         {me.eliminated_reason ?? 'Eliminated.'} An admin can reinstate you from Rules → Group if this was a mistake.
+      </Notice>
+    ) : (
+      <Notice tone="slate" icon={<span className="text-2xl">🍕</span>} title={`${person.display_name} is out — owes the group libre food`}>
+        {person.eliminated_reason ?? 'Eliminated.'}
       </Notice>
     )
   }
@@ -43,14 +53,14 @@ export function MyDayBanner({ date, log }: { date: E.ISODate; log: DailyLog | un
     )
   }
   if (log.status === 'SAVED') {
-    const r = rescueForTarget(snapshot, me.id, date)
+    const r = rescueForTarget(snapshot, person.id, date)
     return (
       <section className="card flex flex-col items-center gap-3 p-5 text-center">
         <div className="text-5xl">🤝</div>
-        <div className="font-display text-2xl font-semibold">You were saved!</div>
+        <div className="font-display text-2xl font-semibold">{isMe ? 'You were saved!' : `${person.display_name} was saved!`}</div>
         <p className="text-sm font-bold text-ink-soft">
-          {r ? `Carried by ${nameOf(snapshot, r.savior_1_id)}${r.savior_2_id ? ` + ${nameOf(snapshot, r.savior_2_id)}` : ''}.` : ''} Pay the
-          thank-you tax below and post your GC video.
+          {r ? `Carried by ${nameOf(snapshot, r.savior_1_id)}${r.savior_2_id ? ` + ${nameOf(snapshot, r.savior_2_id)}` : ''}.` : ''}
+          {isMe && ' Pay the thank-you tax below and post your GC video.'}
         </p>
         {videoToggle}
       </section>

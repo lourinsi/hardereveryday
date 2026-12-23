@@ -22,7 +22,7 @@ const inputModeOf = (key: E.ExerciseKey) => (key === 'distanceTenths' ? 'decimal
  * day it adopts stored values only when they change underneath (another
  * device, time-travel autopilot), so video toggles or partial saves never wipe
  * edits. `checked` spans both families so switching paths on Days 100/200/300
- * keeps each family's boxes.
+ * keeps each family's boxes. With `ownerName` it shows a friend's log, read-only (no Finish button).
  */
 export function WorkoutLogger({
   info,
@@ -31,6 +31,7 @@ export function WorkoutLogger({
   carryNames,
   editable,
   canFinish,
+  ownerName,
 }: {
   info: E.DayInfo
   log: DailyLog | undefined
@@ -38,6 +39,8 @@ export function WorkoutLogger({
   carryNames: string[]
   editable: boolean
   canFinish: boolean
+  /** Whose log this is, when it isn't yours: shown read-only. */
+  ownerName?: string
 }) {
   const { backend, run, notify, celebrate, today } = useApp()
   const planning = info.date > today
@@ -67,12 +70,14 @@ export function WorkoutLogger({
   // Rescue loads ride on the Regular workout only (Special Event can't carry a friend).
   const missionCarry = special ? 0 : carry
   const target = mission.requiredUnits + missionCarry
-  const units = E.workoutUnits(family, values)
+  const units = E.missionUnits(mission, values)
   const needToFinish = E.finishNeed(mission, special ? 0 : committedCarry)
   const canFinishNow = canFinish && editable && !log?.skip_planned && units >= needToFinish
-  const clean = E.sanitizeWorkout(family, values)
-  const dirty = path !== savedPath || JSON.stringify(clean) !== JSON.stringify(E.sanitizeWorkout(family, saved))
-  const defs = E.exercisesFor(family)
+  const clean = E.sanitizeWorkout(mission, values)
+  const dirty = path !== savedPath || JSON.stringify(clean) !== JSON.stringify(E.sanitizeWorkout(mission, saved))
+  // A Special Event is push-ups only: one row, nothing to split.
+  const defs = mission.exercises
+  const single = defs.length === 1
   const inFamily = (k: E.ExerciseKey) => defs.some((d) => d.key === k)
   const familyChecked = checked.filter(inFamily)
 
@@ -97,11 +102,14 @@ export function WorkoutLogger({
     if (p === path) return
     const next = missionOfPath(info.date, p)
     setPath(p)
-    const nextDefs = E.exercisesFor(next.family)
+    const nextDefs = next.exercises
     const fam = checked.filter((k) => nextDefs.some((d) => d.key === k))
     const nextTarget = next.requiredUnits + (next.mode === 'REGULAR' ? carry : 0)
     if (autoSplit && fam.length) setValues(E.redistribute(next.family, values, fam, nextTarget))
-    if (next.mode === 'SPECIAL_EVENT') notify(`Special Event! ${E.missionEquivalents(next)[0]} (any strength mix) = +3 reserved skips ⭐`, 'gold')
+    if (next.mode === 'SPECIAL_EVENT') {
+      const only = next.exercises.length === 1 ? ` — ${next.exercises[0].label.toLowerCase()} only, no splitting` : ''
+      notify(`Special Event! ${E.missionEquivalents(next)[0]}${only} = +3 reserved skips ⭐`, 'gold')
+    }
   }
 
   const setAuto = (on: boolean) => {
@@ -130,7 +138,13 @@ export function WorkoutLogger({
       onChange={choosePath}
       disabled={!editable || finished}
       specialBlocked={carry > 0 && !special ? "You're carrying a friend today — rescues use the Regular workout, so the Special Event is off." : undefined}
-      note={finished ? `Locked in: you finished the ${special ? 'Special Event' : 'Regular workout'} today.` : undefined}
+      note={
+        finished
+          ? `Locked in: ${ownerName ?? 'you'} finished the ${special ? 'Special Event' : 'Regular workout'}${ownerName ? '' : ' today'}.`
+          : ownerName
+            ? `${ownerName}'s pick so far — it locks when they mark the day done.`
+            : undefined
+      }
     />
   ) : undefined
 
@@ -149,8 +163,14 @@ export function WorkoutLogger({
       <section className="card p-4 sm:p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 font-display text-lg font-semibold tracking-wide sm:text-xl">
-            <span aria-hidden="true">👉</span> {planning ? 'WHAT ARE YOU PLANNING?' : 'WHAT ARE YOU DOING TODAY?'}
+            <span aria-hidden="true">{ownerName ? '👀' : '👉'}</span>{' '}
+            {ownerName ? `${ownerName.toUpperCase()}'S WORKOUT` : planning ? 'WHAT ARE YOU PLANNING?' : 'WHAT ARE YOU DOING TODAY?'}
           </h2>
+          {single ? (
+            <span className="inline-flex shrink-0 items-center rounded-full border-2 border-violet-300 bg-violet-50 px-2.5 py-1 text-[11px] font-extrabold tracking-wide text-violet-700 uppercase">
+              {defs[0].label} only · no split
+            </span>
+          ) : (
           <button
             type="button"
             onClick={() => setAuto(!autoSplit)}
@@ -164,6 +184,7 @@ export function WorkoutLogger({
             {autoSplit ? <Link2 className="size-3.5" /> : <Link2Off className="size-3.5" />}
             {autoSplit ? 'Auto-split' : 'Manual'}
           </button>
+          )}
         </div>
 
         <ul className="divide-y-2 divide-dashed divide-line">
@@ -211,18 +232,20 @@ export function WorkoutLogger({
         </ul>
 
         <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
-          <ChunkyButton
-            size="lg"
-            tone={special ? 'violet' : 'coral'}
-            className="relative flex-1 overflow-hidden"
-            disabled={!canFinishNow}
-            onClick={() => void save(true)}
-          >
-            <span className="shine pointer-events-none absolute inset-0" />
-            <span aria-hidden="true">{special ? '🌟' : '🎉'}</span>
-            {finished ? 'UPDATE MY LOG' : special ? 'FINISHED! CLAIM +3 SKIPS' : 'FINISHED! MARK AS DONE'}
-          </ChunkyButton>
-          <div className="flex justify-center sm:justify-start">
+          {!ownerName && (
+            <ChunkyButton
+              size="lg"
+              tone={special ? 'violet' : 'coral'}
+              className="relative flex-1 overflow-hidden"
+              disabled={!canFinishNow}
+              onClick={() => void save(true)}
+            >
+              <span className="shine pointer-events-none absolute inset-0" />
+              <span aria-hidden="true">{special ? '🌟' : '🎉'}</span>
+              {finished ? 'UPDATE MY LOG' : special ? 'FINISHED! CLAIM +3 SKIPS' : 'FINISHED! MARK AS DONE'}
+            </ChunkyButton>
+          )}
+          <div className={cx('flex justify-center', !ownerName && 'sm:justify-start')}>
             <Toggle
               checked={!!log?.video_posted}
               disabled={!canFinish || !editable || log?.status === 'MISSED'}
@@ -238,7 +261,11 @@ export function WorkoutLogger({
           <p className="mt-2 text-center text-sm font-bold text-ink-soft">
             {log?.skip_planned
               ? 'Untick the scheduled skip before finishing this workout.'
-              : `${E.formatUnits(family, Math.max(0, needToFinish - units))} more to clear ${special ? 'the Special Event' : 'today'}${committedCarry > 0 && !special ? ' (incl. the friend you carried)' : ''}`}
+              : `${
+                  single && family === 'STRENGTH'
+                    ? `${E.formatPoints(Math.max(0, needToFinish - units))} ${defs[0].plural}`
+                    : E.formatUnits(family, Math.max(0, needToFinish - units))
+                } more to clear ${special ? 'the Special Event' : 'today'}${committedCarry > 0 && !special ? ' (incl. the friend you carried)' : ''}`}
           </p>
         )}
 

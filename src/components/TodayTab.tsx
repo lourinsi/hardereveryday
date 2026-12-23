@@ -1,13 +1,10 @@
 import { CalendarDays, FlaskConical } from 'lucide-react'
 import * as E from '../lib/harderEveryday'
-import { findLogIn } from '../lib/selectors'
 import { useApp } from '../state/appContext'
-import { DayPlanner } from './DayPlanner'
-import { VideoReasonCard } from './DayStatus'
+import { DayView } from './DayView'
 import { FriendsStrip } from './FriendsStrip'
 import { Mascot } from './Mascot'
-import { RescueBoard } from './RescueBoard'
-import { ChunkyButton, Notice } from './ui'
+import { ChunkyButton } from './ui'
 
 function LaunchHero() {
   const { nowMs, setPreviewDate, setTab } = useApp()
@@ -52,39 +49,11 @@ function LaunchHero() {
 }
 
 export function TodayTab() {
-  const { snapshot, me, today, previewDate, selectedDate } = useApp()
-  const preLaunch = today < E.CHALLENGE_START
-  const yesterday = E.addDays(today, -1)
-  const yLog = selectedDate === today && E.isInChallenge(yesterday) ? findLogIn(snapshot, me.id, yesterday) : undefined
-  const yNeedsReason =
-    !!yLog && E.videoNeedsReason({ date: yesterday, today, status: yLog.status, videoPosted: yLog.video_posted, reason: yLog.missed_video_reason })
-
+  const { me, today, previewDate, selectedDate } = useApp()
   return (
     <div className="space-y-6">
-      {preLaunch && !previewDate && <LaunchHero />}
-
-      {selectedDate > today && E.isInChallenge(today) && (
-        <Notice tone="sky" icon={<span className="text-xl">🔭</span>} title={`Plan for ${E.formatWeekdayDate(selectedDate)}`}>
-          Plan exercises and schedule a skip now. Finishing and video check-in open on the day itself.
-        </Notice>
-      )}
-      {selectedDate < today && (
-        <Notice tone="slate" icon={<span className="text-xl">📜</span>} title={`Looking back: ${E.formatWeekdayDate(selectedDate)}`}>
-          Past days are read-only.
-        </Notice>
-      )}
-      {preLaunch && previewDate === null && (
-        <Notice tone="amber" icon={<span className="text-xl">👀</span>} title={`${E.formatWeekdayDate(selectedDate)} preview`}>
-          Plan with the exercise checkboxes now — finishing and video check-in open on the day itself. Want to test everything today? Tap
-          <b> Preview date</b> (top right).
-        </Notice>
-      )}
-
-      {yNeedsReason && yLog && <VideoReasonCard log={yLog} />}
-      <DayPlanner date={selectedDate} />
-
-      <RescueBoard date={selectedDate} onlyMine />
-
+      {today < E.CHALLENGE_START && !previewDate && <LaunchHero />}
+      <DayView dateStr={selectedDate} selectedUserId={me.id} liveBanner={false} />
       <FriendsStrip date={selectedDate} />
     </div>
   )

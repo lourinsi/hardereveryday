@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Confetti } from '../components/Confetti'
 import { Toasts } from '../components/Toasts'
 import { Splash } from '../components/Splash'
@@ -8,22 +8,17 @@ import type { Backend, Snapshot } from '../lib/types'
 import {
   AppContext,
   PREVIEW_STORAGE_KEY,
-  TABS,
   readStoredPreview,
   type AppState,
   type TabId,
   type ToastMsg,
   type ToastTone,
 } from './appContext'
+import { ME_PARAM, historyState, parseRoute, routeHash, type Route, type RouteHistoryState } from './route'
 
 // Module-level counters: only one provider is mounted at a time.
 let toastSeq = 0
 let loadSeq = 0
-
-function tabFromHash(): TabId {
-  const h = window.location.hash.replace('#', '') as TabId
-  return TABS.includes(h) ? h : 'today'
-}
 
 export function AppProvider({ backend, demo, children }: { backend: Backend; demo: DemoBackend | null; children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
@@ -33,7 +28,12 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const realToday = E.manilaToday(nowMs)
   const today = previewDate ?? realToday
   const [selectedDate, setSelectedDate] = useState<E.ISODate>(() => E.clampToChallenge(today))
-  const [tab, setTabState] = useState<TabId>(tabFromHash)
+  const [hash, setHash] = useState(() => window.location.hash)
+  const route = useMemo(() => parseRoute(hash), [hash])
+  const tab = route.tab
+  const dateView = route.date
+  /** Grid scroll to put back once Back has returned from a Date View and the grid has rendered. */
+  const restoreScroll = useRef<number | null>(null)
   const [toasts, setToasts] = useState<ToastMsg[]>([])
   const [confettiKey, setConfettiKey] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -87,16 +87,33 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     })()
   }, [backend, demo, today, realToday, reload])
 
+  // Back / Forward (and hand-edited hashes) re-read the URL. Only popstate restores the grid's
+  // scroll: hashchange can follow it a task later, after the restore has already run.
   useEffect(() => {
-    const onHash = () => setTabState(tabFromHash())
+    const onPop = () => {
+      const r = parseRoute(window.location.hash)
+      const y = historyState().heScrollY
+      restoreScroll.current = r.tab === 'calendar' && !r.date && y !== undefined ? y : null
+      setHash(window.location.hash)
+    }
+    const onHash = () => setHash(window.location.hash)
+    window.addEventListener('popstate', onPop)
     window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    return () => {
+      window.removeEventListener('popstate', onPop)
+      window.removeEventListener('hashchange', onHash)
+    }
   }, [])
+  useLayoutEffect(() => {
+    if (restoreScroll.current === null) return
+    window.scrollTo({ top: restoreScroll.current, behavior: 'instant' })
+    restoreScroll.current = null
+  }, [hash])
 
-  const setTab = useCallback((t: TabId) => {
-    setTabState(t)
-    if (window.location.hash !== `#${t}`) window.history.pushState(null, '', `#${t}`)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+  const go = useCallback((next: Route, mode: 'push' | 'replace', state: RouteHistoryState | null = null) => {
+    if (mode === 'push') window.history.pushState(state, '', routeHash(next))
+    else window.history.replaceState(state, '', routeHash(next))
+    setHash(window.location.hash)
   }, [])
 
   const setPreviewDate = useCallback((d: E.ISODate | null) => {
@@ -138,6 +155,71 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
 
   const me = snapshot?.profiles.find((p) => p.id === snapshot.meId) ?? null
 
+  // Calendar grid state lives in the URL, so Back from a Date View (or a reload) restores it.
+  const calendarMonth = route.month ?? E.parseISODate(dateView ?? selectedDate).monthIndex
+  const calendarPersonId = useMemo(() => {
+    if (!snapshot || !me) return ''
+    const f = route.friend?.trim().toLowerCase()
+    if (!f || f === ME_PARAM) return me.id
+    const p =
+      snapshot.profiles.find((x) => x.id.toLowerCase() === f) ?? snapshot.profiles.find((x) => x.display_name.trim().toLowerCase() === f)
+    return p?.id ?? me.id
+  }, [snapshot, me, route.friend])
+  const meId = me?.id
+  const friendParam = useCallback((id: string) => (id === meId ? ME_PARAM : id), [meId])
+
+  const setCalendarView = useCallback(
+    (view: { month?: number; personId?: string }) =>
+      go(
+        { tab: 'calendar', date: null, month: view.month ?? calendarMonth, friend: friendParam(view.personId ?? calendarPersonId) },
+        'replace',
+        window.history.state as RouteHistoryState | null,
+      ),
+    [go, calendarMonth, calendarPersonId, friendParam],
+  )
+
+  const openDateView = useCallback(
+    (date: E.ISODate) => {
+      const grid: Route = { tab: 'calendar', date: null, month: calendarMonth, friend: friendParam(calendarPersonId) }
+      // Pin the grid's month, friend and scroll on its own entry, so Back lands exactly where you were.
+      window.history.replaceState({ ...historyState(), heScrollY: window.scrollY } satisfies RouteHistoryState, '', routeHash(grid))
+      go({ ...grid, date, month: null }, 'push', { heDateView: true })
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    },
+    [go, calendarMonth, calendarPersonId, friendParam],
+  )
+
+  const stepDateView = useCallback(
+    (date: E.ISODate) => {
+      const cur = parseRoute(window.location.hash)
+      if (cur.date) go({ ...cur, date }, 'replace', window.history.state as RouteHistoryState | null)
+    },
+    [go],
+  )
+
+  const closeDateView = useCallback(() => {
+    const cur = parseRoute(window.location.hash)
+    if (!cur.date) return
+    if (historyState().heDateView) {
+      window.history.back()
+      return
+    }
+    // Opened straight from a link or bookmark: there is no grid entry behind it, so this one becomes the grid.
+    go({ tab: 'calendar', date: null, friend: cur.friend, month: E.parseISODate(cur.date).monthIndex }, 'replace')
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [go])
+
+  const setTab = useCallback(
+    (t: TabId) => {
+      const cur = parseRoute(window.location.hash)
+      // The Calendar tab stays lit inside a Date View; tapping it again goes back to the grid.
+      if (t === 'calendar' && cur.tab === 'calendar' && cur.date) return closeDateView()
+      if (t !== cur.tab) go({ tab: t, date: null, friend: null, month: null }, 'push')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    },
+    [go, closeDateView],
+  )
+
   // The server accepts the effective date when it is the real Manila date, or while its
   // preview window is open (demo: always; Supabase: before launch or app_config.preview_mode).
   const serverAccepts = useCallback(
@@ -173,6 +255,13 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             nowMs,
             tab,
             setTab,
+            calendarMonth,
+            calendarPersonId,
+            setCalendarView,
+            dateView,
+            openDateView,
+            stepDateView,
+            closeDateView,
             canLog,
             canPlan,
             notify,
@@ -182,7 +271,34 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             reload,
           }
         : null,
-    [backend, demo, snapshot, me, realToday, today, previewDate, setPreviewDate, selectedDate, nowMs, tab, setTab, canLog, canPlan, notify, celebrate, run, busy, reload],
+    [
+      backend,
+      demo,
+      snapshot,
+      me,
+      realToday,
+      today,
+      previewDate,
+      setPreviewDate,
+      selectedDate,
+      nowMs,
+      tab,
+      setTab,
+      calendarMonth,
+      calendarPersonId,
+      setCalendarView,
+      dateView,
+      openDateView,
+      stepDateView,
+      closeDateView,
+      canLog,
+      canPlan,
+      notify,
+      celebrate,
+      run,
+      busy,
+      reload,
+    ],
   )
 
   if (!value) {

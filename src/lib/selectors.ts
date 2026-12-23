@@ -29,7 +29,7 @@ export function summaryOfLog(log: DailyLog | undefined): string {
 }
 
 export function unitsOfLog(log: DailyLog): number {
-  return E.workoutUnits(missionOfLog(log).family, valuesOfLog(log))
+  return E.missionUnits(missionOfLog(log), valuesOfLog(log))
 }
 
 export function walletOf(s: Snapshot, userId: string, date: E.ISODate): E.WalletState & { hasWallet: boolean } {

@@ -181,11 +181,12 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (p: Profile) => v
   )
 }
 
-export function RescueBoard({ date, onlyMine = false, emptyText }: { date: E.ISODate; onlyMine?: boolean; emptyText?: string }) {
-  const { snapshot, me } = useApp()
+/** The day's rescues; with `involving`, only those where that person is the target or a savior. */
+export function RescueBoard({ date, involving, emptyText }: { date: E.ISODate; involving?: string; emptyText?: string }) {
+  const { snapshot } = useApp()
   const [joining, setJoining] = useState<Profile | null>(null)
   const items = rescuesOn(snapshot, date).filter(
-    (r) => !onlyMine || [r.target_user_id, r.savior_1_id, r.savior_2_id].includes(me.id),
+    (r) => !involving || [r.target_user_id, r.savior_1_id, r.savior_2_id].includes(involving),
   )
   if (items.length === 0) {
     return emptyText ? <p className="rounded-2xl border-2 border-dashed border-line-strong p-4 text-center text-sm font-bold text-ink-soft">{emptyText}</p> : null

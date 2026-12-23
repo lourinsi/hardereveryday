@@ -29,6 +29,19 @@ export interface AppState {
   nowMs: number
   tab: TabId
   setTab: (t: TabId) => void
+  /** Calendar grid: the month on screen (0–11) and whose calendar it is. Mirrored in the URL hash. */
+  calendarMonth: number
+  calendarPersonId: string
+  /** Change the grid's month or friend pill in place (replaces the history entry). */
+  setCalendarView: (view: { month?: number; personId?: string }) => void
+  /** The day open in the Calendar's full-page Date View (`#calendar?date=…`), else null. */
+  dateView: ISODate | null
+  /** Open a day from the grid: pushes a history entry, so Back returns to the grid. */
+  openDateView: (date: ISODate) => void
+  /** Prev / next day inside the Date View: replaces the entry, so Back still goes straight to the grid. */
+  stepDateView: (date: ISODate) => void
+  /** ← Calendar: back to the exact month and friend the day was opened from. */
+  closeDateView: () => void
   /** True when the signed-in user may finish / skip / post video on `date` right now (date is "today"). */
   canLog: (date: ISODate) => boolean
   /** True when the user may save workout progress or schedule a skip on `date` (today or later). */

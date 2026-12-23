@@ -37,13 +37,13 @@ const ANCHORS: Anchor[] = [
   { date: '2027-12-28', doy: 362, type: 'CARDIO_CORE', tenths: 137 },
   { date: '2027-12-29', doy: 363, type: 'STRENGTH', pushups: 139 },
   { date: '2027-12-30', doy: 364, type: 'CARDIO_CORE', boss: true, tenths: 365, plank: '54:45', jumps: 7300 },
-  { date: '2027-12-31', doy: 365, type: 'STRENGTH', boss: true, pushups: 365, pullups: 92, squats: 730 },
+  { date: '2027-12-31', doy: 365, type: 'STRENGTH', boss: true, pushups: 365, pullups: 92, squats: 1095 },
 ]
 
 const SPECIALS = [
-  { date: '2027-04-10', doy: 100, weekday: 6, tenths: 39, pushups: 100, pullups: 25, squats: 200 },
-  { date: '2027-07-19', doy: 200, weekday: 1, tenths: 78, pushups: 200, pullups: 50, squats: 400 },
-  { date: '2027-10-27', doy: 300, weekday: 3, tenths: 116, pushups: 300, pullups: 75, squats: 600 },
+  { date: '2027-04-10', doy: 100, weekday: 6, tenths: 39, pushups: 100 },
+  { date: '2027-07-19', doy: 200, weekday: 1, tenths: 78, pushups: 200 },
+  { date: '2027-10-27', doy: 300, weekday: 3, tenths: 116, pushups: 300 },
 ]
 
 function subsets<T>(items: readonly T[]): T[][] {
@@ -63,6 +63,7 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
     checks++
     if (!cond) failures.push(label)
   }
+  const w = (v: Partial<E.WorkoutValues>): E.WorkoutValues => ({ ...E.emptyWorkout(), ...v })
 
   // --- Calendar basics ------------------------------------------------------
   eq('2027 has 365 days', E.challengeDates().length, 365)
@@ -116,9 +117,16 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
     eq(`${tag} regular bonus`, regular.clearBonus, 0)
     eq(`${tag} special family`, special.family, 'STRENGTH')
     eq(`${tag} special push-ups`, special.target, s.pushups)
-    eq(`${tag} special pull-ups`, E.singleExerciseTarget(special, 'pullups'), s.pullups)
-    eq(`${tag} special squats`, E.singleExerciseTarget(special, 'squats'), s.squats)
     eq(`${tag} special bonus`, special.clearBonus, 3)
+    // The Special Event can't be split: push-ups only. The Regular cardio still mixes freely.
+    eq(`${tag} special is push-ups only`, special.exercises.map((d) => d.key).join(), 'pushups')
+    eq(`${tag} special equivalents`, E.missionEquivalents(special).join(' / '), `${s.pushups} push-ups`)
+    ok(`${tag} ${s.pushups} push-ups clear the special`, E.evaluateWorkout(special, w({ pushups: s.pushups })).cleared)
+    ok(`${tag} pull-ups don't count`, !E.evaluateWorkout(special, w({ pullups: s.pushups })).cleared)
+    ok(`${tag} squats don't top up`, !E.evaluateWorkout(special, w({ pushups: s.pushups - 1, squats: 99 })).cleared)
+    eq(`${tag} sanitize drops the split`, JSON.stringify(E.sanitizeWorkout(special, w({ pushups: 60, pullups: 10, squats: 5 }))), JSON.stringify(w({ pushups: 60 })))
+    eq(`${tag} regular cardio still mixes`, regular.exercises.length, 3)
+    ok(`${tag} regular cardio split clears`, E.evaluateWorkout(regular, E.autoFill(regular.family, ['distanceTenths', 'plankSeconds', 'jumps'], regular.requiredUnits)).cleared)
   }
   let threw = false
   try {
@@ -140,19 +148,23 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('all-specials cardio days', withSpecials.cardioDays, 179)
 
   // --- Integer scoring --------------------------------------------------------
-  const w = (v: Partial<E.WorkoutValues>): E.WorkoutValues => ({ ...E.emptyWorkout(), ...v })
-  eq('pointsX2 formula', E.strengthPointsX2(w({ pullups: 1, pushups: 1, squats: 1 })), 11)
+  eq('strength formula (thirds of a point)', E.strengthUnits(w({ pullups: 1, pushups: 1, squats: 1 })), 16)
   eq('cardio formula', E.cardioPoints(w({ distanceTenths: 1, plankSeconds: 1, jumps: 1 })), 209)
-  eq('1 pull-up = 4 push-ups = 8 squats',
-    [E.strengthPointsX2(w({ pullups: 1 })), E.strengthPointsX2(w({ pushups: 4 })), E.strengthPointsX2(w({ squats: 8 }))].join(),
-    '8,8,8')
+  eq('1 pull-up = 4 push-ups = 12 squats',
+    [E.strengthUnits(w({ pullups: 1 })), E.strengthUnits(w({ pushups: 4 })), E.strengthUnits(w({ squats: 12 }))].join(),
+    '12,12,12')
+  eq('3 squats = 1 push-up', E.strengthUnits(w({ squats: 3 })), E.strengthUnits(w({ pushups: 1 })))
+  eq('points display rounds to 2 decimals', [1, 2, 3, 46, 47, 0].map(E.formatPoints).join(), '0.33,0.67,1,15.33,15.67,0')
+  eq('strength units text', E.formatUnits('STRENGTH', 4), '1.33 pts')
   eq('0.1 km = 9 s plank = 20 jumps',
     [E.cardioPoints(w({ distanceTenths: 1 })), E.cardioPoints(w({ plankSeconds: 9 })), E.cardioPoints(w({ jumps: 20 }))].join(),
     '180,180,180')
   const d1 = E.missionFor('2027-01-01')
   ok('D1: 1 push-up clears', E.evaluateWorkout(d1, w({ pushups: 1 })).cleared)
-  ok('D1: 1 squat does not clear', !E.evaluateWorkout(d1, w({ squats: 1 })).cleared)
-  ok('D1: 2 squats clear', E.evaluateWorkout(d1, w({ squats: 2 })).cleared)
+  ok('D1: 2 squats do not clear', !E.evaluateWorkout(d1, w({ squats: 2 })).cleared)
+  ok('D1: 3 squats clear', E.evaluateWorkout(d1, w({ squats: 3 })).cleared)
+  eq('D1 equivalents', E.missionEquivalents(d1).join(), '1 push-up,1 pull-up,3 squats')
+  eq('D31 squats = 3 × push-ups', E.singleExerciseTarget(E.missionFor('2027-01-31'), 'squats'), 93)
   const d2 = E.missionFor('2027-01-02')
   ok('D2: 9 s plank clears', E.evaluateWorkout(d2, w({ plankSeconds: 9 })).cleared)
   ok('D2: 8 s plank does not clear', !E.evaluateWorkout(d2, w({ plankSeconds: 8 })).cleared)
@@ -191,14 +203,14 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
     const modes: E.DayMode[] = E.isSpecialEventDay(iso) ? ['REGULAR', 'SPECIAL_EVENT'] : ['REGULAR']
     for (const mode of modes) {
       const m = E.missionFor(iso, mode)
-      const defs = E.exercisesFor(m.family)
+      const defs = m.exercises
       for (const combo of subsets(defs)) {
         const keys = combo.map((d) => d.key)
         const finest = Math.min(...combo.map((d) => d.unitValue))
         for (const mult of [1, 2]) {
           const total = m.requiredUnits * mult
           const v = E.autoFill(m.family, keys, total)
-          const units = E.workoutUnits(m.family, v)
+          const units = E.missionUnits(m, v)
           checks++
           if (units < total || units - total >= finest) {
             failures.push(`autoFill ${iso} ${mode} [${keys}] ×${mult}: ${units} for ${total}`)
@@ -207,13 +219,13 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
           const first = combo[0]
           const r = E.rebalance(m.family, v, keys, first.key, v[first.key] + first.step, total)
           checks++
-          if (E.workoutUnits(m.family, r) < total) failures.push(`rebalance ${iso} ${mode} [${keys}] ×${mult} fell short`)
+          if (E.missionUnits(m, r) < total) failures.push(`rebalance ${iso} ${mode} [${keys}] ×${mult} fell short`)
           // Uncheck the last row: the rest absorb it.
           if (keys.length > 1) {
             const rest = keys.slice(0, -1)
             const d = E.redistribute(m.family, { ...v, [keys[keys.length - 1]]: 0 }, rest, total)
             checks++
-            if (E.workoutUnits(m.family, d) < total || d[keys[keys.length - 1]] !== 0) {
+            if (E.missionUnits(m, d) < total || d[keys[keys.length - 1]] !== 0) {
               failures.push(`redistribute ${iso} ${mode} [${keys}] ×${mult}`)
             }
           }

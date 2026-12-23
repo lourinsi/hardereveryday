@@ -25,8 +25,8 @@ export function PathSwitcher({
 }) {
   const regular = E.missionFor(info.date)
   const options: { id: MissionPath; title: string; sub: string; special: boolean }[] = [
-    { id: 'REGULAR', title: `Regular Cardio (${E.targetText(regular.family, regular.target)})`, sub: 'Survive the day · 0 skips earned', special: false },
-    { id: 'SPECIAL', title: `Special Event: ${E.formatCount(info.specialPushups)} Push-ups`, sub: '+3 Reserved Skips!', special: true },
+    { id: 'REGULAR', title: `Regular Cardio (${E.targetText(regular.family, regular.target)})`, sub: 'Split it any way · 0 skips earned', special: false },
+    { id: 'SPECIAL', title: `Special Event: ${E.formatCount(info.specialPushups)} Push-ups`, sub: 'Push-ups only · +3 Reserved Skips!', special: true },
   ]
   if (E.SPECIAL_EVENT_ALLOW_CARDIO_ALT) {
     options.push({ id: 'SPECIAL_CARDIO', title: `Special Event: ${E.formatKm(info.dayOfYear)}`, sub: '+3 Reserved Skips!', special: true })
@@ -107,7 +107,9 @@ export function MissionCard({
   const percent = own > 0 ? (ownUnits * 100) / own : 0
   const goal = own + carryUnits
   const amount = (u: number) => (strength ? E.formatPoints(u) : E.formatKmUnits(u))
-  const unitWord = strength ? 'POINTS' : 'KM'
+  // A Special Event is one exercise (push-ups): no mix & match, so count reps instead of points.
+  const only = mission.exercises.length === 1 ? mission.exercises[0] : null
+  const unitWord = only && strength ? only.label.toUpperCase() : strength ? 'POINTS' : 'KM'
   const status = percent >= 100 ? (special ? 'SPECIAL CLEARED!' : 'CLEARED!') : 'TO GO'
   return (
     <section
@@ -128,21 +130,30 @@ export function MissionCard({
           {E.missionHeadline(mission)}
         </span>
       </h2>
-      <p className="relative mt-1 text-center text-[15px] font-semibold text-ink">
-        Mix &amp; match exercises to reach{' '}
-        <b className="font-extrabold">
-          {strength ? `${E.formatCount(mission.target)} points` : E.formatKm(mission.target)}
-        </b>
-        !
-      </p>
-      <p className="relative text-center text-[13px] font-semibold text-ink-soft">
-        {strength
-          ? '(1 Pull-up = 4 pts · 1 Push-up = 1 pt · 1 Squat = 0.5 pt)'
-          : '(1 km run/walk = 1:30 plank = 200 jumps · 0.1 km = 9 sec = 20 jumps)'}
-      </p>
-      <p className="relative mb-3 text-center text-xs font-bold text-sky-ink/80">
-        Solo options: {E.missionEquivalents(mission).join(' · ')}
-      </p>
+      {only ? (
+        <p className="relative mt-1 mb-3 text-center text-[15px] font-semibold text-ink">
+          <b className="font-extrabold">{only.label} only</b> — no splitting into other exercises. Do all{' '}
+          <b className="font-extrabold">{E.missionEquivalents(mission)[0]}</b>!
+        </p>
+      ) : (
+        <>
+          <p className="relative mt-1 text-center text-[15px] font-semibold text-ink">
+            Mix &amp; match exercises to reach{' '}
+            <b className="font-extrabold">
+              {strength ? `${E.formatCount(mission.target)} points` : E.formatKm(mission.target)}
+            </b>
+            !
+          </p>
+          <p className="relative text-center text-[13px] font-semibold text-ink-soft">
+            {strength
+              ? '(1 Pull-up = 4 pts · 1 Push-up = 1 pt · 1 Squat = 0.33 pt)'
+              : '(1 km run/walk = 1:30 plank = 200 jumps · 0.1 km = 9 sec = 20 jumps)'}
+          </p>
+          <p className="relative mb-3 text-center text-xs font-bold text-sky-ink/80">
+            Solo options: {E.missionEquivalents(mission).join(' · ')}
+          </p>
+        </>
+      )}
       <div className="relative">
         <StarProgress percent={percent} />
       </div>

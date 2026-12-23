@@ -87,8 +87,8 @@ export function RulesTab() {
             <ExerciseIcon kind="pullups" className="size-10" />
             <ExerciseIcon kind="squats" className="size-10" />
           </div>
-          <p className="font-display text-lg">1 pull-up = 4 push-ups = 8 squats</p>
-          <p>Push-up = 1 pt · pull-up = 4 pts · squat = 0.5 pt</p>
+          <p className="font-display text-lg">1 pull-up = 4 push-ups = 12 squats</p>
+          <p>Push-up = 1 pt · pull-up = 4 pts · squat = 0.33 pt (3 squats = 1 pt)</p>
           <p>
             Day 1: {E.targetText(day1.family, day1.target)} → Dec 31: {E.formatCount(finalBoss.targetPushups)} push-ups
           </p>
@@ -152,8 +152,8 @@ export function RulesTab() {
         <RuleCard emoji="⭐" title="Special Event Days 100 · 200 · 300" tone="bg-gradient-to-br from-violet-100 to-sun/60">
           <p>Pick one — your pick locks when the day is done:</p>
           <p>
-            🏃 the regular cardio (earns nothing extra) · 😴 rest for 1 skip · ⭐ the Special Event = the day number in push-ups for a flat +
-            {E.SPECIAL_EVENT_BONUS} reserved skips.
+            🏃 the regular cardio (earns nothing extra, split it any way) · 😴 rest for 1 skip · ⭐ the Special Event = the day number in
+            push-ups for a flat +{E.SPECIAL_EVENT_BONUS} reserved skips. Push-ups only: it can&apos;t be split into pull-ups or squats.
           </p>
           <SpecialEventDays />
           <p className="pt-1 text-xs">A friend saved on one of these days never earns the +{E.SPECIAL_EVENT_BONUS}.</p>
@@ -204,7 +204,7 @@ export function RulesTab() {
           <details className="pt-1">
             <summary className="cursor-pointer font-extrabold text-violet-700">Nerdy math (how the app scores)</summary>
             <p className="pt-1 text-xs">
-              Strength: pull-ups×8 + push-ups×2 + squats ≥ target×2. Cardio: tenths×180 + plank sec×20 + jumps×9 ≥ target×180. Whole numbers
+              Strength: pull-ups×12 + push-ups×3 + squats ≥ target×3. Cardio: tenths×180 + plank sec×20 + jumps×9 ≥ target×180. Whole numbers
               only, so nobody is ever short by a rounding error.
             </p>
           </details>

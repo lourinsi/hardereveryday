@@ -37,10 +37,12 @@
 --   Boss days     last 2 days of a month: target = the month's final day-of-year,
 --                 resting costs 3 skips.
 --   Special Event Days 100 / 200 / 300 only: the day number in push-ups for a
---                 flat +3 reserved skips (once per member).
---   STRENGTH units = pullups*8 + pushups*2 + squats                 (points × 2)
+--                 flat +3 reserved skips (once per member). Push-ups only — the event
+--                 can't be split into pull-ups or squats (the Regular cardio still can).
+--   STRENGTH units = pullups*12 + pushups*3 + squats                (points × 3: a squat is exactly
+--                 1/3 pt, so 3 squats = 1 pt; points are shown rounded to 2 decimals, e.g. 0.33)
 --   CARDIO   units = round(km*10)*180 + plank_seconds*20 + jumps*9  (0.1 km = 9 s = 20 jumps)
---   Cleared at ≥ target×2 (strength) / ≥ target×180 (cardio). No 2× farming: the only ways
+--   Cleared at ≥ target×3 (strength) / ≥ target×180 (cardio). No 2× farming: the only ways
 --   to earn skips are a Special Event (+3) and Save a Friend (+1, May 1+).
 --   Wallets: 4 expiring (EXPIRING) + 1 reserved (stored as BANKED) per month.
 -- =============================================================================
@@ -130,10 +132,10 @@ as $$
   end
 $$;
 
--- STRENGTH units = points × 2: pull-up 4 pts (8), push-up 1 pt (2), squat 0.5 pt (1).
+-- STRENGTH units = points × 3: pull-up 4 pts (12), push-up 1 pt (3), squat 1/3 pt (1).
 create or replace function public.he_strength_units(p_pullups int, p_pushups int, p_squats int)
 returns int language sql immutable set search_path = ''
-as $$ select coalesce(p_pullups, 0) * 8 + coalesce(p_pushups, 0) * 2 + coalesce(p_squats, 0) $$;
+as $ select coalesce(p_pullups, 0) * 12 + coalesce(p_pushups, 0) * 3 + coalesce(p_squats, 0) $;
 
 -- CARDIO units (LCM 180): 0.1 km = 180, 1 s plank = 20, 1 jump = 9.
 create or replace function public.he_cardio_units(p_distance_km numeric, p_plank_seconds int, p_jumps int)
@@ -154,19 +156,19 @@ $$;
 -- 1× requirement in units for a mode + scoring family.
 create or replace function public.he_mission_units(p_date date, p_mode text, p_family text)
 returns int language sql immutable set search_path = ''
-as $$ select public.he_mission_target(p_date, p_mode) * case when p_family = 'STRENGTH' then 2 else 180 end $$;
+as $$ select public.he_mission_target(p_date, p_mode) * case when p_family = 'STRENGTH' then 3 else 180 end $;
 
 -- Regular 1× requirement (rescue loads always use this).
 create or replace function public.he_required_units(p_date date)
 returns int language sql immutable set search_path = ''
 as $$ select public.he_mission_units(p_date, 'REGULAR', public.he_day_type(p_date)) $$;
 
--- Units → "15.5 pts" / "0.25 km" (error messages).
+-- Units → "15.33 pts" / "0.25 km" (error messages).
 create or replace function public.he_fmt_units(p_day_type text, p_units int)
 returns text language sql immutable set search_path = ''
 as $$
   select case when p_day_type = 'STRENGTH'
-    then (case when p_units % 2 = 0 then (p_units / 2)::text else to_char(p_units / 2.0, 'FM9999990.0') end) || ' pts'
+    then (case when p_units % 3 = 0 then (p_units / 3)::text else to_char(p_units / 3.0, 'FM9999990.00') end) || ' pts'
     else to_char(p_units / 1800.0, case when p_units % 180 = 0 then 'FM9999990.0' else 'FM9999990.00' end) || ' km'
   end
 $$;
@@ -306,9 +308,13 @@ create index if not exists skip_transactions_by_reason on public.skip_transactio
 
 -- single-row app config
 create table if not exists public.app_config (
-  id           boolean primary key default true check (id),
-  preview_mode boolean not null default false
+  id                  boolean primary key default true check (id),
+  preview_mode        boolean not null default false,
+  -- strength units per point: 3 since squats became 1/3 pt (a database from the 0.5-pt squat era
+  -- gets 2 here, and section 4 converts its stored loads once)
+  strength_unit_scale int not null default 3
 );
+alter table public.app_config add column if not exists strength_unit_scale int not null default 2;
 insert into public.app_config (id) values (true) on conflict (id) do nothing;
 
 -- which past days have been settled (statuses at midnight, videos after the grace day)
@@ -327,10 +333,14 @@ as $$
            public.he_cardio_units(l.distance_km, l.plank_seconds, l.jumps))
 $$;
 
+-- A Special Event done as strength counts push-ups only (it can't be split into pull-ups or squats).
 create or replace function public.he_log_units(l public.daily_logs)
 returns int language sql stable set search_path = ''
 as $$
-  select public.he_units(public.he_log_family(l), l.pullups, l.pushups, l.squats, l.distance_km, l.plank_seconds, l.jumps)
+  select case when l.mode = 'SPECIAL_EVENT' and public.he_log_family(l) = 'STRENGTH'
+              then public.he_strength_units(0, l.pushups, 0)
+              else public.he_units(public.he_log_family(l), l.pullups, l.pushups, l.squats, l.distance_km, l.plank_seconds, l.jumps)
+         end
 $$;
 
 -- -----------------------------------------------------------------------------
@@ -358,6 +368,31 @@ create trigger daily_logs_defaults before insert or update on public.daily_logs
   for each row execute function public.he_daily_logs_defaults();
 -- Fill in targets for rows written by the earlier rule set (no-op on a fresh install).
 update public.daily_logs set mode = mode where target_pushups = 0 and target_tenths = 0;
+
+-- One-time: strength used to score in halves of a point (squat 0.5 pt) and now scores in thirds
+-- (squat 1/3 pt). Rep counts need nothing, but the loads stored for rescues on strength days do.
+-- Runs once (strength_unit_scale 2 → 3); a no-op on a fresh install.
+do $
+begin
+  if (select c.strength_unit_scale from public.app_config c where c.id) = 2 then
+    -- Solo 2T → 3T; co-op T + T → ceil(3T/2) + floor(3T/2), exactly what claim_rescue now assigns.
+    update public.rescue_requests
+       set savior_1_share_units = (savior_1_share_units * 3 + 1) / 2,
+           savior_2_share_units = savior_2_share_units * 3 / 2
+     where public.he_day_type(request_date) = 'STRENGTH';
+    -- A savior's committed carry = their shares of the rescues they completed that day.
+    update public.daily_logs l
+       set rescue_carry_units = coalesce((
+             select sum(case when r.savior_1_id = l.user_id then r.savior_1_share_units else 0 end
+                      + case when r.savior_2_id = l.user_id then r.savior_2_share_units else 0 end)
+               from public.rescue_requests r
+              where r.request_date = l.log_date and r.status = 'COMPLETED'
+                and (r.savior_1_id = l.user_id or r.savior_2_id = l.user_id)), 0)
+     where l.day_type = 'STRENGTH' and l.rescue_carry_units > 0;
+    update public.app_config set strength_unit_scale = 3 where id;
+  end if;
+end $;
+alter table public.app_config alter column strength_unit_scale set default 3;
 
 create or replace function public.he_ledger_append_only()
 returns trigger language plpgsql set search_path = ''
@@ -717,8 +752,8 @@ begin
 end $$;
 
 -- Save progress (p_mark_finished = false keeps PENDING for split sets) or finish the day.
--- p_is_special_event: Days 100/200/300 only — the day number in push-ups for a flat +3
--- reserved skips (once). The mode can change while PENDING and locks once the day is
+-- p_is_special_event: Days 100/200/300 only — the day number in push-ups (push-ups only,
+-- no pull-ups or squats) for a flat +3 reserved skips (once). The mode can change while PENDING and locks once the day is
 -- finished. Finishing always needs exactly 1× (plus any friend you carry): no 2× farming.
 create or replace function public.log_workout(
   p_date             date,
@@ -764,7 +799,7 @@ begin
     raise exception 'That is a suspicious amount of exercise';
   end if;
 
-  -- Only the mission's own exercise family counts (the Special Event is the strength mix).
+  -- Only the mission's own exercise family counts.
   v_family := public.he_mission_family(p_date, v_mode,
                 public.he_strength_units(v_pull, v_push, v_squat),
                 public.he_cardio_units(v_dist, v_plank, v_jumps));
@@ -772,6 +807,10 @@ begin
     v_dist := 0; v_plank := 0; v_jumps := 0;
   else
     v_pull := 0; v_push := 0; v_squat := 0;
+  end if;
+  -- The Special Event can't be split: push-ups only (refused rather than silently dropped).
+  if v_mode = 'SPECIAL_EVENT' and v_family = 'STRENGTH' and (v_pull > 0 or v_squat > 0) then
+    raise exception 'The Special Event is push-ups only — no pull-ups or squats';
   end if;
   v_units := public.he_units(v_family, v_pull, v_push, v_squat, v_dist, v_plank, v_jumps);
   v_req := public.he_mission_units(p_date, v_mode, v_family);

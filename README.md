@@ -8,10 +8,10 @@ A mobile-first PWA checklist for a small friend group (3–5 people) doing a 365
 |---|---|
 | Calendar | Odd day-of-year = 💪 Strength, even = 🏃 Cardio / Core. Skips never shift it. Every date is Asia/Manila time. |
 | Normal days | Strength = month × 10 + day push-ups. Cardio = month × 10 + (day − 1) tenths of a km (Jan = 0 … Dec = 11). |
-| Strength mix | 1 pull-up = 4 push-ups = 8 squats (push-up 1 pt, pull-up 4 pts, squat 0.5 pt). |
+| Strength mix | 1 pull-up = 4 push-ups = 12 squats (push-up 1 pt, pull-up 4 pts, squat ⅓ pt — shown as 0.33; 3 squats = 1 pt). |
 | Cardio mix | 0.1 km run/walk = 9 s plank = 20 jumps (skip rope or jumping jacks). |
 | 🔒 Month-End Boss Days | The last 2 days of each month: target = the month's final day number (Jan 30 = 3.1 km, Jan 31 = 31 push-ups … Dec 30 = 36.5 km, Dec 31 = 365 push-ups). Resting costs 3 skips. |
-| ⭐ Special Event Days | Day 100 (Sat, Apr 10), Day 200 (Mon, Jul 19), Day 300 (Wed, Oct 27): do the regular cardio, rest for 1 skip, or do the day number in push-ups for a flat **+3 reserved skips**. |
+| ⭐ Special Event Days | Day 100 (Sat, Apr 10), Day 200 (Mon, Jul 19), Day 300 (Wed, Oct 27): do the regular cardio (split any way you like), rest for 1 skip, or do the day number in push-ups for a flat **+3 reserved skips**. The Special Event is push-ups only: it can't be split into pull-ups or squats. |
 | Skips | Every month: 4 ⏳ expiring + 1 🪙 reserved (stacks). Expiring burn first, and the two can be mixed. Doing more than the target earns nothing: the only extra skips are a Special Event (+3 reserved) and Save a Friend (+1 reserved). |
 | 🔓 From May 1 | Save a Friend who can't afford a skip (fewer than 3 on a Boss Day): Solo or Co-op, strictly +1 reserved skip. |
 | Accountability | Toggle "Sent video to Group Chat!" before midnight. Forgot? Give a reason by the end of the next day. Out of skips and not saved, or no video and no reason → eliminated (libre food 🍕). |
@@ -33,17 +33,17 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 
 | Preset | What to check |
 |---|---|
-| Jan 1 · Day 1 | 1 push-up (or 1 pull-up, or 2 squats) |
+| Jan 1 · Day 1 | 1 push-up (or 1 pull-up, or 3 squats) |
 | Jan 2 · Day 2 | 0.1 km = 0:09 plank = 20 jumps. Tick all three boxes and the split still adds up to 100% |
 | Jan 30 / Jan 31 · Jan Boss 🔒 | 3.1 km, then 31 push-ups (Push-ups + Pull-ups splits into 19 + 3). Resting costs 3 skips |
 | Feb 1 / Feb 2 · Parity flip | Day 32 is cardio (1.0 km), Day 33 strength (12 push-ups) |
 | Apr 10 · Day 100 ⭐ | Mode switch at the top of the mission card: Regular Cardio (3.9 km) or 100 push-ups for +3 reserved skips |
 | May 1 · Unlocks 🔓 | 41 push-ups. Save a Friend opens (*Drain Dave's skips* to see an SOS) |
 | Jul 19 · Day 200 ⭐ / Oct 27 · Day 300 ⭐ | 7.8 km or 200 push-ups; 11.6 km or 300 push-ups |
-| Dec 30 / Dec 31 · Final Boss 🔒 | 36.5 km (54:45 plank, 7,300 jumps), then 365 push-ups (92 pull-ups, 730 squats) |
+| Dec 30 / Dec 31 · Final Boss 🔒 | 36.5 km (54:45 plank, 7,300 jumps), then 365 push-ups (92 pull-ups, 1,095 squats) |
 
 - Days you jump over are filled in for you. A day you leave PENDING closes at "midnight" when you jump past it: finished if you already saved enough, otherwise an auto-skip if you can afford it, otherwise eliminated.
-- In Calendar, plan future workouts by saving progress, or schedule a skip for an upcoming day. A scheduled skip is charged when the day closes unless you untick it first.
+- In Calendar, tap any day to open it full page (the same layout as Today; a friend's day opens read-only). Plan future workouts by saving progress, or schedule a skip for an upcoming day. A scheduled skip is charged when the day closes unless you untick it first. The URL follows along (`#calendar?date=2027-01-13&friend=you`), so Back returns to the month and friend you were on.
 - The Preview sheet has **Demo test controls**: *Drain Dave's skips* (from May 1 he posts an SOS you can answer on the Friends tab), *Drain my skips* and *Reset Demo Data*.
 - The **Rules** tab holds the cheat sheet, your skip ledger, your profile, admin tools, *Reset Demo Data* and *Export JSON backup*.
 

@@ -8,7 +8,9 @@ import * as E from './harderEveryday'
 import * as R from './demoRules'
 import { BackendError, type ActionResult, type Backend, type LogWorkoutInput, type Profile, type ProfilePatch, type Snapshot } from './types'
 
-const STORAGE_KEY = 'he.demo.v3'
+const STORAGE_KEY = 'he.demo.v4'
+/** Same rules, but squats were 0.5 pt (strength scored in halves of a point): converted once on load. */
+const V3_KEY = 'he.demo.v3'
 /** Demo data saved under earlier rulesets (v2 still had 2× farming) — dropped on first load. */
 const LEGACY_KEYS = ['he.demo.v1', 'he.demo.v2']
 export const DEMO_ME = 'me'
@@ -46,7 +48,7 @@ function seed(): R.DemoDB {
     created_at: '2026-12-01T00:00:00.000Z',
   })
   return {
-    version: 3,
+    version: 4,
     profiles: [
       p(DEMO_ME, 'You', '🐶', '#FFE27A', 'admin'),
       p('leo', 'Leo', '🦁', '#FFD8A8'),
@@ -87,8 +89,9 @@ function personaWorkout(db: R.DemoDB, id: string, date: E.ISODate, videoPosted =
   const existing = R.findLog(db, id, date)
   const carry = mode === 'REGULAR' ? (existing?.rescue_carry_units ?? 0) + R.reservedUnits(db, id, date) : 0
   const total = mission.requiredUnits + carry
-  const keys = PERSONAS[id]?.keys[mission.family] ?? [E.exercisesFor(mission.family)[0].key]
-  const values = E.autoFill(mission.family, keys, total)
+  // A persona's usual mix, limited to what the mission counts (Special Event: push-ups only).
+  const usual = (PERSONAS[id]?.keys[mission.family] ?? []).filter((k) => mission.exercises.some((d) => d.key === k))
+  const values = E.autoFill(mission.family, usual.length ? usual : [mission.exercises[0].key], total)
   R.logWorkout(db, id, { date, mode, values, markFinished: true, videoPosted })
 }
 
@@ -150,11 +153,12 @@ function autopilotMe(db: R.DemoDB, date: E.ISODate) {
   }
   if (log && R.logUnits(log) > 0 && R.logUnits(log) >= E.finishNeed(R.logMission(log), log.rescue_carry_units)) {
     const note = log.note ?? '⏩ Done as planned (time travel)'
-    R.logWorkout(db, DEMO_ME, { date, mode: log.mode, values: R.logValues(log), markFinished: true, videoPosted: true, note })
+    const values = E.sanitizeWorkout(R.logMission(log), R.logValues(log))
+    R.logWorkout(db, DEMO_ME, { date, mode: log.mode, values, markFinished: true, videoPosted: true, note })
     return
   }
   const mission = E.missionFor(date)
-  const defs = E.exercisesFor(mission.family)
+  const defs = mission.exercises
   const planned = log ? defs.filter((d) => R.logValues(log)[d.key] > 0).map((d) => d.key) : []
   const values = E.autoFill(mission.family, planned.length ? planned : [defs[0].key], mission.requiredUnits)
   R.logWorkout(db, DEMO_ME, { date, mode: 'REGULAR', values, markFinished: true, videoPosted: true, note: '⏩ Auto-filled (time travel)' })
@@ -182,13 +186,39 @@ function advance(db: R.DemoDB, today: E.ISODate) {
   }
 }
 
+/**
+ * v3 → v4, mirroring the one-time conversion in supabase/schema.sql: rep counts stay as they
+ * are, but loads stored for rescues on strength days move from halves to thirds of a point.
+ */
+function migrateV3(db: Omit<R.DemoDB, 'version'>): R.DemoDB {
+  const strengthDay = (iso: E.ISODate) => E.dayTypeOf(iso) === 'STRENGTH'
+  for (const r of db.rescues) {
+    if (!strengthDay(r.request_date)) continue
+    // Solo 2T → 3T; co-op T + T → ceil(3T/2) + floor(3T/2), the split E.coopShares now gives.
+    r.savior_1_share_units = Math.floor((r.savior_1_share_units * 3 + 1) / 2)
+    r.savior_2_share_units = Math.floor((r.savior_2_share_units * 3) / 2)
+  }
+  for (const log of db.logs) {
+    if (!strengthDay(log.log_date) || log.rescue_carry_units <= 0) continue
+    log.rescue_carry_units = db.rescues
+      .filter((r) => r.request_date === log.log_date && r.status === 'COMPLETED')
+      .reduce((sum, r) => sum + (r.savior_1_id === log.user_id ? r.savior_1_share_units : 0) + (r.savior_2_id === log.user_id ? r.savior_2_share_units : 0), 0)
+  }
+  return { ...db, version: 4 }
+}
+
 function loadDB(): R.DemoDB | null {
   try {
     for (const key of LEGACY_KEYS) localStorage.removeItem(key)
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as R.DemoDB
-    return parsed?.version === 3 && Array.isArray(parsed.profiles) ? parsed : null
+    if (raw) {
+      const parsed = JSON.parse(raw) as R.DemoDB
+      return parsed?.version === 4 && Array.isArray(parsed.profiles) ? parsed : null
+    }
+    const old = localStorage.getItem(V3_KEY)
+    if (!old) return null
+    const parsed = JSON.parse(old) as Omit<R.DemoDB, 'version'> & { version: number }
+    return parsed?.version === 3 && Array.isArray(parsed.profiles) ? migrateV3(parsed) : null
   } catch {
     return null
   }
@@ -197,6 +227,7 @@ function loadDB(): R.DemoDB | null {
 function persist(db: R.DemoDB) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
+    localStorage.removeItem(V3_KEY) // only once the converted copy is safely stored
   } catch (err) {
     console.warn('[demo] could not save to localStorage', err)
   }

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useApp } from '../state/appContext'
 import { BottomNav } from './BottomNav'
 import { CalendarTab } from './CalendarTab'
+import { CalendarDateView } from './DayView'
 import { FriendsTab } from './FriendsTab'
 import { Header } from './Header'
 import { RulesTab } from './RulesTab'
@@ -64,14 +65,16 @@ function DemoBanner() {
 }
 
 export function Shell() {
-  const { tab } = useApp()
+  const { tab, dateView } = useApp()
   return (
-    <div className="min-h-dvh pb-40">
+    // Room for the floating SKIPS pill + bottom nav, which also rise by the device's safe-area inset
+    // (iPhone home indicator, Android gesture bar): the last calendar row and workout buttons stay clear.
+    <div className="min-h-dvh pb-[calc(11rem+env(safe-area-inset-bottom))]">
       <Header />
       <DemoBanner />
       <main className="mx-auto max-w-2xl px-4">
         {tab === 'today' && <TodayTab />}
-        {tab === 'calendar' && <CalendarTab />}
+        {tab === 'calendar' && (dateView ? <CalendarDateView date={dateView} /> : <CalendarTab />)}
         {tab === 'friends' && <FriendsTab />}
         {tab === 'rules' && <RulesTab />}
       </main>

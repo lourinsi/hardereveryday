@@ -16,7 +16,8 @@ import {
 } from './types'
 
 export interface DemoDB {
-  version: 3
+  /** 4 = strength scored in thirds of a point (squat 1/3 pt); 3 was halves (squat 0.5 pt). */
+  version: 4
   profiles: Profile[]
   wallets: MonthlyWallet[]
   logs: DailyLog[]
@@ -120,7 +121,7 @@ export function logValues(log: DailyLog): E.WorkoutValues {
 }
 
 export const logMission = (log: DailyLog) => E.missionForValues(log.log_date, log.mode, logValues(log))
-export const logUnits = (log: DailyLog) => E.workoutUnits(logMission(log).family, logValues(log))
+export const logUnits = (log: DailyLog) => E.missionUnits(logMission(log), logValues(log))
 
 function walletOf(db: DemoDB, userId: string, ym: string): MonthlyWallet {
   const w = db.wallets.find((x) => x.user_id === userId && x.year_month === ym)
@@ -240,8 +241,12 @@ export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): 
     throw new BackendError("You're carrying a friend today — rescues use the Regular workout, so the Special Event is off")
   }
   const mission = E.missionForValues(input.date, mode, input.values)
-  const v = E.sanitizeWorkout(mission.family, input.values)
-  const units = E.workoutUnits(mission.family, v)
+  // Same as log_workout: the Special Event can't be split, so pull-ups / squats are refused, not dropped.
+  if (E.exercisesFor(mission.family).some((d) => !mission.exercises.includes(d) && (input.values[d.key] ?? 0) > 0)) {
+    throw new BackendError('The Special Event is push-ups only — no pull-ups or squats')
+  }
+  const v = E.sanitizeWorkout(mission, input.values)
+  const units = E.missionUnits(mission, v)
   const finishing = input.markFinished || E.isWorkoutDone(log.status)
   if (finishing) {
     const need = E.finishNeed(mission, log.rescue_carry_units)
