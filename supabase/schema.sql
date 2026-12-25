@@ -135,7 +135,7 @@ $$;
 -- STRENGTH units = points × 3: pull-up 4 pts (12), push-up 1 pt (3), squat 1/3 pt (1).
 create or replace function public.he_strength_units(p_pullups int, p_pushups int, p_squats int)
 returns int language sql immutable set search_path = ''
-as $ select coalesce(p_pullups, 0) * 12 + coalesce(p_pushups, 0) * 3 + coalesce(p_squats, 0) $;
+as $$ select coalesce(p_pullups, 0) * 12 + coalesce(p_pushups, 0) * 3 + coalesce(p_squats, 0) $$;
 
 -- CARDIO units (LCM 180): 0.1 km = 180, 1 s plank = 20, 1 jump = 9.
 create or replace function public.he_cardio_units(p_distance_km numeric, p_plank_seconds int, p_jumps int)
@@ -156,7 +156,7 @@ $$;
 -- 1× requirement in units for a mode + scoring family.
 create or replace function public.he_mission_units(p_date date, p_mode text, p_family text)
 returns int language sql immutable set search_path = ''
-as $$ select public.he_mission_target(p_date, p_mode) * case when p_family = 'STRENGTH' then 3 else 180 end $;
+as $$ select public.he_mission_target(p_date, p_mode) * case when p_family = 'STRENGTH' then 3 else 180 end $$;
 
 -- Regular 1× requirement (rescue loads always use this).
 create or replace function public.he_required_units(p_date date)
@@ -372,7 +372,7 @@ update public.daily_logs set mode = mode where target_pushups = 0 and target_ten
 -- One-time: strength used to score in halves of a point (squat 0.5 pt) and now scores in thirds
 -- (squat 1/3 pt). Rep counts need nothing, but the loads stored for rescues on strength days do.
 -- Runs once (strength_unit_scale 2 → 3); a no-op on a fresh install.
-do $
+do $$
 begin
   if (select c.strength_unit_scale from public.app_config c where c.id) = 2 then
     -- Solo 2T → 3T; co-op T + T → ceil(3T/2) + floor(3T/2), exactly what claim_rescue now assigns.
@@ -391,7 +391,7 @@ begin
      where l.day_type = 'STRENGTH' and l.rescue_carry_units > 0;
     update public.app_config set strength_unit_scale = 3 where id;
   end if;
-end $;
+end $$;
 alter table public.app_config alter column strength_unit_scale set default 3;
 
 create or replace function public.he_ledger_append_only()
