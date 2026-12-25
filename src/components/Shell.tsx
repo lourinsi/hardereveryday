@@ -5,6 +5,7 @@ import { CalendarTab } from './CalendarTab'
 import { CalendarDateView } from './DayView'
 import { FriendsTab } from './FriendsTab'
 import { GroupSheet, InvitePrompt } from './GroupSheet'
+import { isSupabaseConfigured } from '../lib/supabase'
 import { Header } from './Header'
 import { RulesTab } from './RulesTab'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
@@ -15,6 +16,18 @@ function DemoBanner() {
   const { backend, demo, notify } = useApp()
   const [open, setOpen] = useState(false)
   if (backend.mode !== 'demo') return null
+  if (isSupabaseConfigured) {
+    return (
+      <div className="relative mx-auto -mt-2 mb-4 flex max-w-2xl justify-center px-4">
+        <div className="inline-flex flex-wrap items-center justify-center gap-x-1.5 rounded-full border-2 border-violet-200 bg-violet-50 px-3 py-1 text-xs font-extrabold text-violet-700">
+          <span className="whitespace-nowrap">🧸 Demo Mode · sample data</span>
+          <button type="button" onClick={() => void backend.signOut()} className="whitespace-nowrap underline underline-offset-2">
+            Sign out →
+          </button>
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="relative mx-auto -mt-2 mb-4 flex max-w-2xl justify-center px-4">
       <button

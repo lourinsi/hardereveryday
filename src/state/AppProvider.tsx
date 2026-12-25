@@ -8,7 +8,7 @@ import { membersOf, myGroups, personalSpace, scopeToGroup, walletOf, withSkipEdi
 import type { Backend, World } from '../lib/types'
 import {
   AppContext,
-  PREVIEW_STORAGE_KEY,
+  previewStorageKey,
   readStoredGroup,
   readStoredPreview,
   storeGroup,
@@ -45,7 +45,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const world = useMemo(() => loaded && withSkipEdits(loaded, skipEdits), [loaded, skipEdits])
   const [loadError, setLoadError] = useState<string | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const [previewDate, setPreviewState] = useState<E.ISODate | null>(readStoredPreview)
+  const [previewDate, setPreviewState] = useState<E.ISODate | null>(() => readStoredPreview(backend.mode))
   const realToday = E.manilaToday(nowMs)
   const today = previewDate ?? realToday
   const [selectedDate, setSelectedDate] = useState<E.ISODate>(() => E.clampToChallenge(today))
@@ -202,13 +202,13 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
 
   const setPreviewDate = useCallback((d: E.ISODate | null) => {
     try {
-      if (d) localStorage.setItem(PREVIEW_STORAGE_KEY, d)
-      else localStorage.removeItem(PREVIEW_STORAGE_KEY)
+      if (d) localStorage.setItem(previewStorageKey(backend.mode), d)
+      else localStorage.removeItem(previewStorageKey(backend.mode))
     } catch {
       /* ignore */
     }
     setPreviewState(d)
-  }, [])
+  }, [backend])
 
   const notify = useCallback((text: string, tone: ToastTone = 'info') => {
     const id = ++toastSeq
@@ -465,7 +465,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
               : 'Warming up…'
         }
         onRetry={loadError || (loaded && !me) ? () => void reload() : undefined}
-        onSignOut={backend.mode === 'supabase' ? () => void backend.signOut() : undefined}
+        onSignOut={() => void backend.signOut()}
       />
     )
   }

@@ -5,13 +5,13 @@ import { Shell } from './components/Shell'
 import { Splash } from './components/Splash'
 import { DemoBackend } from './lib/demoBackend'
 import { manilaToday } from './lib/harderEveryday'
-import { supabase } from './lib/supabase'
+import { isDemoSignedIn, supabase } from './lib/supabase'
 import { SupabaseBackend } from './lib/supabaseBackend'
 import { AppProvider } from './state/AppProvider'
 import { readStoredPreview } from './state/appContext'
 
 function DemoRoot() {
-  const [backend] = useState(() => new DemoBackend(readStoredPreview() ?? manilaToday()))
+  const [backend] = useState(() => new DemoBackend(readStoredPreview('demo') ?? manilaToday()))
   return (
     <AppProvider backend={backend} demo={backend}>
       <Shell />
@@ -38,5 +38,6 @@ function LiveRoot({ client }: { client: SupabaseClient }) {
 }
 
 export default function App() {
-  return supabase ? <LiveRoot client={supabase} /> : <DemoRoot />
+  if (isDemoSignedIn) return <DemoRoot />
+  return supabase ? <LiveRoot client={supabase} /> : <AuthScreen client={null} />
 }

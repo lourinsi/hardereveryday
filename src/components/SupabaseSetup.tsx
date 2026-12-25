@@ -77,7 +77,7 @@ export function SupabaseSetupSteps() {
         <EnvBlock />
       </Step>
       <Step n={5} title="Restart the app">
-        Stop and re-run <Code>npm run dev</Code> (Vite only reads .env.local at start). This banner disappears and you get a sign-in screen.
+        Stop and re-run <Code>npm run dev</Code> (Vite only reads .env.local at start). Then sign in with Google or email.
       </Step>
       <Step n={6} title="Invite the squad">
         Create a group on the Friends tab and share its invite link. Everyone signs up once — the first account becomes admin. When

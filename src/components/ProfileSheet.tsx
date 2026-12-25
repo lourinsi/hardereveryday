@@ -80,18 +80,16 @@ function ProfileEditor({ onDone }: { onDone: () => void }) {
       <ChunkyButton type="submit" tone="sky" className="w-full" disabled={busy || !dirty || !name.trim()}>
         {busy ? 'Saving…' : 'Save profile'}
       </ChunkyButton>
-      {backend.mode === 'supabase' && (
-        <div className="border-t-2 border-dashed border-line pt-3 text-center">
-          <ChunkyButton tone="white" size="sm" onClick={() => void run(() => backend.signOut())}>
-            <LogOut className="size-4" /> Sign out
-          </ChunkyButton>
-        </div>
-      )}
+      <div className="border-t-2 border-dashed border-line pt-3 text-center">
+        <ChunkyButton tone="white" size="sm" onClick={() => void run(() => backend.signOut())}>
+          <LogOut className="size-4" /> {backend.mode === 'demo' ? 'Sign out of the demo' : 'Sign out'}
+        </ChunkyButton>
+      </div>
     </form>
   )
 }
 
-/** Header button: my avatar on every tab. Opens my name, avatar and color, plus Sign out when live. */
+/** Header button: my avatar on every tab. Opens my name, avatar and color, plus Sign out. */
 export function ProfileButton() {
   const { me } = useApp()
   const [open, setOpen] = useState(false)

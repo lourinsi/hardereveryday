@@ -2,11 +2,13 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { Mail } from 'lucide-react'
 import { useState } from 'react'
 import { formatInviteCode, pendingInvite } from '../lib/invite'
-import { setForceDemo } from '../lib/supabase'
+import { isDemoUsername, signInDemo } from '../lib/supabase'
 import { Mascot } from './Mascot'
+import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
 import { ChunkyButton, Notice } from './ui'
 
-export function AuthScreen({ client }: { client: SupabaseClient }) {
+/** Without a client (no Supabase project connected) only the demo login works. */
+export function AuthScreen({ client }: { client: SupabaseClient | null }) {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -16,6 +18,7 @@ export function AuthScreen({ client }: { client: SupabaseClient }) {
   const [msg, setMsg] = useState<{ tone: 'sos' | 'mint'; text: string } | null>(null)
 
   const google = async () => {
+    if (!client) return
     setBusy(true)
     const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } })
     if (error) setMsg({ tone: 'sos', text: error.message })
@@ -23,8 +26,14 @@ export function AuthScreen({ client }: { client: SupabaseClient }) {
   }
 
   const submit = async () => {
-    setBusy(true)
     setMsg(null)
+    if (mode === 'signin') {
+      if (signInDemo(email, password)) return setBusy(true)
+      if (isDemoUsername(email)) return setMsg({ tone: 'sos', text: 'Wrong username or password.' })
+      if (!email.includes('@')) return setMsg({ tone: 'sos', text: 'Enter the email address you signed up with.' })
+    }
+    if (!client) return setMsg({ tone: 'sos', text: 'Accounts need a Supabase project. Only the demo login works for now.' })
+    setBusy(true)
     const res =
       mode === 'signin'
         ? await client.auth.signInWithPassword({ email, password })
@@ -50,18 +59,26 @@ export function AuthScreen({ client }: { client: SupabaseClient }) {
           </Notice>
         )}
         <section className="card space-y-3 p-5">
-          <ChunkyButton tone="white" className="w-full" disabled={busy} onClick={() => void google()}>
-            <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true">
-              <path fill="#4285F4" d="M23 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.5z" />
-              <path fill="#34A853" d="M12 24c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.3 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v3A11.5 11.5 0 0 0 12 24z" />
-              <path fill="#FBBC05" d="M5.6 14.7a6.9 6.9 0 0 1 0-4.4v-3H1.8a11.5 11.5 0 0 0 0 10.4z" />
-              <path fill="#EA4335" d="M12 4.6c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.5 11.5 0 0 0 1.8 7.3l3.8 3C6.5 6.6 9 4.6 12 4.6z" />
-            </svg>
-            Continue with Google
-          </ChunkyButton>
-          <div className="flex items-center gap-2 text-xs font-extrabold text-ink-soft uppercase">
-            <span className="h-0.5 flex-1 bg-line" /> or email <span className="h-0.5 flex-1 bg-line" />
-          </div>
+          {client ? (
+            <>
+              <ChunkyButton tone="white" className="w-full" disabled={busy} onClick={() => void google()}>
+                <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true">
+                  <path fill="#4285F4" d="M23 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.5z" />
+                  <path fill="#34A853" d="M12 24c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.3 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v3A11.5 11.5 0 0 0 12 24z" />
+                  <path fill="#FBBC05" d="M5.6 14.7a6.9 6.9 0 0 1 0-4.4v-3H1.8a11.5 11.5 0 0 0 0 10.4z" />
+                  <path fill="#EA4335" d="M12 4.6c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.5 11.5 0 0 0 1.8 7.3l3.8 3C6.5 6.6 9 4.6 12 4.6z" />
+                </svg>
+                Continue with Google
+              </ChunkyButton>
+              <div className="flex items-center gap-2 text-xs font-extrabold text-ink-soft uppercase">
+                <span className="h-0.5 flex-1 bg-line" /> or email <span className="h-0.5 flex-1 bg-line" />
+              </div>
+            </>
+          ) : (
+            <Notice tone="sky" title="Not connected yet">
+              This copy of the app has no Supabase project, so only the demo login works.
+            </Notice>
+          )}
           <form
             className="space-y-2"
             onSubmit={(e) => {
@@ -72,27 +89,44 @@ export function AuthScreen({ client }: { client: SupabaseClient }) {
             {mode === 'signup' && (
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Display name (e.g. Leo)" className="w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold" />
             )}
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold" />
+            <input
+              type={mode === 'signin' ? 'text' : 'email'}
+              inputMode="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              aria-label={mode === 'signin' ? 'Email or username' : 'Email'}
+              placeholder={mode === 'signin' ? 'Email or username' : 'you@example.com'}
+              autoComplete={mode === 'signin' ? 'username' : 'email'}
+              className="w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold"
+            />
             <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} className="w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold" />
             <ChunkyButton type="submit" tone="coral" className="w-full" disabled={busy}>
               <Mail className="size-5" /> {mode === 'signin' ? 'Sign in' : 'Create account'}
             </ChunkyButton>
           </form>
           {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
-          <button type="button" className="w-full text-sm font-extrabold text-sky-ink" onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}>
-            {mode === 'signin' ? 'New here? Create an account' : 'Have an account? Sign in'}
-          </button>
+          {client && (
+            <button type="button" className="w-full text-sm font-extrabold text-sky-ink" onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}>
+              {mode === 'signin' ? 'New here? Create an account' : 'Have an account? Sign in'}
+            </button>
+          )}
         </section>
-        <button
-          type="button"
-          className="mx-auto block text-sm font-extrabold text-ink-soft underline"
-          onClick={() => {
-            setForceDemo(true)
-            window.location.reload()
-          }}
-        >
-          Just looking? Open Local Demo Mode
-        </button>
+        {!client && (
+          <details className="card p-4">
+            <summary className="cursor-pointer font-display font-semibold">Connect Supabase — setup steps</summary>
+            <div className="space-y-4 pt-3">
+              <SupabaseSetupSteps />
+              <div className="rounded-2xl bg-cream-deep/60 p-3">
+                <div className="mb-2 font-display text-sm font-semibold">No terminal handy? Connect just this device:</div>
+                <ConnectSupabaseForm />
+              </div>
+            </div>
+          </details>
+        )}
       </div>
     </div>
   )

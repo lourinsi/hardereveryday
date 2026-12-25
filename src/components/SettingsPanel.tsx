@@ -1,5 +1,5 @@
-import { Cloud, Download, RotateCcw, ShieldCheck, Smartphone } from 'lucide-react'
-import { clearDeviceSupabaseConfig, isSupabaseConfigured, setForceDemo, supabaseConfig } from '../lib/supabase'
+import { Cloud, Download, LogOut, RotateCcw, ShieldCheck, Smartphone } from 'lucide-react'
+import { clearDeviceSupabaseConfig, supabaseConfig } from '../lib/supabase'
 import { membersOf } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -75,8 +75,8 @@ export function SettingsPanel() {
         <SectionTitle icon="⚙️">Data &amp; mode</SectionTitle>
         {backend.mode === 'demo' ? (
           <Notice tone="violet" icon={<Smartphone className="size-5" />} title="Local Demo Mode">
-            Everything lives in this browser (localStorage) with 2 sample groups — Barkada (Leo &amp; Mark) and Gym Bros (Mark, Dave &amp; Sam). Each group is its own game. Connect Supabase to
-            play for real with your group.
+            Everything lives in this browser (localStorage) with 2 sample groups — Barkada (Leo &amp; Mark) and Gym Bros (Mark, Dave &amp; Sam). Each group is its own game. To play for
+            real, sign out and use your own account.
           </Notice>
         ) : (
           <Notice tone="sky" icon={<Cloud className="size-5" />} title="Live · Supabase">
@@ -92,28 +92,9 @@ export function SettingsPanel() {
           <ChunkyButton tone="amber" size="sm" onClick={() => void exportBackup()}>
             <Download className="size-4" /> Export JSON backup
           </ChunkyButton>
-          {backend.mode === 'supabase' && (
-            <ChunkyButton
-              tone="white"
-              size="sm"
-              onClick={() => {
-                setForceDemo(true)
-                window.location.reload()
-              }}
-            >
-              Switch to Demo Mode
-            </ChunkyButton>
-          )}
-          {backend.mode === 'demo' && isSupabaseConfigured && (
-            <ChunkyButton
-              tone="sky"
-              size="sm"
-              onClick={() => {
-                setForceDemo(false)
-                window.location.reload()
-              }}
-            >
-              <Cloud className="size-4" /> Switch to Live
+          {demo && (
+            <ChunkyButton tone="white" size="sm" onClick={() => void demo.signOut()}>
+              <LogOut className="size-4" /> Sign out of the demo
             </ChunkyButton>
           )}
           {supabaseConfig.source === 'device' && (

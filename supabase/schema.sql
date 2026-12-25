@@ -20,7 +20,7 @@
 --     Project URL and the anon / publishable key into .env.local at the repo root:
 --         VITE_SUPABASE_URL=https://<project-ref>.supabase.co
 --         VITE_SUPABASE_ANON_KEY=<anon-or-publishable-key>
---     then restart `npm run dev`. (Empty .env.local = Local Demo Mode.)
+--     then restart `npm run dev`. (While it is empty, only the demo login works.)
 --  5. Every friend signs up once; the FIRST account becomes admin. Once everyone
 --     is in, turn off "Allow new users to sign up" (Authentication → Sign In /
 --     Providers) — while it is off, invite links only work for existing accounts.

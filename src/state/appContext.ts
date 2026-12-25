@@ -88,7 +88,8 @@ export function useApp(): AppState {
   return ctx
 }
 
-export const PREVIEW_STORAGE_KEY = 'he.previewDate'
+/** Demo Mode keeps its own Preview date, so one picked there never follows you into your real account. */
+export const previewStorageKey = (mode: Backend['mode']) => (mode === 'demo' ? 'he.previewDate.demo' : 'he.previewDate')
 
 /** Kept apart per mode: demo group ids mean nothing on Supabase and vice versa. */
 const activeGroupKey = (mode: Backend['mode']) => `he.activeGroup.${mode}`
@@ -109,9 +110,9 @@ export function storeGroup(mode: Backend['mode'], id: string) {
   }
 }
 
-export function readStoredPreview(): ISODate | null {
+export function readStoredPreview(mode: Backend['mode']): ISODate | null {
   try {
-    const v = localStorage.getItem(PREVIEW_STORAGE_KEY)
+    const v = localStorage.getItem(previewStorageKey(mode))
     return v && /^2027-\d{2}-\d{2}$/.test(v) ? v : null
   } catch {
     return null

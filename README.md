@@ -29,14 +29,14 @@ Year totals at 1×: 14,337 push-ups over 183 strength days and 1,408.9 km over 1
 - The owner can rename the group, make a new invite code and remove members. If the owner leaves, the longest-standing member takes over; when the last member leaves, the group is deleted with its whole history. Anyone else who leaves keeps their game: rejoining brings back the same skips and status, so leaving can't be used as a reset.
 - An SOS belongs to the group it was posted in: only that group can answer it, and it only saves your day there. The group's owner can eliminate or reinstate someone in Rules → Group admin.
 
-## Quick start (Local Demo Mode)
+## Quick start (Demo Mode)
 
 ```bash
 npm install
 npm run dev
 ```
 
-With empty keys in `.env.local` (or no file at all) the app runs in **Local Demo Mode**. Everything is saved in this browser (localStorage), with two sample groups: **Barkada** (You, Leo, Mark; you own it, code `BARKADA2`) and **Gym Bros** (You, Mark, Dave, Sam; Mark owns it, code `GYMBUDS7`). Mark is in both. Tap the "Demo Mode · Connect Supabase" pill under the header for the go-live steps.
+The app opens on the live sign-in screen. To try it on sample data instead, sign in with username `demo` and password `demopassword` (this also works with no Supabase keys at all; it isn't a secret, it only opens sample data). In **Demo Mode** everything is saved in this browser (localStorage), with two sample groups: **Barkada** (You, Leo, Mark; you own it, code `BARKADA2`) and **Gym Bros** (You, Mark, Dave, Sam; Mark owns it, code `GYMBUDS7`). Mark is in both. *Sign out* in *My profile* or the Demo Mode pill goes back to the sign-in screen; your demo data stays for next time.
 
 ### Testing the rules in Demo Mode
 
@@ -58,7 +58,7 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 - The Preview sheet has **Demo test controls**: *Drain Dave's skips* (from May 1 he posts an SOS in Gym Bros you can answer on the Friends tab), *Drain my skips* and *Reset Demo Data*.
 - The group you're viewing is a dropdown at the top of Today, Calendar and Friends.
 - Reserved skips sit in the header on every tab, next to *Scheduled*, which lists your scheduled rest days, what each will use, and any you're short for; expiring skips sit with their month (the Calendar's month card, the date bar, each member row).
-- Your avatar (top right on every tab) opens *My profile*: name, avatar, color and, when live, *Sign out*.
+- Your avatar (top right on every tab) opens *My profile*: name, avatar, color and *Sign out*.
 - The **Rules** tab holds the cheat sheet, your skip ledger, admin tools, *Reset Demo Data* and *Export JSON backup*.
 
 ## Go live with Supabase
@@ -72,7 +72,7 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
    VITE_SUPABASE_URL=https://YOUR-PROJECT-REF.supabase.co
    VITE_SUPABASE_ANON_KEY=your-anon-or-publishable-key
    ```
-   As an alternative, the Connect Supabase steps (Demo pill, or *Rules → Data & mode*) can save them on one device only.
+   As an alternative, the Connect Supabase steps (on the sign-in screen while no project is connected) can save them on one device only.
 6. Sign in, open **Friends → Create a Group** and share the invite link. Everyone signs up once, and the **first** account becomes admin. When they are all in, turn off "Allow new users to sign up" (while it is off, invite links only work for people who already have an account).
 
 **Upgrading an existing database:** re-run `schema.sql` right before deploying the new build; the two only work together, and people with the old page open need to refresh. Up to now, workouts and skips were shared by all of a person's groups. Re-running moves them into the group that person joined first (or "Just me" if they have none), and their other group starts fresh. Nobody is removed from a group, even if they're in more than 2.

@@ -6,6 +6,7 @@
  */
 import * as E from './harderEveryday'
 import * as R from './demoRules'
+import { signOutDemo } from './supabase'
 import { BackendError, type ActionResult, type Account, type Backend, type Group, type GroupMember, type LogWorkoutInput, type ProfilePatch, type World } from './types'
 
 const STORAGE_KEY = 'he.demo.v5'
@@ -540,6 +541,7 @@ export class DemoBackend implements Backend {
   }
 
   signOut() {
+    signOutDemo()
     return Promise.resolve()
   }
 }

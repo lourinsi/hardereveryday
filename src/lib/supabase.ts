@@ -3,13 +3,19 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 /**
  * Supabase client. Reads VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY from
  * .env.local; falls back to keys pasted in Settings (stored on this device).
- * When neither is configured — or Demo Mode is forced — `supabase` is null and
- * the app runs fully offline in Local Demo Mode.
+ * When neither is configured `supabase` is null, and the sign-in screen only
+ * takes the demo login (below), which runs fully offline on sample data.
  */
 
 const LS_URL = 'he.supabase.url'
 const LS_ANON_KEY = 'he.supabase.anonKey'
-const LS_FORCE_DEMO = 'he.forceDemo'
+const LS_DEMO = 'he.demoSession'
+/** The demo switch of earlier versions. The app now opens live, so it is dropped on first load. */
+const LS_OLD_DEMO = 'he.forceDemo'
+
+/** Not a secret: it only opens sample data stored in this browser. */
+const DEMO_USERNAME = 'demo'
+const DEMO_PASSWORD = 'demopassword'
 
 function readStored(key: string): string {
   try {
@@ -46,10 +52,14 @@ function resolveConfig(): { url: string; anonKey: string; source: SupabaseConfig
 
 export const supabaseConfig = resolveConfig()
 export const isSupabaseConfigured = supabaseConfig.source !== 'none'
-export const isDemoForced = readStored(LS_FORCE_DEMO) === '1'
+export const isDemoSignedIn = readStored(LS_DEMO) === '1'
+if (readStored(LS_OLD_DEMO)) {
+  writeStored(LS_OLD_DEMO, null)
+  writeStored('he.previewDate', null) // picked in the demo, not in the real account
+}
 
 export const supabase: SupabaseClient | null =
-  isSupabaseConfigured && !isDemoForced
+  isSupabaseConfigured && !isDemoSignedIn
     ? createClient(supabaseConfig.url, supabaseConfig.anonKey, {
         auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
         realtime: { params: { eventsPerSecond: 5 } },
@@ -60,7 +70,7 @@ export const supabase: SupabaseClient | null =
 export function saveDeviceSupabaseConfig(url: string, anonKey: string) {
   writeStored(LS_URL, url.trim())
   writeStored(LS_ANON_KEY, anonKey.trim())
-  writeStored(LS_FORCE_DEMO, null)
+  writeStored(LS_DEMO, null)
 }
 
 export function clearDeviceSupabaseConfig() {
@@ -68,6 +78,21 @@ export function clearDeviceSupabaseConfig() {
   writeStored(LS_ANON_KEY, null)
 }
 
-export function setForceDemo(on: boolean) {
-  writeStored(LS_FORCE_DEMO, on ? '1' : null)
+export function isDemoUsername(username: string): boolean {
+  return username.trim().toLowerCase() === DEMO_USERNAME
+}
+
+/** Opens Demo Mode (after a reload) and returns true, or returns false when the password is wrong. */
+export function signInDemo(username: string, password: string): boolean {
+  if (!isDemoUsername(username) || password !== DEMO_PASSWORD) return false
+  writeStored(LS_DEMO, '1')
+  window.location.reload()
+  return true
+}
+
+/** Back to the sign-in screen. The demo data stays in this browser for next time. */
+export function signOutDemo() {
+  writeStored(LS_DEMO, null)
+  window.history.replaceState(null, '', window.location.pathname)
+  window.location.reload()
 }
