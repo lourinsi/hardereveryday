@@ -4,6 +4,7 @@ import { BottomNav } from './BottomNav'
 import { CalendarTab } from './CalendarTab'
 import { CalendarDateView } from './DayView'
 import { FriendsTab } from './FriendsTab'
+import { GroupSheet, InvitePrompt } from './GroupSheet'
 import { Header } from './Header'
 import { RulesTab } from './RulesTab'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
@@ -28,8 +29,8 @@ function DemoBanner() {
       <Sheet open={open} onClose={() => setOpen(false)} title="🧸 Demo Mode — Connect Supabase">
         <div className="space-y-4">
           <p className="text-sm font-semibold text-ink-soft">
-            Right now everything lives in this browser with 4 sample friends (Leo, Mark, Dave &amp; Sam) — perfect for testing every rule
-            with Preview Date. To play for real with your group, connect a free Supabase project:
+            Right now everything lives in this browser with 2 sample groups — Barkada (Leo &amp; Mark) and Gym Bros (Mark, Dave
+            &amp; Sam) — perfect for testing every rule with Preview Date. To play for real with your group, connect a free Supabase project:
           </p>
           <SupabaseSetupSteps />
           <details className="rounded-2xl border-2 border-dashed border-line-strong p-3">
@@ -47,7 +48,7 @@ function DemoBanner() {
                 tone="white"
                 size="sm"
                 onClick={() => {
-                  if (window.confirm('Reset Demo Data? Your logs, the 4 sample friends and every skip start fresh.')) {
+                  if (window.confirm('Reset Demo Data? Your logs, groups, the 4 sample friends and every skip start fresh.')) {
                     demo.reset()
                     notify('Demo data reset ✨', 'success')
                     setOpen(false)
@@ -67,9 +68,9 @@ function DemoBanner() {
 export function Shell() {
   const { tab, dateView } = useApp()
   return (
-    // Room for the floating SKIPS pill + bottom nav, which also rise by the device's safe-area inset
-    // (iPhone home indicator, Android gesture bar): the last calendar row and workout buttons stay clear.
-    <div className="min-h-dvh pb-[calc(11rem+env(safe-area-inset-bottom))]">
+    // Room for the bottom nav (~5rem) plus breathing space. The nav also rises by the device's safe-area
+    // inset (iPhone home indicator, Android gesture bar), so the last row of any page stays clear of it.
+    <div className="min-h-dvh pb-[calc(7rem+env(safe-area-inset-bottom))]">
       <Header />
       <DemoBanner />
       <main className="mx-auto max-w-2xl px-4">
@@ -79,6 +80,8 @@ export function Shell() {
         {tab === 'rules' && <RulesTab />}
       </main>
       <BottomNav />
+      <GroupSheet />
+      <InvitePrompt />
     </div>
   )
 }

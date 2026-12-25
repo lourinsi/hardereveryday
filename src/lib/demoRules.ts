@@ -4,10 +4,14 @@
  * SECURITY DEFINER Postgres functions (same names, same error cases).
  */
 import * as E from './harderEveryday'
+import { newInviteCode, normalizeInviteCode } from './invite'
+import { newLog } from './selectors'
 import {
   BackendError,
   type ActionResult,
   type DailyLog,
+  type Group,
+  type GroupMember,
   type LogWorkoutInput,
   type MonthlyWallet,
   type Profile,
@@ -19,6 +23,8 @@ export interface DemoDB {
   /** 4 = strength scored in thirds of a point (squat 1/3 pt); 3 was halves (squat 0.5 pt). */
   version: 4
   profiles: Profile[]
+  groups: Group[]
+  groupMembers: GroupMember[]
   wallets: MonthlyWallet[]
   logs: DailyLog[]
   rescues: RescueRequest[]
@@ -80,31 +86,7 @@ function applyTargets(log: DailyLog, mission: E.Mission) {
 export function getOrCreateLog(db: DemoDB, userId: string, date: E.ISODate): DailyLog {
   const found = findLog(db, userId, date)
   if (found) return found
-  const log: DailyLog = {
-    user_id: userId,
-    log_date: date,
-    day_type: E.dayTypeOf(date),
-    mode: 'REGULAR',
-    target_pushups: 0,
-    target_tenths: 0,
-    status: 'PENDING',
-    skip_planned: false,
-    pullups: 0,
-    pushups: 0,
-    squats: 0,
-    distance_km: 0,
-    plank_seconds: 0,
-    jumps: 0,
-    video_posted: false,
-    note: null,
-    missed_video_reason: null,
-    expiring_skips_used: 0,
-    banked_skips_used: 0,
-    rescue_carry_units: 0,
-    finished_at: null,
-    updated_at: nowIso(),
-  }
-  applyTargets(log, E.missionFor(date))
+  const log = newLog(userId, date)
   db.logs.push(log)
   return log
 }
@@ -324,21 +306,145 @@ export function setMissedVideoReason(db: DemoDB, userId: string, date: E.ISODate
   log.updated_at = nowIso()
 }
 
+// ---------------------------------------------------------------------------
+// Friend groups
+// ---------------------------------------------------------------------------
+
+export const inGroup = (db: DemoDB, groupId: string, userId: string) =>
+  db.groupMembers.some((m) => m.group_id === groupId && m.user_id === userId)
+
+/** he_shares_group */
+export const sharesGroup = (db: DemoDB, a: string, b: string) =>
+  a === b || db.groupMembers.some((m) => m.user_id === a && inGroup(db, m.group_id, b))
+
+function groupOf(db: DemoDB, id: string): Group {
+  const g = db.groups.find((x) => x.id === id)
+  if (!g) throw new BackendError('You are not in this group')
+  return g
+}
+
+function groupName(raw: string): string {
+  const name = raw.trim()
+  if (name.length < 1 || name.length > 40) throw new BackendError('Group name must be 1–40 characters')
+  return name
+}
+
+function ownedGroup(db: DemoDB, callerId: string, groupId: string): Group {
+  if (!db.groupMembers.some((m) => m.group_id === groupId && m.user_id === callerId && m.role === 'owner')) {
+    throw new BackendError('Only the group owner can do that')
+  }
+  return groupOf(db, groupId)
+}
+
+function freshInviteCode(db: DemoDB): string {
+  for (;;) {
+    const code = newInviteCode()
+    if (!db.groups.some((g) => g.invite_code === code)) return code
+  }
+}
+
+export function createGroup(db: DemoDB, callerId: string, name: string, emoji: string): Group {
+  const g: Group = {
+    id: uuid(),
+    name: groupName(name),
+    emoji: emoji.trim() || '🏆',
+    invite_code: freshInviteCode(db),
+    created_by: callerId,
+    created_at: nowIso(),
+  }
+  db.groups.push(g)
+  db.groupMembers.push({ group_id: g.id, user_id: callerId, role: 'owner', joined_at: nowIso() })
+  return g
+}
+
+export function joinGroupByCode(db: DemoDB, callerId: string, rawCode: string): Group {
+  const code = normalizeInviteCode(rawCode)
+  const g = db.groups.find((x) => x.invite_code === code)
+  if (!g) throw new BackendError('No group found for that invite code')
+  if (!inGroup(db, g.id, callerId)) db.groupMembers.push({ group_id: g.id, user_id: callerId, role: 'member', joined_at: nowIso() })
+  return g
+}
+
+/** he_exit_group_rescues + the membership row itself. */
+function removeMembership(db: DemoDB, groupId: string, userId: string) {
+  for (const r of db.rescues) {
+    if (r.group_id === groupId && r.status === 'OPEN' && [r.target_user_id, r.savior_1_id, r.savior_2_id].includes(userId)) {
+      cancelRescue(db, userId, r.id)
+    }
+  }
+  db.groupMembers = db.groupMembers.filter((m) => !(m.group_id === groupId && m.user_id === userId))
+}
+
+/** leave_group — the last owner hands over to the earliest-joined member; the last one out deletes the group. */
+export function leaveGroup(db: DemoDB, callerId: string, groupId: string) {
+  if (!inGroup(db, groupId, callerId)) throw new BackendError('You are not in this group')
+  removeMembership(db, groupId, callerId)
+  const left = db.groupMembers.filter((m) => m.group_id === groupId)
+  if (left.length === 0) {
+    db.groups = db.groups.filter((g) => g.id !== groupId)
+    for (const r of db.rescues) if (r.group_id === groupId) r.group_id = null
+  } else if (!left.some((m) => m.role === 'owner')) {
+    left.reduce((a, b) => (b.joined_at < a.joined_at ? b : a)).role = 'owner'
+  }
+}
+
+export function renameGroup(db: DemoDB, callerId: string, groupId: string, name: string, emoji: string): Group {
+  const g = ownedGroup(db, callerId, groupId)
+  g.name = groupName(name)
+  g.emoji = emoji.trim() || g.emoji
+  return g
+}
+
+export function regenerateInviteCode(db: DemoDB, callerId: string, groupId: string): Group {
+  const g = ownedGroup(db, callerId, groupId)
+  g.invite_code = freshInviteCode(db)
+  return g
+}
+
+export function removeGroupMember(db: DemoDB, callerId: string, groupId: string, userId: string) {
+  ownedGroup(db, callerId, groupId)
+  if (userId === callerId) throw new BackendError('Use Leave group to remove yourself')
+  if (!inGroup(db, groupId, userId)) throw new BackendError('That person is not in this group')
+  removeMembership(db, groupId, userId)
+}
+
+/** he_require_rescue_mates — savior and target must both be in the rescue's group. */
+function assertRescueMates(db: DemoDB, r: RescueRequest, saviorId: string) {
+  const ok = r.group_id
+    ? inGroup(db, r.group_id, saviorId) && inGroup(db, r.group_id, r.target_user_id)
+    : sharesGroup(db, saviorId, r.target_user_id)
+  if (!ok) throw new BackendError("You can only save a friend from this rescue's group")
+}
+
+// ---------------------------------------------------------------------------
+// Rescues
+// ---------------------------------------------------------------------------
+
 function rescueOf(db: DemoDB, id: string): RescueRequest {
   const r = db.rescues.find((x) => x.id === id)
   if (!r) throw new BackendError('Rescue not found')
   return r
 }
 
-/** request_rescue(p_target_user_id, p_date) — only when the target can't afford today's skip. */
-export function requestRescue(db: DemoDB, callerId: string, targetId: string, date: E.ISODate): string {
+/**
+ * request_rescue(p_target_user_id, p_date, p_group_id) — only when the target can't afford today's
+ * skip. One live rescue a day across all groups: an unclaimed SOS moves to the group asking for it.
+ */
+export function requestRescue(db: DemoDB, callerId: string, targetId: string, date: E.ISODate, groupId: string): string {
   assertActive(profileOf(db, callerId))
+  if (!inGroup(db, groupId, callerId)) throw new BackendError('You are not in this group')
+  if (!inGroup(db, groupId, targetId)) throw new BackendError('That friend is not in this group')
   const target = profileOf(db, targetId)
   assertActive(target)
   if (!E.unlocksActive(date)) throw new BackendError('Save a Friend unlocks May 1, 2027')
   ensureWalletsThrough(db, E.yearMonthOf(date))
   const existing = db.rescues.find((r) => r.target_user_id === targetId && r.request_date === date && r.status !== 'CANCELLED')
-  if (existing) return existing.id
+  if (existing) {
+    const unclaimed = existing.status === 'OPEN' && !existing.savior_1_id && !existing.savior_2_id
+    if (existing.group_id !== groupId && !unclaimed) throw new BackendError(`${target.display_name} already has a rescue today`)
+    existing.group_id = groupId
+    return existing.id
+  }
   const log = getOrCreateLog(db, targetId, date)
   if (log.status !== 'PENDING') throw new BackendError(`${target.display_name}'s day is already ${STATUS_WORDS[log.status]}`)
   if (E.canAffordSkip(date, walletState(db, targetId, date))) {
@@ -346,6 +452,7 @@ export function requestRescue(db: DemoDB, callerId: string, targetId: string, da
   }
   const r: RescueRequest = {
     id: uuid(),
+    group_id: groupId,
     request_date: date,
     target_user_id: targetId,
     mode: 'SOLO',
@@ -383,6 +490,7 @@ export function claimRescue(db: DemoDB, callerId: string, requestId: string, mod
   const r = rescueOf(db, requestId)
   if (r.status !== 'OPEN') throw new BackendError('This rescue is closed')
   if (r.target_user_id === callerId) throw new BackendError("You can't carry yourself")
+  assertRescueMates(db, r, callerId)
   assertActive(profileOf(db, callerId))
   assertCanCarry(db, callerId, r.request_date)
   const required = E.requiredUnitsFor(r.request_date)
@@ -432,6 +540,7 @@ export function cancelRescue(db: DemoDB, callerId: string, requestId: string) {
 function commitCarry(db: DemoDB, saviorId: string, r: RescueRequest, share: number) {
   const p = profileOf(db, saviorId)
   assertActive(p)
+  assertRescueMates(db, r, saviorId)
   assertCanCarry(db, saviorId, r.request_date)
   const log = getOrCreateLog(db, saviorId, r.request_date)
   const capacity = E.carryCapacity({

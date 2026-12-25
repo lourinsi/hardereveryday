@@ -1,60 +1,19 @@
-import { Cloud, Download, LogOut, RotateCcw, ShieldCheck, Smartphone } from 'lucide-react'
-import { useState } from 'react'
-import { cx } from '../lib/cx'
+import { Cloud, Download, RotateCcw, ShieldCheck, Smartphone } from 'lucide-react'
 import { clearDeviceSupabaseConfig, isSupabaseConfigured, setForceDemo, supabaseConfig } from '../lib/supabase'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
 import { ChunkyButton, Notice, SectionTitle } from './ui'
 
-const EMOJIS = ['🐶', '🦁', '🦊', '🐼', '🐨', '🐯', '🐸', '🐵', '🐰', '🐻', '🐧', '🦄', '🐙', '🐢', '🦖', '🐱']
-const COLORS = ['#FFE27A', '#FFD8A8', '#FFC9A8', '#FECACA', '#FBCFE8', '#E9D5FF', '#E3E8FF', '#BAE6FD', '#BBF7D0', '#E2E8F0']
-
-function ProfileEditor() {
-  const { me, backend, run } = useApp()
-  const [name, setName] = useState(me.display_name)
-  const [emoji, setEmoji] = useState(me.avatar_emoji)
-  const [color, setColor] = useState(me.avatar_color)
-  const dirty = name !== me.display_name || emoji !== me.avatar_emoji || color !== me.avatar_color
-  return (
-    <section className="card space-y-3 p-4">
-      <SectionTitle icon="🙂">My profile</SectionTitle>
-      <div className="flex items-center gap-3">
-        <Avatar profile={{ ...me, avatar_emoji: emoji, avatar_color: color }} size="lg" />
-        <input
-          value={name}
-          maxLength={40}
-          onChange={(e) => setName(e.target.value)}
-          className="min-w-0 flex-1 rounded-2xl border-2 border-line-strong bg-white px-3 py-2 font-display text-lg font-semibold"
-          aria-label="Display name"
-        />
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {EMOJIS.map((e) => (
-          <button key={e} type="button" onClick={() => setEmoji(e)} className={cx('grid size-10 place-items-center rounded-xl border-2 text-xl', emoji === e ? 'border-sky-pop bg-sky-wash' : 'border-line bg-white')}>
-            {e}
-          </button>
-        ))}
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {COLORS.map((c) => (
-          <button key={c} type="button" aria-label={`Color ${c}`} onClick={() => setColor(c)} className={cx('size-8 rounded-full border-[3px]', color === c ? 'border-ink' : 'border-white shadow')} style={{ background: c }} />
-        ))}
-      </div>
-      <ChunkyButton tone="sky" size="sm" disabled={!dirty || !name.trim()} onClick={() => void run(() => backend.updateProfile({ display_name: name.trim(), avatar_emoji: emoji, avatar_color: color }), 'Profile updated ✨')}>
-        Save profile
-      </ChunkyButton>
-    </section>
-  )
-}
-
 function GroupAdmin() {
-  const { snapshot, me, backend, run } = useApp()
+  const { snapshot, me, backend, run, activeGroup } = useApp()
   if (me.role !== 'admin') return null
   return (
     <section className="card space-y-3 p-4">
       <SectionTitle icon={<ShieldCheck className="size-5" />}>Group admin</SectionTitle>
-      <p className="text-sm font-semibold text-ink-soft">Fix mistakes: reinstate someone eliminated by a glitch, or eliminate by group vote.</p>
+      <p className="text-sm font-semibold text-ink-soft">Fix mistakes: reinstate someone eliminated by a glitch, or eliminate by group vote.
+        {activeGroup && ` Showing ${activeGroup.emoji} ${activeGroup.name}; switch groups at the top of any other tab. In or out counts in every group.`}
+      </p>
       {snapshot.profiles.map((p) => (
         <div key={p.id} className="flex items-center gap-2.5">
           <Avatar profile={p} size="sm" />
@@ -75,12 +34,12 @@ function GroupAdmin() {
 }
 
 export function SettingsPanel() {
-  const { backend, demo, snapshot, today, realToday, run, notify } = useApp()
+  const { backend, demo, allSnapshot, today, realToday, notify } = useApp()
   const resetDemo = () => {
     if (!demo) return
-    if (!window.confirm('Reset Demo Data? Your logs, the 4 sample friends (Leo, Mark, Dave, Sam) and every skip start fresh.')) return
+    if (!window.confirm('Reset Demo Data? Your logs, groups, the 4 sample friends (Leo, Mark, Dave, Sam) and every skip start fresh.')) return
     demo.reset()
-    notify('Demo data reset ✨ Fresh group, fresh skips.', 'success')
+    notify('Demo data reset ✨ Fresh groups, fresh skips.', 'success')
   }
   const exportBackup = () => {
     const payload = {
@@ -90,7 +49,7 @@ export function SettingsPanel() {
       mode: backend.mode,
       manilaToday: realToday,
       effectiveToday: today,
-      data: demo ? demo.exportState() : snapshot,
+      data: demo ? demo.exportState() : allSnapshot,
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const a = document.createElement('a')
@@ -103,13 +62,12 @@ export function SettingsPanel() {
   }
   return (
     <div className="space-y-4">
-      <ProfileEditor />
       <GroupAdmin />
       <section className="card space-y-3 p-4">
         <SectionTitle icon="⚙️">Data &amp; mode</SectionTitle>
         {backend.mode === 'demo' ? (
           <Notice tone="violet" icon={<Smartphone className="size-5" />} title="Local Demo Mode">
-            Everything lives in this browser (localStorage) with 4 sample friends — Leo, Mark, Dave &amp; Sam. Connect Supabase to play for
+            Everything lives in this browser (localStorage) with 2 sample groups — Barkada (Leo &amp; Mark) and Gym Bros (Mark, Dave &amp; Sam). Connect Supabase to play for
             real with your group.
           </Notice>
         ) : (
@@ -127,21 +85,16 @@ export function SettingsPanel() {
             <Download className="size-4" /> Export JSON backup
           </ChunkyButton>
           {backend.mode === 'supabase' && (
-            <>
-              <ChunkyButton tone="white" size="sm" onClick={() => void run(() => backend.signOut())}>
-                <LogOut className="size-4" /> Sign out
-              </ChunkyButton>
-              <ChunkyButton
-                tone="white"
-                size="sm"
-                onClick={() => {
-                  setForceDemo(true)
-                  window.location.reload()
-                }}
-              >
-                Switch to Demo Mode
-              </ChunkyButton>
-            </>
+            <ChunkyButton
+              tone="white"
+              size="sm"
+              onClick={() => {
+                setForceDemo(true)
+                window.location.reload()
+              }}
+            >
+              Switch to Demo Mode
+            </ChunkyButton>
           )}
           {backend.mode === 'demo' && isSupabaseConfigured && (
             <ChunkyButton

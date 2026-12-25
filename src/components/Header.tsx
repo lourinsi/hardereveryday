@@ -5,6 +5,8 @@ import * as E from '../lib/harderEveryday'
 import { useApp } from '../state/appContext'
 import { Mascot } from './Mascot'
 import { PreviewDateSwitcher } from './PreviewDateSwitcher'
+import { ProfileButton } from './ProfileSheet'
+import { MonthSkipsChip, ReservedSkipsChip, ScheduledSkipsChip } from './SkipBadges'
 import { Pill, Sheet } from './ui'
 
 function Title() {
@@ -51,7 +53,7 @@ export function Countdown() {
 }
 
 export function Header() {
-  const { tab, today, previewDate, selectedDate, setSelectedDate } = useApp()
+  const { tab, today, previewDate, selectedDate, setSelectedDate, me } = useApp()
   const [previewOpen, setPreviewOpen] = useState(false)
   const info = E.getDayInfo(selectedDate)
   const home = E.clampToChallenge(today)
@@ -69,18 +71,34 @@ export function Header() {
         <path d="M0 64V19.2A70 64 0 0 1 100 19.2V64Z" fill="currentColor" />
       </svg>
       <div className="relative mx-auto max-w-2xl px-4">
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => setPreviewOpen(true)}
-            className={cx(
-              'btn-press inline-flex items-center gap-1.5 rounded-full border-2 px-3 py-1 text-xs font-extrabold tracking-wide uppercase shadow-[0_3px_0_0_rgba(146,108,30,0.25)]',
-              previewDate ? 'border-white bg-violet-500 text-white' : 'border-white/80 bg-white/70 text-ink',
-            )}
-          >
-            <FlaskConical className="size-3.5" />
-            {previewDate ? `Preview: ${E.formatShortDate(previewDate)}` : 'Preview date'}
-          </button>
+        <div className="mb-2 flex flex-wrap items-center gap-1 min-[400px]:gap-1.5">
+          <div className="flex gap-1 min-[400px]:gap-1.5">
+            <ReservedSkipsChip />
+            <ScheduledSkipsChip />
+          </div>
+          <div className="ml-auto flex items-center gap-1 min-[400px]:gap-1.5">
+            <button
+              type="button"
+              aria-label={previewDate ? `Preview: ${E.formatShortDate(previewDate)}` : 'Preview date'}
+              onClick={() => setPreviewOpen(true)}
+              className={cx(
+                'btn-press inline-flex items-center gap-1 rounded-full border-2 px-2 py-1 text-xs font-extrabold whitespace-nowrap uppercase min-[440px]:px-3 min-[440px]:tracking-wide max-[439px]:min-h-7 shadow-[0_3px_0_0_rgba(146,108,30,0.25)]',
+                previewDate ? 'border-white bg-violet-500 text-white' : 'border-white/80 bg-white/70 text-ink',
+              )}
+            >
+              <FlaskConical className="size-3.5" />
+              {/* Phones only have room for the date, or just the flask, next to the skip chips. */}
+              {previewDate ? (
+                <span className="hidden min-[380px]:inline">
+                  <span className="hidden min-[440px]:inline">Preview: </span>
+                  {E.formatShortDate(previewDate)}
+                </span>
+              ) : (
+                <span className="hidden min-[440px]:inline">Preview date</span>
+              )}
+            </button>
+            <ProfileButton />
+          </div>
         </div>
         <Title />
 
@@ -92,7 +110,7 @@ export function Header() {
                 <Mascot mood={preLaunch ? 'sleepy' : 'happy'} className="-my-3 hidden size-14 shrink-0 animate-bob min-[350px]:block min-[400px]:hidden" />
                 <div
                   className={cx(
-                    'rounded-full border-[3px] border-white px-5 py-1.5 font-display text-lg font-bold tracking-wide sm:text-2xl',
+                    'rounded-full border-[3px] border-white px-3 py-1.5 font-display text-[clamp(0.8125rem,4vw,1.125rem)] font-bold tracking-wide whitespace-nowrap min-[400px]:px-4 sm:px-5 sm:text-2xl',
                     info.isSpecialEvent
                       ? 'bg-gradient-to-b from-violet-400 to-violet-500 text-white shadow-[0_4px_0_0_#6d28d9]'
                       : 'bg-gradient-to-b from-sun to-amber-pop shadow-[0_4px_0_0_#d99a0b]',
@@ -132,6 +150,8 @@ export function Header() {
                   <ChevronRight className="size-6" strokeWidth={3} />
                 </button>
               </div>
+              {/* Tucked onto the date bar's lower edge: this month's skips belong to the date, not the wallet. */}
+              <MonthSkipsChip userId={me.id} date={selectedDate} className="relative -mt-4" />
               <DayBadges info={info} />
               <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[13px] font-bold text-ink/80">
                 <Countdown />

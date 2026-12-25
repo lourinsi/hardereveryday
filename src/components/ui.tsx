@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 
 import { cx } from '../lib/cx'
@@ -104,21 +104,24 @@ export function Toggle({
   label,
   disabled,
   tone = 'mint',
+  hint,
 }: {
   checked: boolean
   onChange: (next: boolean) => void
   label: ReactNode
   disabled?: boolean
   tone?: 'mint' | 'sky'
+  /** Bubble shown on hover, e.g. why it's disabled. */
+  hint?: string
 }) {
-  return (
+  const toggle = (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="group inline-flex items-center gap-2.5 text-left disabled:opacity-50"
+      className="group inline-flex items-center gap-2.5 text-left disabled:cursor-not-allowed disabled:opacity-50"
     >
       <span
         className={cx(
@@ -137,6 +140,19 @@ export function Toggle({
       </span>
       <span className="font-display text-[15px] leading-tight font-semibold">{label}</span>
     </button>
+  )
+  if (!hint) return toggle
+  // The wrapper catches the hover: browsers don't report it on a disabled button.
+  return (
+    <span className="group/hint relative inline-flex w-fit">
+      {toggle}
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute top-full left-0 z-10 mt-2 w-max max-w-60 rounded-xl bg-ink px-3 py-2 text-xs font-bold text-white opacity-0 shadow-lg transition-opacity group-hover/hint:opacity-100 sm:right-0 sm:left-auto"
+      >
+        {hint}
+      </span>
+    </span>
   )
 }
 
@@ -239,6 +255,74 @@ export function Sheet({
         {children}
       </div>
     </div>,
+    document.body,
+  )
+}
+
+/**
+ * Small card hanging off a button (flips above it near the bottom of the screen). Portalled to
+ * <body>, so the header's clipped hill can't cut it off. Tap outside or press Escape to close.
+ */
+export function Popover({
+  anchor,
+  onClose,
+  label,
+  children,
+  width = 288,
+}: {
+  anchor: RefObject<HTMLElement | null>
+  onClose: () => void
+  label: string
+  children: ReactNode
+  width?: number
+}) {
+  const panel = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  const closeRef = useRef(onClose)
+  useEffect(() => {
+    closeRef.current = onClose
+  })
+  useLayoutEffect(() => {
+    const button = anchor.current
+    const place = () => {
+      if (!button || !panel.current) return
+      const a = button.getBoundingClientRect()
+      const { offsetWidth: w, offsetHeight: h } = panel.current
+      const margin = 12
+      const navHeight = 100
+      const above = a.bottom + 8 + h > window.innerHeight - navHeight && a.top - 8 - h > 0
+      setPos({
+        top: window.scrollY + (above ? a.top - 8 - h : a.bottom + 8),
+        left: Math.max(margin, Math.min(a.left, document.documentElement.clientWidth - w - margin)),
+      })
+    }
+    place()
+    panel.current?.focus({ preventScroll: true })
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current()
+    }
+    window.addEventListener('resize', place)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('keydown', onKey)
+      button?.focus({ preventScroll: true })
+    }
+  }, [anchor])
+  return createPortal(
+    <>
+      <button type="button" aria-label="Close" tabIndex={-1} className="fixed inset-0 z-[45] cursor-default" onClick={onClose} />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-label={label}
+        tabIndex={-1}
+        className="card absolute z-[46] max-w-[calc(100vw-1.5rem)] p-2 outline-none"
+        style={{ width, top: pos?.top ?? 0, left: pos?.left ?? 0, visibility: pos ? 'visible' : 'hidden' }}
+      >
+        {children}
+      </div>
+    </>,
     document.body,
   )
 }

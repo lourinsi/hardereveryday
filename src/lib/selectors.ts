@@ -1,8 +1,77 @@
 import * as E from './harderEveryday'
-import type { DailyLog, Profile, RescueRequest, Snapshot } from './types'
+import type { DailyLog, Group, Profile, RescueRequest, Snapshot } from './types'
 
 export function findLogIn(s: Snapshot, userId: string, date: E.ISODate): DailyLog | undefined {
   return s.logs.find((l) => l.user_id === userId && l.log_date === date)
+}
+
+/** A day nobody has touched yet, as the database would create it. */
+export function newLog(userId: string, date: E.ISODate): DailyLog {
+  const { family, target } = E.missionFor(date)
+  return {
+    user_id: userId,
+    log_date: date,
+    day_type: E.dayTypeOf(date),
+    mode: 'REGULAR',
+    target_pushups: family === 'STRENGTH' ? target : 0,
+    target_tenths: family === 'CARDIO_CORE' ? target : 0,
+    status: 'PENDING',
+    skip_planned: false,
+    pullups: 0,
+    pushups: 0,
+    squats: 0,
+    distance_km: 0,
+    plank_seconds: 0,
+    jumps: 0,
+    video_posted: false,
+    note: null,
+    missed_video_reason: null,
+    expiring_skips_used: 0,
+    banked_skips_used: 0,
+    rescue_carry_units: 0,
+    finished_at: null,
+    updated_at: new Date().toISOString(),
+  }
+}
+
+/** The snapshot with my just-tapped skip changes on top, so the screen doesn't wait for the server. */
+export function withSkipEdits(s: Snapshot, edits: readonly { date: E.ISODate; planned: boolean }[]): Snapshot {
+  if (edits.length === 0) return s
+  const logs = [...s.logs]
+  for (const { date, planned } of edits) {
+    const i = logs.findIndex((l) => l.user_id === s.meId && l.log_date === date)
+    if (i < 0) logs.push({ ...newLog(s.meId, date), skip_planned: planned })
+    else if (logs[i].status === 'PENDING') logs[i] = { ...logs[i], skip_planned: planned }
+  }
+  return { ...s, logs }
+}
+
+export const isInvolved = (r: RescueRequest, userId: string) =>
+  r.target_user_id === userId || r.savior_1_id === userId || r.savior_2_id === userId
+
+export const membersOf = (s: Snapshot, groupId: string) => s.groupMembers.filter((m) => m.group_id === groupId)
+
+/** My groups, in the order I joined them. */
+export function myGroups(s: Snapshot): Group[] {
+  const joined = new Map(s.groupMembers.filter((m) => m.user_id === s.meId).map((m) => [m.group_id, m.joined_at]))
+  return [...s.groups].sort((a, b) => (joined.get(a.id) ?? '').localeCompare(joined.get(b.id) ?? ''))
+}
+
+/**
+ * The snapshot as one group sees it: me first, then only that group's members and their data. The
+ * tabs render from this, so friends from another circle can't slip in. Rescues I'm part of always
+ * stay (whatever group they're in), because their load counts toward my day.
+ */
+export function scopeToGroup(s: Snapshot, groupId: string | null): Snapshot {
+  const ids = new Set(groupId ? membersOf(s, groupId).map((m) => m.user_id) : [])
+  ids.add(s.meId)
+  return {
+    ...s,
+    profiles: s.profiles.filter((p) => ids.has(p.id)).sort((a, b) => Number(b.id === s.meId) - Number(a.id === s.meId)),
+    wallets: s.wallets.filter((w) => ids.has(w.user_id)),
+    logs: s.logs.filter((l) => ids.has(l.user_id)),
+    rescues: s.rescues.filter((r) => (groupId !== null && r.group_id === groupId) || isInvolved(r, s.meId)),
+  }
 }
 
 export function valuesOfLog(log: DailyLog | undefined): E.WorkoutValues {
@@ -36,6 +105,79 @@ export function walletOf(s: Snapshot, userId: string, date: E.ISODate): E.Wallet
   const w = s.wallets.find((x) => x.user_id === userId && x.year_month === E.yearMonthOf(date))
   const p = s.profiles.find((x) => x.id === userId)
   return { expiringLeft: w?.expiring_skips_left ?? 0, banked: p?.banked_skips ?? 0, hasWallet: !!w }
+}
+
+/**
+ * Expiring skips left in the month of `date`. A month whose wallet isn't created yet shows its full 4;
+ * a past month without one (joined later), or any without one once eliminated, shows 0.
+ */
+export function monthSkipsLeft(s: Snapshot, userId: string, date: E.ISODate, today: E.ISODate): number {
+  const ym = E.yearMonthOf(date)
+  const w = s.wallets.find((x) => x.user_id === userId && x.year_month === ym)
+  if (w) return w.expiring_skips_left
+  const out = s.profiles.find((p) => p.id === userId)?.status === 'ELIMINATED'
+  return out || ym < E.yearMonthOf(today) ? 0 : E.EXPIRING_SKIPS_PER_MONTH
+}
+
+/** Non-expiring skips. Before launch nobody has a January wallet yet: count the one Day 1 starts with. */
+export function reservedSkips(s: Snapshot, userId: string, today: E.ISODate): number {
+  const { banked, hasWallet } = walletOf(s, userId, E.clampToChallenge(today))
+  return today < E.CHALLENGE_START && !hasWallet ? banked + E.BANKED_SKIPS_PER_MONTH : banked
+}
+
+/**
+ * Rest days this person has scheduled from today on, and the skips each will use. `withDate` adds a
+ * day that isn't scheduled yet, to show what it would use.
+ */
+export function scheduledSkips(s: Snapshot, userId: string, today: E.ISODate, withDate?: E.ISODate): E.ScheduledSkip[] {
+  const person = s.profiles.find((p) => p.id === userId)
+  if (!person || person.status === 'ELIMINATED') return []
+  const dates = new Set(
+    s.logs.filter((l) => l.user_id === userId && l.skip_planned && l.status === 'PENDING' && l.log_date >= today).map((l) => l.log_date),
+  )
+  if (withDate) dates.add(withDate)
+  if (dates.size === 0) return []
+  const thisMonth = E.yearMonthOf(E.clampToChallenge(today))
+  const months = Array.from({ length: 12 }, (_, m) => {
+    const first = E.toISODate(E.CHALLENGE_YEAR, m, 1)
+    const ym = E.yearMonthOf(first)
+    const granted = s.wallets.some((w) => w.user_id === userId && w.year_month === ym && w.banked_granted)
+    return {
+      expiringLeft: monthSkipsLeft(s, userId, first, today),
+      reservedToCome: ym < thisMonth || granted ? 0 : E.BANKED_SKIPS_PER_MONTH,
+    }
+  })
+  return E.forecastSkips([...dates], person.banked_skips, months)
+}
+
+/** A month's expiring skips: still free, and set aside for scheduled rest days. */
+export function monthSkips(s: Snapshot, userId: string, date: E.ISODate, today: E.ISODate) {
+  const ym = E.yearMonthOf(date)
+  const held = scheduledSkips(s, userId, today).reduce((n, x) => n + (x.affordable && E.yearMonthOf(x.date) === ym ? x.fromExpiring : 0), 0)
+  return { free: monthSkipsLeft(s, userId, date, today) - held, held }
+}
+
+/** Reserved skips: owned, set aside for scheduled rest days, and still free. */
+export function reservedBreakdown(s: Snapshot, userId: string, today: E.ISODate) {
+  const owned = reservedSkips(s, userId, today)
+  const held = scheduledSkips(s, userId, today).reduce((n, x) => n + (x.affordable ? x.fromBanked : 0), 0)
+  // Later months can pay with reserved skips they have yet to add, so more can be set aside than owned.
+  return { owned, held, free: Math.max(0, owned - held) }
+}
+
+/**
+ * Whether a skip on `date` can't be scheduled: it costs more than the free expiring skips of its month
+ * plus my free reserved ones, the same numbers the badges show. Reserved skips that later months will
+ * add don't count until I have them.
+ */
+export function lacksSkipsFor(s: Snapshot, userId: string, today: E.ISODate, date: E.ISODate): boolean {
+  return E.skipCostOf(date) > monthSkips(s, userId, date, today).free + reservedBreakdown(s, userId, today).free
+}
+
+/** "1 expiring (Feb) + 2 reserved": what a scheduled rest day uses. */
+export function skipSpendText(x: E.ScheduledSkip): string {
+  const month = E.MONTH_SHORT[E.parseISODate(x.date).monthIndex]
+  return [x.fromExpiring > 0 && `${x.fromExpiring} expiring (${month})`, x.fromBanked > 0 && `${x.fromBanked} reserved`].filter(Boolean).join(' + ')
 }
 
 /** The live (OPEN or COMPLETED) rescue for a target on a date. */

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { Mail } from 'lucide-react'
 import { useState } from 'react'
+import { formatInviteCode, pendingInvite } from '../lib/invite'
 import { setForceDemo } from '../lib/supabase'
 import { Mascot } from './Mascot'
 import { ChunkyButton, Notice } from './ui'
@@ -11,6 +12,7 @@ export function AuthScreen({ client }: { client: SupabaseClient }) {
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
+  const [invite] = useState(pendingInvite)
   const [msg, setMsg] = useState<{ tone: 'sos' | 'mint'; text: string } | null>(null)
 
   const google = async () => {
@@ -42,6 +44,11 @@ export function AuthScreen({ client }: { client: SupabaseClient }) {
           </h1>
           <p className="mt-1 font-bold text-ink-soft">The 2027 friend-group challenge</p>
         </div>
+        {invite && (
+          <Notice tone="violet" icon={<span className="text-2xl">💌</span>} title="You're invited to a group!">
+            Sign in or create an account and you can join with code {formatInviteCode(invite)}.
+          </Notice>
+        )}
         <section className="card space-y-3 p-5">
           <ChunkyButton tone="white" className="w-full" disabled={busy} onClick={() => void google()}>
             <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true">

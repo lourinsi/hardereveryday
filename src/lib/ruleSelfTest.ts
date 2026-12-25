@@ -185,6 +185,19 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('every other day costs 1', E.challengeDates().filter((d) => !E.isBossDay(d) && E.skipCostOf(d) !== 1).length, 0)
   const spend = E.planSkipSpend(E.BOSS_SKIP_COST, { expiringLeft: 1, banked: 3 })
   eq('boss skip burns expiring first', `${spend.fromExpiring}+${spend.fromBanked}`, '1+2')
+  const forecast = (dates: E.ISODate[], reserved: number, jan = 4) =>
+    E.forecastSkips(
+      dates,
+      reserved,
+      Array.from({ length: 12 }, (_, m) => ({ expiringLeft: m === 0 ? jan : 4, reservedToCome: m === 0 ? 0 : 1 })),
+    )
+      .map((x) => (x.affordable ? `${x.fromExpiring}+${x.fromBanked}` : `short ${x.short}`))
+      .join(' ')
+  eq('scheduled skips burn expiring, then reserved', forecast(['2027-01-05', '2027-01-04', '2027-01-06', '2027-01-07', '2027-01-08'], 1), '1+0 1+0 1+0 1+0 0+1')
+  eq('scheduled skips use their own month', forecast(['2027-01-05', '2027-02-05'], 0, 1), '1+0 1+0')
+  eq('a scheduled Boss Day mixes both', forecast(['2027-01-30'], 1, 2), '2+1')
+  eq('an unaffordable scheduled day spends nothing', forecast(['2027-01-30', '2027-01-31'], 1, 3), '3+0 short 2')
+  eq('reserved skips still to come pay for later months', forecast(['2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05'], 0), '1+0 1+0 1+0 1+0 0+1')
   ok('boss day with 2 skips total is not affordable', !E.canAffordSkip('2027-01-30', { expiringLeft: 2, banked: 0 }))
   ok('boss day with 2 expiring + 1 reserved is affordable', E.canAffordSkip('2027-01-31', { expiringLeft: 2, banked: 1 }))
   ok('normal day with 1 skip is affordable', E.canAffordSkip('2027-01-29', { expiringLeft: 0, banked: 1 }))

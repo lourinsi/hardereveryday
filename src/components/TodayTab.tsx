@@ -3,6 +3,7 @@ import * as E from '../lib/harderEveryday'
 import { useApp } from '../state/appContext'
 import { DayView } from './DayView'
 import { FriendsStrip } from './FriendsStrip'
+import { GroupSwitcher } from './GroupSwitcher'
 import { Mascot } from './Mascot'
 import { ChunkyButton } from './ui'
 
@@ -52,6 +53,7 @@ export function TodayTab() {
   const { me, today, previewDate, selectedDate } = useApp()
   return (
     <div className="space-y-6">
+      <GroupSwitcher />
       {today < E.CHALLENGE_START && !previewDate && <LaunchHero />}
       <DayView dateStr={selectedDate} selectedUserId={me.id} liveBanner={false} />
       <FriendsStrip date={selectedDate} />

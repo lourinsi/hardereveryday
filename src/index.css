@@ -36,6 +36,11 @@
   --animate-sheet: sheet-up 0.32s cubic-bezier(0.2, 1.1, 0.4, 1) both;
   --animate-pulse-soft: pulse-soft 1.8s ease-in-out infinite;
 
+  --animate-late: late 0.2s ease-out 0.7s both;
+
+  @keyframes late {
+    from { opacity: 0; }
+  }
   @keyframes pop {
     0% { transform: scale(0.6); opacity: 0; }
     100% { transform: scale(1); opacity: 1; }

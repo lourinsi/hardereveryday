@@ -61,8 +61,27 @@ export interface DailyLog {
   updated_at: string
 }
 
+/** A friend circle. Groups decide who sees whom; workouts, wallets and reserved skips stay global per person. */
+export interface Group {
+  id: string
+  name: string
+  emoji: string
+  invite_code: string
+  created_by: string | null
+  created_at: string
+}
+
+export interface GroupMember {
+  group_id: string
+  user_id: string
+  role: 'owner' | 'member'
+  joined_at: string
+}
+
 export interface RescueRequest {
   id: string
+  /** The group the SOS was posted in (null: from before groups existed, or the group is gone). */
+  group_id: string | null
   request_date: ISODate
   target_user_id: string
   mode: RescueMode
@@ -91,6 +110,10 @@ export interface SkipTransaction {
 
 export interface Snapshot {
   meId: string
+  /** Groups I'm in, and everyone's memberships in them. */
+  groups: Group[]
+  groupMembers: GroupMember[]
+  /** Me, plus everyone I share at least one group with. */
   profiles: Profile[]
   wallets: MonthlyWallet[]
   logs: DailyLog[]
@@ -132,7 +155,7 @@ export interface Backend {
   setSkipPlanned(date: ISODate, planned: boolean): Promise<void>
   setVideoPosted(date: ISODate, posted: boolean): Promise<void>
   setMissedVideoReason(date: ISODate, reason: string): Promise<void>
-  requestRescue(targetUserId: string, date: ISODate): Promise<string>
+  requestRescue(targetUserId: string, date: ISODate, groupId: string): Promise<string>
   claimRescue(requestId: string, mode: RescueMode): Promise<void>
   cancelRescue(requestId: string): Promise<void>
   completeRescueSolo(requestId: string): Promise<ActionResult>
@@ -141,6 +164,13 @@ export interface Backend {
   confirmThankYou(requestId: string, fb: boolean, ig: boolean): Promise<void>
   updateProfile(patch: ProfilePatch): Promise<void>
   adminSetStatus(userId: string, status: MemberStatus): Promise<void>
+  createGroup(name: string, emoji: string): Promise<Group>
+  /** Fine to call for a group you're already in. */
+  joinGroup(inviteCode: string): Promise<Group>
+  leaveGroup(groupId: string): Promise<void>
+  renameGroup(groupId: string, name: string, emoji: string): Promise<Group>
+  regenerateInviteCode(groupId: string): Promise<Group>
+  removeGroupMember(groupId: string, userId: string): Promise<void>
   signOut(): Promise<void>
 }
 

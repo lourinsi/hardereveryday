@@ -1,0 +1,199 @@
+import { X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { cx } from '../lib/cx'
+import * as E from '../lib/harderEveryday'
+import { monthSkips, reservedBreakdown, scheduledSkips, skipSpendText } from '../lib/selectors'
+import { useApp } from '../state/appContext'
+import { ChunkyButton, Popover } from './ui'
+
+const TOTAL = E.EXPIRING_SKIPS_PER_MONTH
+const HEADER_CHIP =
+  'btn-press inline-flex items-center gap-1 rounded-full border-2 border-white bg-gradient-to-b from-white px-1.5 py-1 font-display text-xs min-[400px]:px-2 min-[400px]:text-[13px] font-semibold whitespace-nowrap shadow-[0_3px_0_0_rgba(146,108,30,0.25)] min-[440px]:px-3'
+
+/** A chip's number: pops when it changes. */
+function Count({ n }: { n: number }) {
+  return (
+    <span key={n} className="inline-block animate-pop tabular-nums">
+      {n}
+    </span>
+  )
+}
+
+/** Header chip: my global reserved skips, the same on every tab and in every month. */
+export function ReservedSkipsChip() {
+  const { snapshot, me, today, setTab } = useApp()
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null)
+  const { owned, held, free } = reservedBreakdown(snapshot, me.id, today)
+  const openLedger = () => {
+    setOpen(false)
+    setTab('rules')
+    // After the Rules tab has rendered (and in place of setTab's scroll to the top).
+    setTimeout(() => document.getElementById('skip-ledger')?.scrollIntoView({ behavior: 'smooth' }), 60)
+  }
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+        className={cx(HEADER_CHIP, 'to-amber-wash text-amber-ink')}
+      >
+        <span aria-hidden="true">🪙</span> <Count n={free} /> Reserved
+      </button>
+      {open && (
+        <Popover anchor={anchor} onClose={() => setOpen(false)} label="Reserved skips">
+          <div className="space-y-2 p-2">
+            <div className="font-display text-base font-semibold">
+              🪙 {free} reserved skip{free === 1 ? '' : 's'} free
+            </div>
+            <p className="text-sm font-bold text-ink-soft">Non-expiring · rolls over every month</p>
+            {held > 0 && (
+              <p className="text-sm font-bold text-ink-soft">
+                You have {owned}, and your scheduled rest days will use {held}.
+                {held > owned && ` The ${E.BANKED_SKIPS_PER_MONTH} you get each month covers the rest.`}
+              </p>
+            )}
+            <ChunkyButton tone="amber" size="sm" className="w-full" onClick={openLedger}>
+              Open Skip Ledger →
+            </ChunkyButton>
+          </div>
+        </Popover>
+      )}
+    </>
+  )
+}
+
+/** Header chip next to Reserved: every rest day I've scheduled, what it uses, and a way to cancel it. */
+export function ScheduledSkipsChip() {
+  const { snapshot, me, today, busy, canPlan, setSkipPlanned, setSelectedDate, setTab } = useApp()
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null)
+  const items = scheduledSkips(snapshot, me.id, today)
+  const short = items.some((x) => !x.affordable)
+  const cost = items.reduce((n, x) => n + x.cost, 0)
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${items.length} scheduled skip${items.length === 1 ? '' : 's'}${short ? ', not enough skips for all of them' : ''}`}
+        onClick={() => setOpen(true)}
+        className={cx(HEADER_CHIP, short ? 'to-sos-wash text-sos-ink' : 'to-sky-wash text-sky-ink')}
+      >
+        <span aria-hidden="true">{short ? '⚠️' : '😴'}</span> <Count n={items.length} /> Scheduled
+      </button>
+      {open && (
+        <Popover anchor={anchor} onClose={() => setOpen(false)} label="Scheduled skips" width={320}>
+          <div className="space-y-2 p-2">
+            <div className="font-display text-base font-semibold">😴 Scheduled skips</div>
+            {items.length === 0 ? (
+              <p className="text-sm font-bold text-ink-soft">None yet. Open an upcoming day in the Calendar and tick “Schedule skip”.</p>
+            ) : (
+              <>
+                <p className="text-xs font-bold text-ink-soft">
+                  {items.length} rest day{items.length === 1 ? '' : 's'} · {cost} skip{cost === 1 ? '' : 's'} · each month&apos;s expiring skips go first, then reserved
+                </p>
+                <ul className="max-h-80 space-y-1.5 overflow-y-auto">
+                  {items.map((x) => (
+                    <li key={x.date} className={cx('flex items-center rounded-xl', x.affordable ? 'bg-cream' : 'bg-sos-wash')}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpen(false)
+                          setSelectedDate(x.date)
+                          setTab('today')
+                        }}
+                        className="min-w-0 flex-1 px-3 py-2 text-left"
+                      >
+                        <span className="block font-display text-sm font-semibold">
+                          {E.formatWeekdayDate(x.date)}
+                          {E.isBossDay(x.date) && ' · 🔒 Boss Day'}
+                        </span>
+                        <span className={cx('block text-xs font-bold', x.affordable ? 'text-ink-soft' : 'text-sos-ink')}>
+                          {x.affordable ? `Uses ${skipSpendText(x)}` : `${x.short} skip${x.short === 1 ? '' : 's'} short, so you can't rest yet`}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Cancel the skip on ${E.formatWeekdayDate(x.date)}`}
+                        disabled={busy || !canPlan(x.date)}
+                        onClick={() => setSkipPlanned(x.date, false)}
+                        className="grid size-10 shrink-0 place-items-center rounded-xl text-ink-soft hover:text-sos-ink disabled:opacity-30"
+                      >
+                        <X className="size-4" strokeWidth={3} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        </Popover>
+      )}
+    </>
+  )
+}
+
+/** Compact "JAN · ⏳ 4/4 left": the expiring skips of one month, for date bars and member rows. */
+export function MonthSkipsChip({ userId, date, className }: { userId: string; date: E.ISODate; className?: string }) {
+  const { snapshot, today } = useApp()
+  const month = E.parseISODate(date).monthIndex
+  const { free: left, held } = monthSkips(snapshot, userId, date, today)
+  return (
+    <span
+      title={`${left} of ${TOTAL} expiring skips left in ${E.MONTH_NAMES[month]}${held ? ` (${held} more scheduled)` : ''}`}
+      className={cx(
+        'inline-flex items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap',
+        left > 0 ? 'border-sky-pop/40 bg-sky-wash text-sky-ink' : 'border-line-strong bg-cream-deep text-ink-soft',
+        className,
+      )}
+    >
+      {E.MONTH_SHORT[month].toUpperCase()} · ⏳ <span className="tabular-nums">{left}/{TOTAL}</span> left
+    </span>
+  )
+}
+
+/** Calendar month card: 4 pips (filled = left, outlined = scheduled, crossed = spent) and when they reset. */
+export function MonthSkipsStrip({ userId, month, ownerName }: { userId: string; month: number; ownerName?: string }) {
+  const { snapshot, today } = useApp()
+  const first = E.toISODate(E.CHALLENGE_YEAR, month, 1)
+  const { free: left, held } = monthSkips(snapshot, userId, first, today)
+  const over = E.yearMonthOf(first) < E.yearMonthOf(today)
+  const next = month === 11 ? null : `${E.MONTH_SHORT[month + 1]} 1`
+  return (
+    <div className="mx-auto flex w-fit flex-col items-center gap-1 rounded-2xl border-2 border-sky-pop/30 bg-sky-wash px-4 py-1.5">
+      <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
+        <span className="font-display text-sm font-semibold whitespace-nowrap text-sky-ink">
+          ⏳ {left}/{TOTAL} {over ? 'unused' : 'expiring left'}
+        </span>
+        <span className="flex gap-1" aria-hidden="true">
+          {Array.from({ length: TOTAL }, (_, i) => (
+            <span
+              key={i}
+              className={cx(
+                'grid size-5 place-items-center rounded-full border-2 text-[10px] leading-none font-black',
+                i < left
+                  ? 'border-white bg-sky-pop text-white shadow-[0_2px_0_0_#2f6fc0]'
+                  : i < left + held
+                    ? 'border-sky-pop bg-white'
+                    : 'border-dashed border-slate-300 bg-white/60 text-slate-400',
+              )}
+            >
+              {i < left ? '😴' : i < left + held ? '📅' : '✕'}
+            </span>
+          ))}
+        </span>
+      </div>
+      <span className="text-[11px] font-extrabold text-ink-soft">
+        {ownerName && `${ownerName} · `}
+        {held > 0 && `📅 ${held} scheduled · `}
+        {next ? `${over ? 'Expired' : 'Resets'} ${next}` : 'Last month · ends Dec 31'}
+      </span>
+    </div>
+  )
+}

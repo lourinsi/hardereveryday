@@ -80,8 +80,8 @@ export function SupabaseSetupSteps() {
         Stop and re-run <Code>npm run dev</Code> (Vite only reads .env.local at start). This banner disappears and you get a sign-in screen.
       </Step>
       <Step n={6} title="Invite the squad">
-        Everyone signs up once — the first account becomes admin. Then turn off “Allow new users to sign up” in{' '}
-        <Path>Authentication → Sign In / Providers</Path>.
+        Create a group on the Friends tab and share its invite link. Everyone signs up once — the first account becomes admin. When
+        they&apos;re all in, turn off “Allow new users to sign up” in <Path>Authentication → Sign In / Providers</Path>.
       </Step>
       <Step n={7} title="Hosting (optional)">
         On Vercel / Netlify add the same two variables in the project settings, then redeploy.

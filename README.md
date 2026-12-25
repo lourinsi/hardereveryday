@@ -1,6 +1,6 @@
 # Harder Everyday 🐶
 
-A mobile-first PWA checklist for a small friend group (3–5 people) doing a 365-day workout challenge in 2027, where every day is a little harder than the last: **1 push-up on Jan 1 → 365 on Dec 31**. Log your sets, see who's done, spend skips, and save a friend who has run out. Proof videos stay in your group chat: the app stores no media.
+A mobile-first PWA checklist for a small friend group (3–5 people) doing a 365-day workout challenge in 2027, where every day is a little harder than the last: **1 push-up on Jan 1 → 365 on Dec 31**. Play with one friend group or several. Log your sets, see who's done, spend skips, and save a friend who has run out. Proof videos stay in your group chat: the app stores no media.
 
 ## The rules at a glance
 
@@ -18,6 +18,14 @@ A mobile-first PWA checklist for a small friend group (3–5 people) doing a 365
 
 Year totals at 1×: 14,337 push-ups over 183 strength days and 1,408.9 km over 182 cardio days (14,937 push-ups and 1,385.6 km if all three Special Events are done as push-ups).
 
+## Friend groups
+
+- Your workout, monthly expiring skips and reserved skips are **yours alone and count everywhere**: one workout a day, however many groups you're in. Groups only decide who sees whom.
+- The switcher (emoji, name, member count) on Today, Calendar and Friends picks the group on screen. The + button creates or joins another one.
+- Invite friends with an 8-character code or a link (`https://your-app/?join=CODE`). The code is remembered through sign-in, then the app asks before joining.
+- The owner can rename the group, make a new invite code and remove members. If the owner leaves, the longest-standing member takes over; when the last member leaves, the group is deleted.
+- An SOS belongs to one group and only that group can answer it. You can have one rescue a day across all your groups; while nobody has claimed it, it can move to another of your groups.
+
 ## Quick start (Local Demo Mode)
 
 ```bash
@@ -25,7 +33,7 @@ npm install
 npm run dev
 ```
 
-With empty keys in `.env.local` (or no file at all) the app runs in **Local Demo Mode**. Everything is saved in this browser (localStorage), with four sample friends: Leo, Mark, Dave and Sam. Tap the "Demo Mode · Connect Supabase" pill under the header for the go-live steps.
+With empty keys in `.env.local` (or no file at all) the app runs in **Local Demo Mode**. Everything is saved in this browser (localStorage), with two sample groups: **Barkada** (You, Leo, Mark; you own it, code `BARKADA2`) and **Gym Bros** (You, Mark, Dave, Sam; Mark owns it, code `GYMBUDS7`). Mark is in both. Tap the "Demo Mode · Connect Supabase" pill under the header for the go-live steps.
 
 ### Testing the rules in Demo Mode
 
@@ -43,9 +51,12 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 | Dec 30 / Dec 31 · Final Boss 🔒 | 36.5 km (54:45 plank, 7,300 jumps), then 365 push-ups (92 pull-ups, 1,095 squats) |
 
 - Days you jump over are filled in for you. A day you leave PENDING closes at "midnight" when you jump past it: finished if you already saved enough, otherwise an auto-skip if you can afford it, otherwise eliminated.
-- In Calendar, tap any day to open it full page (the same layout as Today; a friend's day opens read-only). Plan future workouts by saving progress, or schedule a skip for an upcoming day. A scheduled skip is charged when the day closes unless you untick it first. The URL follows along (`#calendar?date=2027-01-13&friend=you`), so Back returns to the month and friend you were on.
-- The Preview sheet has **Demo test controls**: *Drain Dave's skips* (from May 1 he posts an SOS you can answer on the Friends tab), *Drain my skips* and *Reset Demo Data*.
-- The **Rules** tab holds the cheat sheet, your skip ledger, your profile, admin tools, *Reset Demo Data* and *Export JSON backup*.
+- In Calendar, tap any day to open it full page (the same layout as Today; a friend's day opens read-only). Plan future workouts by saving progress, or schedule a skip for an upcoming day. A scheduled skip sets aside that month's expiring skips first, then reserved ones: the badges drop right away, the wallet is charged when the day closes, and unticking it gives them back. With no skips left for a day, *Schedule skip* is disabled. Each calendar day shows its target (`10` push-ups, `1km`) or *Skip*. The URL follows along (`#calendar?date=2027-01-13&friend=you&group=barkada`), so Back returns to the month, friend and group you were on.
+- The Preview sheet has **Demo test controls**: *Drain Dave's skips* (from May 1 he posts an SOS in Gym Bros you can answer on the Friends tab), *Drain my skips* and *Reset Demo Data*.
+- The group you're viewing is a dropdown at the top of Today, Calendar and Friends.
+- Reserved skips sit in the header on every tab, next to *Scheduled*, which lists your scheduled rest days, what each will use, and any you're short for; expiring skips sit with their month (the Calendar's month card, the date bar, each member row).
+- Your avatar (top right on every tab) opens *My profile*: name, avatar, color and, when live, *Sign out*.
+- The **Rules** tab holds the cheat sheet, your skip ledger, admin tools, *Reset Demo Data* and *Export JSON backup*.
 
 ## Go live with Supabase
 
@@ -59,7 +70,9 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
    VITE_SUPABASE_ANON_KEY=your-anon-or-publishable-key
    ```
    As an alternative, the Connect Supabase steps (Demo pill, or *Rules → Data & mode*) can save them on one device only.
-6. Everyone signs up once, and the **first** account becomes admin. Then turn off "Allow new users to sign up".
+6. Sign in, open **Friends → Create a Group** and share the invite link. Everyone signs up once, and the **first** account becomes admin. When they are all in, turn off "Allow new users to sign up" (while it is off, invite links only work for people who already have an account).
+
+**Upgrading a database from before groups existed:** re-run `schema.sql` before (or together with) deploying the new build. Workouts, wallets and reserved skips are kept. Everyone starts in 0 groups and sees only themselves until they share a group. Old rescue rows have no group, so only the rescued friend still sees them.
 
 ### Testing live before launch
 
@@ -92,7 +105,8 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 | `src/lib/ruleSelfTest.ts`, `scripts/check-rules.ts` | Rule self-test: spec anchors, year totals, scoring, skips, Manila clock, every balancer split |
 | `src/lib/demoBackend.ts`, `src/lib/demoRules.ts` | Local Demo Mode, mirroring the SQL functions |
 | `src/lib/supabaseBackend.ts`, `src/lib/supabase.ts` | Live mode: RPC calls, realtime, connection config |
-| `src/state/` | App state: clock, Preview date, tabs, toasts |
+| `src/lib/invite.ts` | Invite codes and the `?join=` link |
+| `src/state/` | App state: clock, Preview date, active group, tabs, toasts |
 | `src/components/` | UI for the Today, Calendar, Friends and Rules tabs |
 | `supabase/schema.sql` | Tables, row-level security, realtime, server functions |
 | `public/` | PWA manifest, icons, service worker |
@@ -106,3 +120,4 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 | `npm run preview` | Serve the production build locally |
 | `npm run lint` | Run oxlint |
 | `npm run test:rules` | Check the rule engine against the spec in Node |
+| `npm run test:schema` | Scan `supabase/schema.sql` for unpaired `$$` or stray single `$` |

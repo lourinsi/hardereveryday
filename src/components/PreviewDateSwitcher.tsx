@@ -88,7 +88,7 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
               size="sm"
               tone="sos"
               disabled={!E.isInChallenge(today)}
-              onClick={() => void run(() => demo.drainSkips('dave'), E.unlocksActive(today) ? 'Dave is out of skips — SOS posted!' : 'Dave is at 0 skips (rescues unlock May 1)')}
+              onClick={() => void run(() => demo.drainSkips('dave'), E.unlocksActive(today) ? 'Dave is out of skips — SOS posted in Gym Bros!' : 'Dave is at 0 skips (rescues unlock May 1)')}
             >
               Drain Dave&apos;s skips
             </ChunkyButton>
@@ -99,7 +99,7 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
               size="sm"
               tone="white"
               onClick={() => {
-                if (window.confirm('Reset Demo Data? Your logs, the 4 sample friends and every skip start fresh.')) {
+                if (window.confirm('Reset Demo Data? Your logs, groups, the 4 sample friends and every skip start fresh.')) {
                   demo.reset()
                   notify('Demo data reset ✨', 'success')
                 }

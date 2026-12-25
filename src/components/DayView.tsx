@@ -8,9 +8,11 @@ import { Avatar } from './Avatar'
 import { BADGE_META } from './badgeMeta'
 import { DayPlanner } from './DayPlanner'
 import { VideoReasonCard } from './DayStatus'
+import { GroupSwitcher } from './GroupSwitcher'
 import { DayBadges } from './Header'
 import { RescueBoard } from './RescueBoard'
 import { RescueSheet } from './RescueSheet'
+import { MonthSkipsChip } from './SkipBadges'
 import { ChunkyButton, Notice, Pill } from './ui'
 
 /** "Cleared ✅ · 12 push-ups · GC video ✓": what a day holds, at a glance. */
@@ -83,12 +85,12 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
   if (canPlan(date)) {
     return (
       <Notice tone="sky" icon={<span className="text-xl">🔭</span>} title={`Plan ahead · ${day}`}>
-        Tick your exercises and tap Save Partial Progress, or schedule a rest day — nothing is charged now. Finishing and the GC video
+        Tick your exercises and tap Save Partial Progress, or schedule a rest day — its skips are set aside until you cancel or the day closes. Finishing and the GC video
         check-in open on the day itself.
         {today < E.CHALLENGE_START && !previewDate && (
           <>
             {' '}
-            Want to test everything today? Tap <b>Preview date</b> (top right).
+            Want to test everything today? Tap <b>🧪 Preview date</b> (top right).
           </>
         )}
       </Notice>
@@ -163,6 +165,7 @@ export function CalendarDateView({ date }: { date: E.ISODate }) {
   const isMe = person.id === me.id
   return (
     <div className="space-y-4">
+      <GroupSwitcher />
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
@@ -200,6 +203,9 @@ export function CalendarDateView({ date }: { date: E.ISODate }) {
         >
           <ChevronRight className="size-6" strokeWidth={3} />
         </button>
+      </div>
+      <div className="relative -mt-5.5 flex justify-center">
+        <MonthSkipsChip userId={person.id} date={date} />
       </div>
 
       <DayBadges info={info} />

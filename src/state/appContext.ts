@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { DemoBackend } from '../lib/demoBackend'
 import type { ISODate } from '../lib/harderEveryday'
-import type { Backend, Profile, Snapshot } from '../lib/types'
+import type { Backend, Group, Profile, Snapshot } from '../lib/types'
 
 export type TabId = 'today' | 'calendar' | 'friends' | 'rules'
 export const TABS: readonly TabId[] = ['today', 'calendar', 'friends', 'rules']
@@ -13,10 +13,23 @@ export interface ToastMsg {
   tone: ToastTone
 }
 
+/** The group sheet: invite + members + settings of the active group, or creating / joining another one. */
+export type GroupSheetView = 'manage' | 'create' | 'join'
+
 export interface AppState {
   backend: Backend
   demo: DemoBackend | null
+  /** What the active group shows: me and that group's members only. Use this for anything on screen. */
   snapshot: Snapshot
+  /** Everyone I share any group with: for my own rescues in another group, and for backups. */
+  allSnapshot: Snapshot
+  /** My groups, in the order I joined them. */
+  groups: Group[]
+  /** The group on screen (null = I'm not in any group yet). */
+  activeGroup: Group | null
+  setActiveGroup: (id: string) => void
+  groupSheet: GroupSheetView | null
+  openGroupSheet: (view: GroupSheetView | null) => void
   me: Profile
   /** Real calendar date in Asia/Manila. */
   realToday: ISODate
@@ -51,6 +64,10 @@ export interface AppState {
   /** Run a backend action with busy state, toasts and a reload. */
   run: <T>(fn: () => Promise<T>, success?: string | ((result: T) => string | undefined)) => Promise<T | undefined>
   busy: boolean
+  /** Schedule or cancel a skip. Shows at once and saves in the background; undone with a message if saving fails. */
+  setSkipPlanned: (date: ISODate, planned: boolean) => void
+  /** Days whose scheduled-skip change is still on its way to the server. */
+  savingSkips: ReadonlySet<ISODate>
   reload: () => Promise<void>
 }
 
@@ -63,6 +80,25 @@ export function useApp(): AppState {
 }
 
 export const PREVIEW_STORAGE_KEY = 'he.previewDate'
+
+/** Kept apart per mode: demo group ids mean nothing on Supabase and vice versa. */
+const activeGroupKey = (mode: Backend['mode']) => `he.activeGroup.${mode}`
+
+export function readStoredGroup(mode: Backend['mode']): string | null {
+  try {
+    return localStorage.getItem(activeGroupKey(mode))
+  } catch {
+    return null
+  }
+}
+
+export function storeGroup(mode: Backend['mode'], id: string) {
+  try {
+    localStorage.setItem(activeGroupKey(mode), id)
+  } catch {
+    /* ignore */
+  }
+}
 
 export function readStoredPreview(): ISODate | null {
   try {

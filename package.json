@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test:rules": "node scripts/check-rules.ts",
+    "test:schema": "node scripts/check-schema.ts",
     "preview": "vite preview"
   },
   "dependencies": {

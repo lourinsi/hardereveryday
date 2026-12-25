@@ -1,14 +1,16 @@
 import { ChevronLeft, ChevronRight, Video, VideoOff } from 'lucide-react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, findLogIn, missionOfLog, summaryOfLog, unitsOfLog, walletOf } from '../lib/selectors'
+import { badgeFor, findLogIn, missionOfLog, reservedBreakdown, summaryOfLog, unitsOfLog } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { BADGE_META } from './badgeMeta'
 import { FriendsStrip } from './FriendsStrip'
+import { GroupSwitcher, NoGroupCard } from './GroupSwitcher'
 import { RescueBoard } from './RescueBoard'
-import { Pill, SectionTitle } from './ui'
+import { MonthSkipsChip } from './SkipBadges'
+import { Badge, Pill, SectionTitle } from './ui'
 
 const DOT: Record<E.LogStatus, string> = {
   CLEARED: 'bg-mint-pop',
@@ -22,7 +24,6 @@ const DOT: Record<E.LogStatus, string> = {
 function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
   const { snapshot, me, today } = useApp()
   const log = findLogIn(snapshot, p.id, date)
-  const wallet = walletOf(snapshot, p.id, date)
   const badge = badgeFor(snapshot, p, date, today)
   const meta = BADGE_META[badge]
   const history = Array.from({ length: 14 }, (_, i) => E.addDays(date, i - 13)).filter((d) => E.isInChallenge(d))
@@ -36,13 +37,16 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
             {p.role === 'admin' && <Pill tone="sky">admin</Pill>}
             {p.status === 'ACTIVE' ? <Pill tone="mint">active</Pill> : <Pill tone="sos">out · owes libre food 🍕</Pill>}
           </div>
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[13px] font-bold text-ink-soft">
-            <span>⏳ {wallet.expiringLeft} expiring ({E.MONTH_SHORT[E.parseISODate(date).monthIndex]})</span>
-            <span>🪙 {wallet.banked} reserved</span>
-            {p.status === 'ELIMINATED' && p.eliminated_reason && <span className="text-sos-ink">{p.eliminated_reason}</span>}
-          </div>
         </div>
         <Pill tone={meta.tone}>{meta.label}</Pill>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[13px] font-bold text-ink-soft">
+        <Badge tone="amber" className="rounded-full! py-0.5! font-extrabold!">
+          🪙 {reservedBreakdown(snapshot, p.id, today).free} reserved
+        </Badge>
+        <MonthSkipsChip userId={p.id} date={date} />
+        {p.status === 'ELIMINATED' && p.eliminated_reason && <span className="text-sos-ink">{p.eliminated_reason}</span>}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-cream px-3 py-2 text-sm font-bold">
@@ -90,10 +94,12 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
 }
 
 export function FriendsTab() {
-  const { snapshot, selectedDate, setSelectedDate, today } = useApp()
+  const { snapshot, selectedDate, setSelectedDate, today, activeGroup } = useApp()
   const home = E.clampToChallenge(today)
+  if (!activeGroup) return <NoGroupCard />
   return (
     <div className="space-y-6">
+      <GroupSwitcher />
       <div className="flex items-center justify-between gap-2">
         <button type="button" aria-label="Previous day" disabled={selectedDate <= E.CHALLENGE_START} onClick={() => setSelectedDate(E.addDays(selectedDate, -1))} className="grid size-10 place-items-center rounded-full bg-white shadow-[0_3px_0_0_var(--color-line)] disabled:opacity-30">
           <ChevronLeft className="size-6" strokeWidth={3} />

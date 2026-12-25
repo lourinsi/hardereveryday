@@ -5,6 +5,8 @@ import { findLogIn } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
+import { GroupSwitcher } from './GroupSwitcher'
+import { MonthSkipsStrip } from './SkipBadges'
 import { SectionTitle } from './ui'
 
 const STATUS_STYLE: Partial<Record<E.LogStatus, string>> = {
@@ -28,6 +30,7 @@ const LEGEND: { label: string; swatch: string }[] = [
   { label: 'Cleared', swatch: 'bg-mint-pop' },
   { label: 'Special +3', swatch: 'bg-violet-400' },
   { label: 'Skipped', swatch: 'bg-slate-300' },
+  { label: 'Scheduled skip 😴', swatch: 'bg-sky-wash border-2 border-dashed border-sky-pop' },
   { label: 'Saved', swatch: 'bg-sky-pop' },
   { label: 'Missed', swatch: 'bg-sos' },
   { label: `Boss Day 🔒 (${E.BOSS_SKIP_COST} skips)`, swatch: 'bg-white ring-2 ring-amber-pop' },
@@ -36,27 +39,46 @@ const LEGEND: { label: string; swatch: string }[] = [
   ...(E.ENABLE_SEPT_GIFT ? [{ label: 'Sept 1 +3 gift 🎁', swatch: 'bg-mint-wash' }] : []),
 ]
 
+const isPlannedSkip = (log?: DailyLog) => log?.status === 'PENDING' && log.skip_planned
+
 function cellIcon(info: E.DayInfo, log?: DailyLog) {
+  if (isPlannedSkip(log) || log?.status === 'SKIPPED') return '😴'
+  if (log?.status === 'SAVED') return '🤝'
+  if (log?.status === 'MISSED') return '❌'
   if (log?.status === 'SPECIAL_CLEARED' || info.isSpecialEvent) return '🌟'
   if (info.isUnlockDay) return '🔓'
   if (info.isSeptGiftDay) return '🎁'
-  if (log?.skip_planned) return '😴'
   return info.dayType === 'STRENGTH' ? '💪' : '🏃'
+}
+
+/** Under the icon: the day's target ("10" push-ups, "1km"), or what happened instead of a workout. */
+function cellLabel(date: E.ISODate, log?: DailyLog) {
+  if (isPlannedSkip(log) || log?.status === 'SKIPPED') return 'Skip'
+  if (log?.status === 'SAVED') return 'Saved'
+  if (log?.status === 'MISSED') return 'Missed'
+  const { family, target } = E.missionFor(date, log?.mode ?? 'REGULAR')
+  return family === 'STRENGTH' ? `${target}` : `${target / 10}km`
 }
 
 /** One tap opens the day's full-page Date View. Today (or the Preview Date) keeps a coral border and dot. */
 function DayCell({ date, log, isToday, onOpen }: { date: E.ISODate; log?: DailyLog; isToday: boolean; onOpen: () => void }) {
   const info = E.getDayInfo(date)
-  const status = log && log.status !== 'PENDING' ? STATUS_STYLE[log.status] : undefined
+  const planned = isPlannedSkip(log)
+  const status = planned
+    ? 'border-dashed border-sky-pop bg-sky-wash text-sky-ink'
+    : log && log.status !== 'PENDING'
+      ? STATUS_STYLE[log.status]
+      : undefined
+  const mission = E.missionFor(date, log?.mode ?? 'REGULAR')
   return (
     <button
       type="button"
       onClick={onOpen}
       aria-current={isToday ? 'date' : undefined}
-      aria-label={`${E.formatWeekdayDate(date)}, Day ${info.dayOfYear}${isToday ? ', today' : ''}${info.isBoss ? ', boss day' : ''}${info.isSpecialEvent ? ', special event' : ''}${log?.skip_planned ? ', skip planned' : log ? `, ${STATUS_WORD[log.status]}` : ''}`}
+      aria-label={`${E.formatWeekdayDate(date)}, Day ${info.dayOfYear}${isToday ? ', today' : ''}${info.isBoss ? ', boss day' : ''}${info.isSpecialEvent ? ', special event' : ''}${planned ? ', skip scheduled' : `, ${E.targetText(mission.family, mission.target)}`}${planned ? '' : log ? `, ${STATUS_WORD[log.status]}` : ''}`}
       className={cx(
         // touch-manipulation: no tap delay or double-tap zoom on the grid; select-none: no highlighted numbers.
-        'relative flex aspect-square touch-manipulation flex-col items-center justify-center rounded-xl border-2 text-center transition-transform select-none hover:-translate-y-0.5 sm:rounded-2xl',
+        'relative flex aspect-[4/5] touch-manipulation flex-col items-center justify-center gap-0.5 rounded-xl border-2 text-center transition-transform select-none hover:-translate-y-0.5 sm:aspect-square sm:rounded-2xl',
         status ??
           (info.isSpecialEvent
             ? 'border-violet-300 bg-violet-100'
@@ -72,6 +94,9 @@ function DayCell({ date, log, isToday, onOpen }: { date: E.ISODate; log?: DailyL
       <span className="font-display text-sm leading-none font-semibold sm:text-lg">{info.dayOfMonth}</span>
       <span className="text-[10px] leading-none sm:text-xs" aria-hidden="true">
         {cellIcon(info, log)}
+      </span>
+      <span className="text-[8px] leading-none font-extrabold tracking-tight whitespace-nowrap min-[350px]:text-[9px] sm:text-xs" aria-hidden="true">
+        {cellLabel(date, log)}
       </span>
       {info.isBoss && <Lock className="absolute top-0.5 right-0.5 size-2.5 text-amber-ink sm:size-3" />}
     </button>
@@ -98,6 +123,7 @@ export function CalendarTab() {
   return (
     <div className="space-y-5">
       <SectionTitle icon="📅">2027 calendar</SectionTitle>
+      <GroupSwitcher />
       <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
         {snapshot.profiles.map((p) => (
           <button
@@ -117,22 +143,21 @@ export function CalendarTab() {
       </div>
 
       <section className="card p-3 sm:p-4">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="flex items-center justify-between">
           <button type="button" aria-label="Previous month" disabled={month === 0} onClick={() => setCalendarView({ month: month - 1 })} className="grid size-10 place-items-center rounded-full bg-cream-deep disabled:opacity-30">
             <ChevronLeft className="size-6" strokeWidth={3} />
           </button>
-          <div className="text-center">
-            <div className="font-display text-2xl font-semibold tracking-wide uppercase">{E.MONTH_NAMES[month]}</div>
-            <div className="text-xs font-extrabold text-ink-soft">
-              Starts at {monthStarts(month)} · +1 / +0.1 km a day
-            </div>
-            <div className="text-xs font-extrabold text-amber-ink">
-              🔒 Boss Days {E.formatShortDate(E.addDays(last, -1))}–{E.daysInMonth(2027, month)}: target = Day {E.dayOfYear(last)}
-            </div>
-          </div>
+          <div className="font-display text-2xl font-semibold tracking-wide uppercase">{E.MONTH_NAMES[month]}</div>
           <button type="button" aria-label="Next month" disabled={month === 11} onClick={() => setCalendarView({ month: month + 1 })} className="grid size-10 place-items-center rounded-full bg-cream-deep disabled:opacity-30">
             <ChevronRight className="size-6" strokeWidth={3} />
           </button>
+        </div>
+        <MonthSkipsStrip userId={personId} month={month} ownerName={friend?.display_name} />
+        <div className="mt-2 mb-3 text-center text-xs font-extrabold">
+          <div className="text-ink-soft">Starts at {monthStarts(month)} · +1 / +0.1 km a day</div>
+          <div className="text-amber-ink">
+            🔒 Boss Days {E.formatShortDate(E.addDays(last, -1))}–{E.daysInMonth(2027, month)}: target = Day {E.dayOfYear(last)}
+          </div>
         </div>
         <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-extrabold tracking-wide text-ink-soft uppercase sm:gap-2">
           {E.WEEKDAY_SHORT.map((d) => (
@@ -161,7 +186,8 @@ export function CalendarTab() {
           <span>🤝 {count('SAVED')}</span>
           <span>❌ {count('MISSED')}</span>
         </div>
-        <p className="mt-2 text-center text-xs font-extrabold text-sky-ink">
+        <p className="mt-2 text-center text-[11px] font-bold text-ink-soft">💪 number = push-ups · 🏃 km = run/walk (or the same in other exercises)</p>
+        <p className="mt-1 text-center text-xs font-extrabold text-sky-ink">
           👆 Tap a day to open it{friend ? ` · ${friend.display_name}'s days open read-only` : ' · plan ahead, log today, look back'}
         </p>
       </section>

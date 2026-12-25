@@ -1,7 +1,7 @@
 import { Lock, Video } from 'lucide-react'
 import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, nameOf, rescueForTarget, summaryOfLog, walletOf } from '../lib/selectors'
+import { findLogIn, lacksSkipsFor, nameOf, rescueForTarget, scheduledSkips, skipSpendText, summaryOfLog, walletOf } from '../lib/selectors'
 import type { DailyLog, Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Mascot } from './Mascot'
@@ -92,42 +92,74 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
 
 /** Use-a-skip / SOS card for a PENDING day. */
 export function SkipCard({ date }: { date: E.ISODate }) {
-  const { snapshot, me, backend, run, today, canLog, busy } = useApp()
+  const { snapshot, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, groups, activeGroup, openGroupSheet } = useApp()
   const [confirm, setConfirm] = useState(false)
   const info = E.getDayInfo(date)
   const wallet = walletOf(snapshot, me.id, date)
   const plan = E.planSkipSpend(info.skipCost, wallet)
   const sos = rescueForTarget(snapshot, me.id, date)
   const log = findLogIn(snapshot, me.id, date)
+  const sosGroup = groups.find((g) => g.id === sos?.group_id)
+  // One SOS a day across all my groups: while nobody has claimed it, it can move to the group on screen.
+  const canMoveSos = !!activeGroup && sos?.status === 'OPEN' && !sos.savior_1_id && sos.group_id !== activeGroup.id
+  const postSos = (groupId: string, message: string) => void run(() => backend.requestRescue(me.id, date, groupId), message)
 
   if (date > today || !canLog(date) || log?.skip_planned) {
+    // What this day uses alongside the other rest days I've scheduled (or would, if I tick it).
+    const spend = scheduledSkips(snapshot, me.id, today, date).find((x) => x.date === date)
+    // Can't add one there are no skips for; one that's already scheduled can always be unticked.
+    const blocked = !log?.skip_planned && lacksSkipsFor(snapshot, me.id, today, date)
+    const blockedWhy = info.isBoss
+      ? `Not enough skips left: this Boss Day costs ${info.skipCost}.`
+      : `You have no more skips for ${E.MONTH_NAMES[E.parseISODate(date).monthIndex]}.`
     return (
       <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
         <div className="flex-1">
           <div className="font-display text-lg font-semibold">😴 Plan a rest day?</div>
           <p className="text-sm font-bold text-ink-soft">
             {log?.skip_planned
-              ? `Scheduled for ${E.formatWeekdayDate(date)}. Untick it before the day closes to cancel.`
-              : `Schedule a ${info.skipCost}-skip rest day for ${E.formatWeekdayDate(date)}. Nothing is charged now.`}
+              ? `Scheduled for ${E.formatWeekdayDate(date)}. Untick it before the day closes to get the skip${info.skipCost > 1 ? 's' : ''} back.`
+              : `Schedule a ${info.skipCost}-skip rest day for ${E.formatWeekdayDate(date)}.`}
             {info.isBoss && ` Month-End Boss Days cost ${E.BOSS_SKIP_COST} skips.`}
           </p>
+          {blocked && (
+            <p className="mt-1 text-sm font-extrabold text-sos-ink">
+              🚫 {blockedWhy}
+              {scheduledSkips(snapshot, me.id, today).length > 0 && ' Cancel a scheduled rest day to free some up.'}
+            </p>
+          )}
+          {spend?.affordable && !blocked && (
+            <p className="mt-1 text-sm font-extrabold text-sky-ink">
+              {log?.skip_planned ? 'Set aside' : 'Will use'}: {skipSpendText(spend)}
+            </p>
+          )}
+          {spend && !spend.affordable && !blocked && (
+            <p className="mt-1 text-sm font-extrabold text-sos-ink">
+              ⚠️ {spend.short} skip{spend.short === 1 ? '' : 's'} short. Unless you earn more or cancel another rest day, you&apos;ll have to work out.
+            </p>
+          )}
         </div>
-        <Toggle
-          checked={!!log?.skip_planned}
-          disabled={busy}
-          onChange={(next) =>
-            void run(
-              () => backend.setSkipPlanned(date, next),
-              next ? 'Skip scheduled — untick it before the day closes to cancel.' : 'Planned skip cancelled.',
-            )
-          }
-          label={log?.skip_planned ? 'Skip scheduled' : 'Schedule skip'}
-        />
+        <div className="relative">
+          <Toggle
+            checked={!!log?.skip_planned}
+            disabled={busy || blocked}
+            hint={blocked ? blockedWhy : undefined}
+            onChange={(next) => setSkipPlanned(date, next)}
+            label={log?.skip_planned ? 'Skip scheduled' : 'Schedule skip'}
+          />
+          {/* Fades in only when saving is slow. */}
+          {savingSkips.has(date) && (
+            <span role="status" className="absolute top-full left-0 animate-late text-[11px] font-bold text-ink-soft">
+              Saving…
+            </span>
+          )}
+        </div>
       </section>
     )
   }
 
   if (plan.affordable) {
+    const held = scheduledSkips(snapshot, me.id, today).reduce((n, x) => n + (x.affordable ? x.cost : 0), 0)
     return (
       <section className="card flex flex-col items-center gap-3 p-4 sm:flex-row">
         <div className="flex-1 text-center sm:text-left">
@@ -136,6 +168,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
             Costs {info.skipCost} skip{info.skipCost > 1 ? 's' : ''}
             {info.isBoss && ' (Month-End Boss Day)'}
             {info.isSpecialEvent && ' · earns 0 (the Special Event earns +3)'} · you have {wallet.expiringLeft} expiring + {wallet.banked} reserved
+            {held > 0 && ` · ${held} set aside for rest days you scheduled`}
           </p>
         </div>
         <ChunkyButton tone="white" onClick={() => setConfirm(true)}>
@@ -177,12 +210,26 @@ export function SkipCard({ date }: { date: E.ISODate }) {
         You have {wallet.expiringLeft} expiring + {wallet.banked} reserved{info.isBoss ? ` and this Boss Day costs ${E.BOSS_SKIP_COST}` : ''}.
         {info.unlocksActive ? ' Clear the mission or ask a friend to carry you.' : ' Clear the mission today — Save a Friend unlocks May 1.'}
       </p>
-      {info.unlocksActive && !sos && (
-        <ChunkyButton tone="sos" onClick={() => void run(() => backend.requestRescue(me.id, date), 'SOS posted! Your friends can claim your rescue 🆘')}>
-          Ask friends to SAVE ME
+      {info.unlocksActive && !sos && activeGroup && (
+        <ChunkyButton tone="sos" onClick={() => postSos(activeGroup.id, `SOS posted in ${activeGroup.name}! Your friends can claim your rescue 🆘`)}>
+          Ask {activeGroup.emoji} {activeGroup.name} to SAVE ME
         </ChunkyButton>
       )}
-      {sos && <p className="text-sm font-extrabold text-sos-ink">Your SOS is live — see the rescue board below.</p>}
+      {info.unlocksActive && !sos && !activeGroup && (
+        <ChunkyButton tone="violet" onClick={() => openGroupSheet('join')}>
+          Join a group to ask for help
+        </ChunkyButton>
+      )}
+      {sos && (
+        <p className="text-sm font-extrabold text-sos-ink">
+          Your SOS is live{sosGroup ? ` in ${sosGroup.emoji} ${sosGroup.name}` : ''} — see the rescue board below.
+        </p>
+      )}
+      {canMoveSos && (
+        <ChunkyButton tone="white" size="sm" onClick={() => postSos(activeGroup.id, `SOS moved to ${activeGroup.name} 🆘`)}>
+          Move it to {activeGroup.emoji} {activeGroup.name}
+        </ChunkyButton>
+      )}
     </section>
   )
 }

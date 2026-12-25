@@ -164,7 +164,7 @@ export function RulesTab() {
             Every month: {E.EXPIRING_SKIPS_PER_MONTH} ⏳ expiring (gone at month-end, back-to-back OK) + {E.BANKED_SKIPS_PER_MONTH} 🪙 reserved
             (stacks forever).
           </p>
-          <p>Expiring skips always burn first; reserved covers the rest (mixing allowed on {E.BOSS_SKIP_COST}-skip Boss Days).</p>
+          <p>Expiring skips always burn first; reserved covers the rest (mixing allowed on {E.BOSS_SKIP_COST}-skip Boss Days). Scheduled rest days set theirs aside in the same order.</p>
           <p className="font-extrabold">
             The only ways to earn more: +{E.SPECIAL_EVENT_BONUS} reserved per Special Event, +{E.RESCUE_BONUS} per friend you save.
           </p>
@@ -211,7 +211,7 @@ export function RulesTab() {
         </RuleCard>
       </div>
 
-      <section className="card p-4">
+      <section id="skip-ledger" className="card scroll-mt-4 p-4">
         <SectionTitle icon="🧾" className="mb-3">
           My skip ledger
         </SectionTitle>

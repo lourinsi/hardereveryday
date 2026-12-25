@@ -1,7 +1,7 @@
 /**
- * Live backend: reads group tables (RLS: members can read everything) and
- * performs every mutation through the SECURITY DEFINER RPCs in schema.sql.
- * Realtime postgres_changes trigger a debounced reload for the whole group.
+ * Live backend: reads the tables (RLS returns only me and people I share a group
+ * with) and performs every mutation through the SECURITY DEFINER RPCs in schema.sql.
+ * Realtime postgres_changes trigger a debounced reload.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import * as E from './harderEveryday'
@@ -10,6 +10,8 @@ import {
   type ActionResult,
   type Backend,
   type DailyLog,
+  type Group,
+  type GroupMember,
   type LogWorkoutInput,
   type MonthlyWallet,
   type Profile,
@@ -45,14 +47,20 @@ export class SupabaseBackend implements Backend {
         .select('*')
         .order(orderBy, { ascending: true })
         .range(from, from + PAGE - 1)
-      if (error) throw new BackendError(`${table}: ${error.message}`)
+      if (error) {
+        // The database is older than this build (table missing from the API or from Postgres).
+        if (error.code === 'PGRST205' || error.code === '42P01') throw new BackendError(`the ${table} table is missing — re-run supabase/schema.sql`)
+        throw new BackendError(`${table}: ${error.message}`)
+      }
       rows.push(...((data ?? []) as T[]))
       if (!data || data.length < PAGE) return rows
     }
   }
 
   async load(): Promise<Snapshot> {
-    const [profiles, wallets, logs, rescues, txRes, cfgRes] = await Promise.all([
+    const [groups, groupMembers, profiles, wallets, logs, rescues, txRes, cfgRes] = await Promise.all([
+      this.fetchAll<Group>('groups', 'created_at'),
+      this.fetchAll<GroupMember>('group_members', 'joined_at'),
       this.fetchAll<Profile>('profiles', 'created_at'),
       this.fetchAll<MonthlyWallet>('monthly_wallets', 'year_month'),
       this.fetchAll<DailyLog>('daily_logs', 'log_date'),
@@ -64,6 +72,8 @@ export class SupabaseBackend implements Backend {
     const previewMode = Boolean((cfgRes.data as { preview_mode?: boolean } | null)?.preview_mode)
     return {
       meId: this.userId,
+      groups,
+      groupMembers,
       profiles,
       wallets,
       logs: logs.map((l) => ({ ...l, distance_km: Number(l.distance_km) })),
@@ -80,7 +90,7 @@ export class SupabaseBackend implements Backend {
       timer = setTimeout(onChange, 250)
     }
     const channel = this.client.channel('harder-everyday-sync')
-    for (const table of ['daily_logs', 'profiles', 'monthly_wallets', 'rescue_requests']) {
+    for (const table of ['daily_logs', 'profiles', 'monthly_wallets', 'rescue_requests', 'groups', 'group_members']) {
       channel.on('postgres_changes', { event: '*', schema: 'public', table }, bump)
     }
     channel.subscribe()
@@ -134,8 +144,8 @@ export class SupabaseBackend implements Backend {
     await this.rpc('set_missed_video_reason', { p_date: date, p_reason: reason })
   }
 
-  async requestRescue(targetUserId: string, date: E.ISODate) {
-    return this.rpc<string>('request_rescue', { p_target_user_id: targetUserId, p_date: date })
+  async requestRescue(targetUserId: string, date: E.ISODate, groupId: string) {
+    return this.rpc<string>('request_rescue', { p_target_user_id: targetUserId, p_date: date, p_group_id: groupId })
   }
 
   async claimRescue(requestId: string, mode: E.RescueMode) {
@@ -174,6 +184,30 @@ export class SupabaseBackend implements Backend {
 
   async adminSetStatus(userId: string, status: E.MemberStatus) {
     await this.rpc('admin_set_member_status', { p_user_id: userId, p_status: status })
+  }
+
+  async createGroup(name: string, emoji: string) {
+    return this.rpc<Group>('create_group', { p_name: name, p_emoji: emoji })
+  }
+
+  async joinGroup(inviteCode: string) {
+    return this.rpc<Group>('join_group_by_code', { p_invite_code: inviteCode })
+  }
+
+  async leaveGroup(groupId: string) {
+    await this.rpc('leave_group', { p_group_id: groupId })
+  }
+
+  async renameGroup(groupId: string, name: string, emoji: string) {
+    return this.rpc<Group>('rename_group', { p_group_id: groupId, p_name: name, p_emoji: emoji })
+  }
+
+  async regenerateInviteCode(groupId: string) {
+    return this.rpc<Group>('regenerate_invite_code', { p_group_id: groupId })
+  }
+
+  async removeGroupMember(groupId: string, userId: string) {
+    await this.rpc('remove_group_member', { p_group_id: groupId, p_user_id: userId })
   }
 
   async signOut() {

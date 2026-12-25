@@ -665,6 +665,41 @@ export function planSkipSpend(cost: number, wallet: WalletState) {
   return { cost, fromExpiring, fromBanked, affordable: fromBanked <= wallet.banked }
 }
 
+export interface ScheduledSkip extends ReturnType<typeof planSkipSpend> {
+  date: ISODate
+  /** Skips missing when it can't be afforded (nothing is spent on that day then). */
+  short: number
+}
+
+/**
+ * What scheduled rest days will use when their days close, oldest first: each burns its own month's
+ * expiring skips, then reserved ones. `months[0–11]` holds the expiring skips left in each month and
+ * the reserved skips that month has yet to add.
+ */
+export function forecastSkips(
+  dates: readonly ISODate[],
+  reserved: number,
+  months: readonly { expiringLeft: number; reservedToCome: number }[],
+): ScheduledSkip[] {
+  let banked = reserved
+  return months.flatMap((m, monthIndex) => {
+    banked += m.reservedToCome
+    let expiringLeft = m.expiringLeft
+    return dates
+      .filter((d) => parseISODate(d).monthIndex === monthIndex)
+      .sort()
+      .map((date) => {
+        const plan = planSkipSpend(skipCostOf(date), { expiringLeft, banked })
+        const short = plan.affordable ? 0 : plan.fromBanked - banked
+        if (plan.affordable) {
+          expiringLeft -= plan.fromExpiring
+          banked -= plan.fromBanked
+        }
+        return { ...plan, date, short }
+      })
+  })
+}
+
 export const canAffordSkip = (iso: ISODate, wallet: WalletState) => planSkipSpend(skipCostOf(iso), wallet).affordable
 
 /** A friend may be saved when they can't afford today's skip (0 normal / <3 boss) and it's May 1+. */

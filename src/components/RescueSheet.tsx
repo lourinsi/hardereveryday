@@ -7,8 +7,8 @@ import { ChunkyButton, Notice, Sheet } from './ui'
 
 /** “SAVE <NAME>”: choose a Solo carry or a Co-op split, then claim the rescue. */
 export function RescueSheet({ target, date, onClose }: { target: Profile | null; date: E.ISODate; onClose: () => void }) {
-  const { snapshot, backend, run, me, setTab, setSelectedDate } = useApp()
-  if (!target) return null
+  const { snapshot, backend, run, me, setTab, setSelectedDate, activeGroup } = useApp()
+  if (!target || !activeGroup) return null
   const info = E.getDayInfo(date)
   // Rescues always carry the day's Regular 1× (never the Special Event).
   const mission = E.missionFor(date)
@@ -25,7 +25,7 @@ export function RescueSheet({ target, date, onClose }: { target: Profile | null;
 
   const claim = (mode: E.RescueMode) =>
     run(async () => {
-      const id = existing?.id ?? (await backend.requestRescue(target.id, date))
+      const id = existing?.id ?? (await backend.requestRescue(target.id, date, activeGroup.id))
       await backend.claimRescue(id, mode)
       return true
     }, mode === 'SOLO' ? `You're carrying ${target.display_name}! Log your 2× load on Today 💪` : `Co-op claimed! Log your share for ${target.display_name} 🤝`).then((ok) => {
