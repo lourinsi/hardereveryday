@@ -1,11 +1,12 @@
 import { ChevronLeft, ChevronRight, Video, VideoOff } from 'lucide-react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, findLogIn, missionOfLog, reservedBreakdown, summaryOfLog, unitsOfLog } from '../lib/selectors'
+import { badgeFor, findLogIn, membersOf, missionOfLog, reservedBreakdown, summaryOfLog, unitsOfLog } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { BADGE_META } from './badgeMeta'
+import { DayLoading } from './DayView'
 import { FriendsStrip } from './FriendsStrip'
 import { GroupSwitcher, NoGroupCard } from './GroupSwitcher'
 import { RescueBoard } from './RescueBoard'
@@ -22,7 +23,7 @@ const DOT: Record<E.LogStatus, string> = {
 }
 
 function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
-  const { snapshot, me, today } = useApp()
+  const { snapshot, world, me, today } = useApp()
   const log = findLogIn(snapshot, p.id, date)
   const badge = badgeFor(snapshot, p, date, today)
   const meta = BADGE_META[badge]
@@ -34,7 +35,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-display text-xl font-semibold">{p.id === me.id && p.display_name.trim().toLowerCase() !== 'you' ? `${p.display_name} (you)` : p.display_name}</span>
-            {p.role === 'admin' && <Pill tone="sky">admin</Pill>}
+            {membersOf(world, snapshot.groupId).some((m) => m.user_id === p.id && m.role === 'owner') && <Pill tone="amber">👑 owner</Pill>}
             {p.status === 'ACTIVE' ? <Pill tone="mint">active</Pill> : <Pill tone="sos">out · owes libre food 🍕</Pill>}
           </div>
         </div>
@@ -94,7 +95,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
 }
 
 export function FriendsTab() {
-  const { snapshot, selectedDate, setSelectedDate, today, activeGroup } = useApp()
+  const { snapshot, selectedDate, setSelectedDate, today, activeGroup, isLoaded } = useApp()
   const home = E.clampToChallenge(today)
   if (!activeGroup) return <NoGroupCard />
   return (
@@ -113,24 +114,30 @@ export function FriendsTab() {
         </button>
       </div>
 
-      <FriendsStrip date={selectedDate} includeMe title="Group" />
+      {!isLoaded(selectedDate) ? (
+        <DayLoading />
+      ) : (
+        <>
+          <FriendsStrip date={selectedDate} includeMe title="Group" />
 
-      <section className="space-y-3">
-        <SectionTitle icon="🆘">Save a Friend board</SectionTitle>
-        {!E.unlocksActive(selectedDate) && (
-          <p className="rounded-2xl border-2 border-dashed border-amber-pop/70 bg-amber-wash/60 p-3 text-sm font-bold text-amber-ink">
-            🔒 Rescues unlock May 1, 2027. Until then, no skips left means you must clear the day.
-          </p>
-        )}
-        <RescueBoard date={selectedDate} emptyText="No SOS today — everyone's got skips or gains 💪" />
-      </section>
+          <section className="space-y-3">
+            <SectionTitle icon="🆘">Save a Friend board</SectionTitle>
+            {!E.unlocksActive(selectedDate) && (
+              <p className="rounded-2xl border-2 border-dashed border-amber-pop/70 bg-amber-wash/60 p-3 text-sm font-bold text-amber-ink">
+                🔒 Rescues unlock May 1, 2027. Until then, no skips left means you must clear the day.
+              </p>
+            )}
+            <RescueBoard date={selectedDate} emptyText="No SOS today — everyone's got skips or gains 💪" />
+          </section>
 
-      <section className="space-y-3">
-        <SectionTitle icon="📋">Shared checklist</SectionTitle>
-        {snapshot.profiles.map((p) => (
-          <MemberRow key={p.id} p={p} date={selectedDate} />
-        ))}
-      </section>
+          <section className="space-y-3">
+            <SectionTitle icon="📋">Shared checklist</SectionTitle>
+            {snapshot.profiles.map((p) => (
+              <MemberRow key={p.id} p={p} date={selectedDate} />
+            ))}
+          </section>
+        </>
+      )}
     </div>
   )
 }

@@ -1,14 +1,15 @@
 import * as E from './harderEveryday'
-import type { DailyLog, Group, Profile, RescueRequest, Snapshot } from './types'
+import type { DailyLog, Group, GroupMember, Profile, RescueRequest, Snapshot, World } from './types'
 
 export function findLogIn(s: Snapshot, userId: string, date: E.ISODate): DailyLog | undefined {
   return s.logs.find((l) => l.user_id === userId && l.log_date === date)
 }
 
 /** A day nobody has touched yet, as the database would create it. */
-export function newLog(userId: string, date: E.ISODate): DailyLog {
+export function newLog(groupId: string, userId: string, date: E.ISODate): DailyLog {
   const { family, target } = E.missionFor(date)
   return {
+    group_id: groupId,
     user_id: userId,
     log_date: date,
     day_type: E.dayTypeOf(date),
@@ -34,43 +35,77 @@ export function newLog(userId: string, date: E.ISODate): DailyLog {
   }
 }
 
-/** The snapshot with my just-tapped skip changes on top, so the screen doesn't wait for the server. */
-export function withSkipEdits(s: Snapshot, edits: readonly { date: E.ISODate; planned: boolean }[]): Snapshot {
-  if (edits.length === 0) return s
-  const logs = [...s.logs]
-  for (const { date, planned } of edits) {
-    const i = logs.findIndex((l) => l.user_id === s.meId && l.log_date === date)
-    if (i < 0) logs.push({ ...newLog(s.meId, date), skip_planned: planned })
+/** My log in one of my groups, whichever is on screen. */
+export const myLogIn = (w: World, groupId: string, date: E.ISODate) =>
+  w.logs.find((l) => l.user_id === w.meId && l.group_id === groupId && l.log_date === date)
+
+export const myPlayerIn = (w: World, groupId: string) => w.players.find((p) => p.user_id === w.meId && p.group_id === groupId)
+
+/** My just-tapped skip changes on top of what is loaded, so the screen doesn't wait for the server. */
+export function withSkipEdits(w: World, edits: readonly { groupId: string; date: E.ISODate; planned: boolean }[]): World {
+  if (edits.length === 0) return w
+  const logs = [...w.logs]
+  for (const { groupId, date, planned } of edits) {
+    const i = logs.findIndex((l) => l.user_id === w.meId && l.group_id === groupId && l.log_date === date)
+    if (i < 0) logs.push({ ...newLog(groupId, w.meId, date), skip_planned: planned })
     else if (logs[i].status === 'PENDING') logs[i] = { ...logs[i], skip_planned: planned }
   }
-  return { ...s, logs }
+  return { ...w, logs }
+}
+
+/** Where I stand on a day in one of my groups: what the group menu and the "other group" card go by. */
+export type MyDay = 'OUT' | 'TODO' | 'SKIP_PLANNED' | 'VIDEO' | 'DONE' | 'MISSED'
+
+export function myDayIn(w: World, groupId: string, date: E.ISODate): MyDay {
+  if (myPlayerIn(w, groupId)?.status === 'ELIMINATED') return 'OUT'
+  const log = myLogIn(w, groupId, date)
+  if (log?.status === 'MISSED') return 'MISSED'
+  if (E.isSettledStatus(log?.status)) return log?.video_posted ? 'DONE' : 'VIDEO'
+  return log?.skip_planned ? 'SKIP_PLANNED' : 'TODO'
 }
 
 export const isInvolved = (r: RescueRequest, userId: string) =>
   r.target_user_id === userId || r.savior_1_id === userId || r.savior_2_id === userId
 
-export const membersOf = (s: Snapshot, groupId: string) => s.groupMembers.filter((m) => m.group_id === groupId)
+export const membersOf = (w: { groupMembers: GroupMember[] }, groupId: string) => w.groupMembers.filter((m) => m.group_id === groupId)
 
-/** My groups, in the order I joined them. */
-export function myGroups(s: Snapshot): Group[] {
-  const joined = new Map(s.groupMembers.filter((m) => m.user_id === s.meId).map((m) => [m.group_id, m.joined_at]))
-  return [...s.groups].sort((a, b) => (joined.get(a.id) ?? '').localeCompare(joined.get(b.id) ?? ''))
+/** My friend groups, in the order I joined them ("Just me" isn't one). */
+export function myGroups(w: World): Group[] {
+  const joined = new Map(w.groupMembers.filter((m) => m.user_id === w.meId).map((m) => [m.group_id, m.joined_at]))
+  return w.groups.filter((g) => !g.personal_of).sort((a, b) => (joined.get(a.id) ?? '').localeCompare(joined.get(b.id) ?? ''))
 }
 
-/**
- * The snapshot as one group sees it: me first, then only that group's members and their data. The
- * tabs render from this, so friends from another circle can't slip in. Rescues I'm part of always
- * stay (whatever group they're in), because their load counts toward my day.
- */
-export function scopeToGroup(s: Snapshot, groupId: string | null): Snapshot {
-  const ids = new Set(groupId ? membersOf(s, groupId).map((m) => m.user_id) : [])
-  ids.add(s.meId)
+/** My private "Just me" space, played while I'm in no friend group. */
+export const personalSpace = (w: World) => w.groups.find((g) => g.personal_of === w.meId)
+
+/** One group's game: its members (me first) with their status and skips there, and only what happened in it. */
+export function scopeToGroup(w: World, groupId: string): Snapshot {
+  const accounts = new Map(w.accounts.map((a) => [a.id, a]))
+  const players = new Map(w.players.filter((p) => p.group_id === groupId).map((p) => [p.user_id, p]))
+  const profiles: Profile[] = []
+  for (const { user_id, joined_at } of membersOf(w, groupId)) {
+    const account = accounts.get(user_id)
+    if (!account) continue
+    const { status, eliminated_date, eliminated_reason, banked_skips } = players.get(user_id) ?? {
+      status: 'ACTIVE' as const,
+      eliminated_date: null,
+      eliminated_reason: null,
+      banked_skips: 0,
+    }
+    profiles.push({ ...account, status, eliminated_date, eliminated_reason, banked_skips, joined_at: players.get(user_id)?.joined_at ?? joined_at })
+  }
+  profiles.sort((a, b) => Number(b.id === w.meId) - Number(a.id === w.meId) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+  const ids = new Set(profiles.map((p) => p.id))
   return {
-    ...s,
-    profiles: s.profiles.filter((p) => ids.has(p.id)).sort((a, b) => Number(b.id === s.meId) - Number(a.id === s.meId)),
-    wallets: s.wallets.filter((w) => ids.has(w.user_id)),
-    logs: s.logs.filter((l) => ids.has(l.user_id)),
-    rescues: s.rescues.filter((r) => (groupId !== null && r.group_id === groupId) || isInvolved(r, s.meId)),
+    meId: w.meId,
+    groupId,
+    profiles,
+    wallets: w.wallets.filter((x) => x.group_id === groupId && ids.has(x.user_id)),
+    logs: w.logs.filter((l) => l.group_id === groupId && ids.has(l.user_id)),
+    rescues: w.rescues.filter((x) => x.group_id === groupId),
+    transactions: w.transactions.filter((t) => t.group_id === groupId),
+    previewWindowOpen: w.previewWindowOpen,
+    months: w.months,
   }
 }
 
@@ -223,7 +258,9 @@ export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISOD
   if (!E.isInChallenge(date) || date > today) return 'READY'
   const open = rescueForTarget(s, p.id, date)
   if (open?.status === 'OPEN') return 'SOS'
-  if (date === today && !E.canAffordSkip(date, walletOf(s, p.id, date))) return 'SOS'
+  // No wallet at all: this month's skips are just about to be added (a group joined a moment ago).
+  const wallet = walletOf(s, p.id, date)
+  if (date === today && wallet.hasWallet && !E.canAffordSkip(date, wallet)) return 'SOS'
   return 'NOT_YET'
 }
 

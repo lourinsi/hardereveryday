@@ -10,21 +10,35 @@ import type {
   WorkoutValues,
 } from './harderEveryday'
 
+/** How many friend groups one person can be in. Twin of he_max_groups() in supabase/schema.sql. */
+export const MAX_GROUPS = 2
+
 /** Row shapes mirror supabase/schema.sql exactly (snake_case). Reserved skips are stored as "banked". */
-export interface Profile {
+export interface Account {
   id: string
   display_name: string
   avatar_emoji: string
   avatar_color: string
   role: 'member' | 'admin'
+  created_at: string
+}
+
+/** One person's game in one group. Kept when they leave, so joining again brings back the same skips and status. */
+export interface GroupPlayer {
+  group_id: string
+  user_id: string
   status: MemberStatus
   eliminated_date: ISODate | null
   eliminated_reason: string | null
   banked_skips: number
-  created_at: string
+  joined_at: string
 }
 
+/** A person as the group on screen sees them: their account plus their game in that group. */
+export type Profile = Account & Omit<GroupPlayer, 'group_id' | 'user_id'>
+
 export interface MonthlyWallet {
+  group_id: string
   user_id: string
   year_month: string
   expiring_skips_left: number
@@ -33,6 +47,7 @@ export interface MonthlyWallet {
 }
 
 export interface DailyLog {
+  group_id: string
   user_id: string
   log_date: ISODate
   /** True DOY parity of the date (never changes with the mode). */
@@ -61,7 +76,7 @@ export interface DailyLog {
   updated_at: string
 }
 
-/** A friend circle. Groups decide who sees whom; workouts, wallets and reserved skips stay global per person. */
+/** A friend group. Each one is its own game: its own workouts, skips, rescues and eliminations. */
 export interface Group {
   id: string
   name: string
@@ -69,6 +84,8 @@ export interface Group {
   invite_code: string
   created_by: string | null
   created_at: string
+  /** Set on the private "Just me" space of that person, which is played while they are in no friend group. */
+  personal_of: string | null
 }
 
 export interface GroupMember {
@@ -80,8 +97,8 @@ export interface GroupMember {
 
 export interface RescueRequest {
   id: string
-  /** The group the SOS was posted in (null: from before groups existed, or the group is gone). */
-  group_id: string | null
+  /** The group the SOS was posted in. It only settles the day there. */
+  group_id: string
   request_date: ISODate
   target_user_id: string
   mode: RescueMode
@@ -99,6 +116,7 @@ export interface RescueRequest {
 
 export interface SkipTransaction {
   id: number
+  group_id: string
   user_id: string
   log_date: ISODate | null
   bucket: SkipBucket
@@ -108,22 +126,45 @@ export interface SkipTransaction {
   created_at: string
 }
 
-export interface Snapshot {
+/** Everything loaded so far, across all my groups. */
+export interface World {
   meId: string
-  /** Groups I'm in, and everyone's memberships in them. */
+  /** Groups I'm in ("Just me" included), and everyone's memberships in them. */
   groups: Group[]
   groupMembers: GroupMember[]
+  players: GroupPlayer[]
   /** Me, plus everyone I share at least one group with. */
+  accounts: Account[]
+  wallets: MonthlyWallet[]
+  logs: DailyLog[]
+  rescues: RescueRequest[]
+  /** My own skip history. */
+  transactions: SkipTransaction[]
+  /** Server allows logging any 2027 date (always true pre-launch). */
+  previewWindowOpen: boolean
+  /** Months ("2027-06") whose logs and rescues are loaded; null = the whole year. */
+  months: readonly string[] | null
+}
+
+/** One group's game: what the screen shows. */
+export interface Snapshot {
+  meId: string
+  /** The group on screen, or my "Just me" space. */
+  groupId: string
+  /** That group's members, me first. */
   profiles: Profile[]
   wallets: MonthlyWallet[]
   logs: DailyLog[]
   rescues: RescueRequest[]
   transactions: SkipTransaction[]
-  /** Server allows logging any 2027 date (always true pre-launch). */
   previewWindowOpen: boolean
+  months: World['months']
 }
 
 export interface LogWorkoutInput {
+  groupId: string
+  /** Once finished, count it in these other groups of mine too. */
+  alsoGroupIds?: string[]
   date: ISODate
   /** REGULAR, or SPECIAL_EVENT on Days 100/200/300. */
   mode: DayMode
@@ -138,23 +179,30 @@ export interface ActionResult {
   /** Reserved skips granted by a Special Event (+3). */
   specialBonus?: number
   message?: string
+  /** The other groups this workout was also counted in. */
+  also?: string[]
 }
 
-export type ProfilePatch = Partial<Pick<Profile, 'display_name' | 'avatar_emoji' | 'avatar_color'>>
+export type ProfilePatch = Partial<Pick<Account, 'display_name' | 'avatar_emoji' | 'avatar_color'>>
 
 /** Everything the UI can ask of a data source. Demo + Supabase both implement it. */
 export interface Backend {
   readonly mode: 'demo' | 'supabase'
-  load(): Promise<Snapshot>
+  /** Loads at least these months ("2027-06") of logs and rescues, plus anything new since the last call. */
+  load(months: readonly string[]): Promise<World>
+  /** The whole year in every group, for a backup file. */
+  exportAll(): Promise<unknown>
   subscribe(onChange: () => void): () => void
   ensureWallets(yearMonth: string): Promise<void>
   /** Close every past challenge day that isn't fully closed yet (idempotent). */
   closeOverdueDays(): Promise<void>
   logWorkout(input: LogWorkoutInput): Promise<ActionResult>
-  spendSkip(date: ISODate): Promise<ActionResult>
-  setSkipPlanned(date: ISODate, planned: boolean): Promise<void>
-  setVideoPosted(date: ISODate, posted: boolean): Promise<void>
-  setMissedVideoReason(date: ISODate, reason: string): Promise<void>
+  /** Count a workout I finished in one group in another one too. */
+  copyWorkout(date: ISODate, fromGroupId: string, toGroupId: string): Promise<void>
+  spendSkip(groupId: string, date: ISODate): Promise<ActionResult>
+  setSkipPlanned(groupId: string, date: ISODate, planned: boolean): Promise<void>
+  setVideoPosted(groupId: string, date: ISODate, posted: boolean): Promise<void>
+  setMissedVideoReason(groupId: string, date: ISODate, reason: string): Promise<void>
   requestRescue(targetUserId: string, date: ISODate, groupId: string): Promise<string>
   claimRescue(requestId: string, mode: RescueMode): Promise<void>
   cancelRescue(requestId: string): Promise<void>
@@ -163,7 +211,8 @@ export interface Backend {
   awardCoopSkip(requestId: string, recipientId: string): Promise<void>
   confirmThankYou(requestId: string, fb: boolean, ig: boolean): Promise<void>
   updateProfile(patch: ProfilePatch): Promise<void>
-  adminSetStatus(userId: string, status: MemberStatus): Promise<void>
+  /** Group owner (or an app admin in the group) only. */
+  adminSetStatus(groupId: string, userId: string, status: MemberStatus): Promise<void>
   createGroup(name: string, emoji: string): Promise<Group>
   /** Fine to call for a group you're already in. */
   joinGroup(inviteCode: string): Promise<Group>

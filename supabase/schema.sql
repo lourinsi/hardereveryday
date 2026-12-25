@@ -25,11 +25,18 @@
 --     is in, turn off "Allow new users to sign up" (Authentication → Sign In /
 --     Providers) — while it is off, invite links only work for existing accounts.
 --  6. In the app: Friends → Create a Group, then share its invite link. Everyone
---     (accounts from before groups existed too) starts in 0 groups and sees only
---     their own data until they share a group with someone.
+--     starts in a private "Just me" space until they create or join a group.
 --
--- FRIEND GROUPS: workouts, wallets and reserved skips are global per person.
--- Groups only decide who can see whom, and who can rescue whom (section 6 RLS).
+-- FRIEND GROUPS: every group is its own game. Workouts, skips (expiring, reserved and
+-- scheduled), rescues and eliminations belong to one person IN ONE GROUP, and only that group's
+-- members can see them (section 6 RLS). Finishing a workout can also be counted in your other
+-- group (log_workout's p_also_group_ids / copy_workout). At most he_max_groups() groups each.
+-- "Just me" is a hidden group of one (groups.personal_of): it is only played while its owner is
+-- in no real group, and it never eliminates anyone.
+--
+-- UPGRADING from the version where skips and workouts were shared by all your groups: re-running
+-- this file moves each person's data into the group they joined first ("Just me" if they have
+-- none). Their other group starts fresh.
 --
 -- PRE-LAUNCH TESTING: until Jan 1, 2027 00:00 Asia/Manila the server accepts any
 -- 2027 date (the app's Preview Date), so the group can test with real data.
@@ -68,6 +75,12 @@ as $$ select false $$;
 create or replace function public.he_policy_special_cardio_alt()
 returns boolean language sql stable set search_path = ''
 as $$ select false $$;
+
+-- How many friend groups one person can be in ("Just me" doesn't count). Twin of MAX_GROUPS in
+-- src/lib/types.ts. Lowering it never removes anyone from a group they are already in.
+create or replace function public.he_max_groups()
+returns int language sql immutable set search_path = ''
+as $$ select 2 $$;
 
 -- -----------------------------------------------------------------------------
 -- 2. Pure rule helpers (Asia/Manila calendar, 2027 = 365 days, never stored)
@@ -194,6 +207,20 @@ drop function if exists public.he_is_locked(date);
 drop function if exists public.he_units(text, integer, integer, integer, numeric, integer);
 drop function if exists public.log_workout(date, integer, integer, integer, numeric, integer, boolean, text, boolean);
 drop function if exists public.he_finish_log(uuid, date, integer); -- took the 2× farm's reserved load
+-- Versions from when skips and workouts were shared by all your groups (these had no group).
+drop function if exists public.he_require_active(public.profiles);
+drop function if exists public.he_eliminate(uuid, date, text);
+drop function if exists public.he_reserved_units(uuid, date, uuid);
+drop function if exists public.he_spend_skip(uuid, date, boolean);
+drop function if exists public.he_finish_log(uuid, date);
+drop function if exists public.he_commit_carry(uuid, uuid, date, integer);
+drop function if exists public.he_mark_saved(uuid, date);
+drop function if exists public.log_workout(date, integer, integer, integer, numeric, integer, integer, boolean, boolean, text, boolean);
+drop function if exists public.use_skip(date);
+drop function if exists public.set_skip_planned(date, boolean);
+drop function if exists public.set_video_posted(date, boolean);
+drop function if exists public.set_missed_video_reason(date, text);
+drop function if exists public.admin_set_member_status(uuid, text);
 
 -- -----------------------------------------------------------------------------
 -- 3. Tables
@@ -204,16 +231,12 @@ create table if not exists public.profiles (
   avatar_emoji      text not null default '🐶' check (char_length(avatar_emoji) between 1 and 16),
   avatar_color      text not null default '#FFE27A' check (avatar_color ~ '^#[0-9A-Fa-f]{6}$'),
   role              text not null default 'member' check (role in ('member', 'admin')),
-  status            text not null default 'ACTIVE' check (status in ('ACTIVE', 'ELIMINATED')),
-  eliminated_date   date,
-  eliminated_reason text,
-  banked_skips      int not null default 0 check (banked_skips >= 0), -- "Reserved" skips in the app
   created_at        timestamptz not null default now()
 );
 -- The Sept gift is now idempotent through the ledger (reason SEPT_MIDWAY_GIFT).
 alter table public.profiles drop column if exists sept_gift_claimed;
 
--- Friend circles. One person can be in many; their logs and wallets stay global.
+-- Friend groups. Each one is its own game (see group_players).
 create table if not exists public.groups (
   id          uuid primary key default gen_random_uuid(),
   name        text not null check (char_length(trim(name)) between 1 and 40),
@@ -222,6 +245,8 @@ create table if not exists public.groups (
   created_by  uuid references public.profiles (id) on delete set null,
   created_at  timestamptz not null default now()
 );
+-- Set only on the private "Just me" space of that person (see he_ensure_personal).
+alter table public.groups add column if not exists personal_of uuid unique references public.profiles (id) on delete cascade;
 
 create table if not exists public.group_members (
   group_id  uuid not null references public.groups (id) on delete cascade,
@@ -232,16 +257,33 @@ create table if not exists public.group_members (
 );
 create index if not exists group_members_by_user on public.group_members (user_id);
 
+-- One person's game in one group. The row outlives the membership: leaving and joining again
+-- brings back the same skips and the same ELIMINATED status, so it can't be used as a reset.
+create table if not exists public.group_players (
+  group_id          uuid not null references public.groups (id) on delete cascade,
+  user_id           uuid not null references public.profiles (id) on delete cascade,
+  status            text not null default 'ACTIVE' check (status in ('ACTIVE', 'ELIMINATED')),
+  eliminated_date   date,
+  eliminated_reason text,
+  banked_skips      int not null default 0 check (banked_skips >= 0), -- "Reserved" skips in the app
+  joined_at         timestamptz not null default now(),
+  primary key (group_id, user_id)
+);
+
+-- group_id on the next three tables is part of the key; section 4 fills it in on older databases.
 create table if not exists public.monthly_wallets (
+  group_id            uuid not null references public.groups (id) on delete cascade,
   user_id             uuid not null references public.profiles (id) on delete cascade,
   year_month          text not null check (year_month ~ '^2027-(0[1-9]|1[0-2])$'),
   expiring_skips_left int not null default 4 check (expiring_skips_left between 0 and 4),
   banked_granted      boolean not null default false,
   created_at          timestamptz not null default now(),
-  primary key (user_id, year_month)
+  primary key (group_id, user_id, year_month)
 );
+alter table public.monthly_wallets add column if not exists group_id uuid references public.groups (id) on delete cascade;
 
 create table if not exists public.daily_logs (
+  group_id             uuid not null references public.groups (id) on delete cascade,
   user_id              uuid not null references public.profiles (id) on delete cascade,
   log_date             date not null check (log_date between date '2027-01-01' and date '2027-12-31'),
   day_type             text not null check (day_type in ('STRENGTH', 'CARDIO_CORE')),
@@ -266,9 +308,10 @@ create table if not exists public.daily_logs (
   rescue_carry_units   int not null default 0 check (rescue_carry_units >= 0),
   finished_at          timestamptz,
   updated_at           timestamptz not null default now(),
-  primary key (user_id, log_date)
+  primary key (group_id, user_id, log_date)
 );
--- Upgrade a daily_logs table created by the earlier rule set.
+-- Upgrade a daily_logs table created by an earlier version.
+alter table public.daily_logs add column if not exists group_id uuid references public.groups (id) on delete cascade;
 alter table public.daily_logs add column if not exists skip_planned boolean not null default false;
 alter table public.daily_logs add column if not exists mode text not null default 'REGULAR';
 alter table public.daily_logs add column if not exists target_pushups int not null default 0;
@@ -312,19 +355,21 @@ create table if not exists public.rescue_requests (
   check (savior_2_id is distinct from target_user_id),
   check (savior_2_id is null or savior_2_id <> savior_1_id)
 );
-create unique index if not exists rescue_requests_one_live_per_day
-  on public.rescue_requests (target_user_id, request_date) where status in ('OPEN', 'COMPLETED');
 create index if not exists rescue_requests_by_date on public.rescue_requests (request_date);
--- The group an SOS was posted in. Null only on rows from before groups existed (or whose group was
--- deleted): those stay visible to the rescued friend alone. request_rescue always fills it in.
-alter table public.rescue_requests add column if not exists group_id uuid references public.groups (id) on delete set null;
+-- The group an SOS was posted in: only that group's members see it, and it only settles that game.
+alter table public.rescue_requests add column if not exists group_id uuid references public.groups (id) on delete cascade;
 create index if not exists rescue_requests_by_group on public.rescue_requests (group_id);
+-- One live rescue per person per day in each group.
+drop index if exists public.rescue_requests_one_live_per_day;
+create unique index if not exists rescue_requests_one_live_per_group_day
+  on public.rescue_requests (group_id, target_user_id, request_date) where status in ('OPEN', 'COMPLETED');
 
 -- Append-only skip ledger. Reasons: MONTHLY_EXPIRING, MONTHLY_BANKED, SPECIAL_EVENT_BONUS,
 -- RESCUE_SOLO, RESCUE_COOP, SKIP_DAY[_AUTO], SKIP_BOSS_DAY[_AUTO], SEPT_MIDWAY_GIFT
 -- (and FARMED_2X rows from the retired 2× farming rule, if any were ever granted).
 create table if not exists public.skip_transactions (
   id         bigint generated always as identity primary key,
+  group_id   uuid not null references public.groups (id) on delete cascade,
   user_id    uuid not null references public.profiles (id) on delete cascade,
   log_date   date,
   bucket     text not null check (bucket in ('EXPIRING', 'BANKED')),
@@ -333,8 +378,10 @@ create table if not exists public.skip_transactions (
   ref_id     uuid,
   created_at timestamptz not null default now()
 );
+alter table public.skip_transactions add column if not exists group_id uuid references public.groups (id) on delete cascade;
 create index if not exists skip_transactions_by_user on public.skip_transactions (user_id, id desc);
 create index if not exists skip_transactions_by_reason on public.skip_transactions (user_id, reason, log_date);
+create index if not exists skip_transactions_by_group on public.skip_transactions (group_id);
 
 -- single-row app config
 create table if not exists public.app_config (
@@ -426,12 +473,44 @@ alter table public.app_config alter column strength_unit_scale set default 3;
 
 create or replace function public.he_ledger_append_only()
 returns trigger language plpgsql set search_path = ''
-as $$ begin raise exception 'skip_transactions is append-only'; end $$;
+as $$
+begin
+  -- Deleting a whole group or account takes its ledger along (a foreign-key cascade, not a direct delete).
+  if tg_op = 'DELETE' and pg_trigger_depth() > 1 then return old; end if;
+  raise exception 'skip_transactions is append-only';
+end $$;
 drop trigger if exists skip_transactions_append_only on public.skip_transactions;
 create trigger skip_transactions_append_only before update or delete on public.skip_transactions
   for each row execute function public.he_ledger_append_only();
 
--- New auth user → profile (first user becomes admin).
+-- Joining a group (again) → a game there. An existing one is kept as it was.
+create or replace function public.he_add_player()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  insert into public.group_players (group_id, user_id, joined_at) values (new.group_id, new.user_id, new.joined_at)
+  on conflict do nothing;
+  return new;
+end $$;
+drop trigger if exists group_members_add_player on public.group_members;
+create trigger group_members_add_player after insert on public.group_members
+  for each row execute function public.he_add_player();
+
+-- The private "Just me" space. Its code has lowercase letters and hyphens, which
+-- join_group_by_code strips, so nobody can ever join it.
+create or replace function public.he_ensure_personal(p_user uuid)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  insert into public.groups (name, emoji, invite_code, created_by, personal_of)
+  values ('Just me', '🙂', 'me-' || p_user, p_user, p_user)
+  on conflict (personal_of) do nothing;
+  insert into public.group_members (group_id, user_id, role)
+  select g.id, p_user, 'owner' from public.groups g where g.personal_of = p_user
+  on conflict do nothing;
+end $$;
+
+-- New auth user → profile (first user becomes admin) with a "Just me" space.
 create or replace function public.he_handle_new_user()
 returns trigger language plpgsql security definer set search_path = ''
 as $$
@@ -454,6 +533,7 @@ begin
     case when exists (select 1 from public.profiles where role = 'admin') then 'member' else 'admin' end
   )
   on conflict (id) do nothing;
+  perform public.he_ensure_personal(new.id);
   return new;
 end $$;
 drop trigger if exists on_auth_user_created_harder_everyday on auth.users;
@@ -470,6 +550,73 @@ update public.profiles set role = 'admin'
 where id = (select id from public.profiles order by created_at limit 1)
   and not exists (select 1 from public.profiles where role = 'admin');
 
+-- "Just me" spaces and players for everyone who was here before this version.
+do $$
+begin
+  perform public.he_ensure_personal(p.id) from public.profiles p;
+  insert into public.group_players (group_id, user_id, joined_at)
+  select m.group_id, m.user_id, m.joined_at from public.group_members m
+  on conflict do nothing;
+end $$;
+
+-- One-time: skips, workouts and eliminations used to be shared by all your groups. Move them into
+-- one home: the group you joined first, or "Just me". Runs while profiles still has the old columns.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'profiles' and column_name = 'banked_skips') then
+    create or replace function public.he_home_group(p_user uuid)
+    returns uuid language sql stable set search_path = ''
+    as 'select m.group_id from public.group_members m join public.groups g on g.id = m.group_id
+         where m.user_id = p_user
+         order by (g.personal_of is not null), m.joined_at, m.group_id limit 1';
+    alter table public.skip_transactions disable trigger skip_transactions_append_only;
+    -- Keeps updated_at as it was: open apps ask for "changed since", and would fetch every row again.
+    alter table public.daily_logs disable trigger daily_logs_defaults;
+    update public.monthly_wallets   set group_id = public.he_home_group(user_id) where group_id is null;
+    update public.daily_logs        set group_id = public.he_home_group(user_id) where group_id is null;
+    update public.skip_transactions set group_id = public.he_home_group(user_id) where group_id is null;
+    update public.rescue_requests   set group_id = public.he_home_group(target_user_id) where group_id is null;
+    alter table public.daily_logs enable trigger daily_logs_defaults;
+    alter table public.skip_transactions enable trigger skip_transactions_append_only;
+    update public.group_players gp
+       set status = p.status, eliminated_date = p.eliminated_date, eliminated_reason = p.eliminated_reason,
+           banked_skips = p.banked_skips, joined_at = least(p.created_at, gp.joined_at)
+      from public.profiles p
+     where p.id = gp.user_id and gp.group_id = public.he_home_group(p.id);
+    drop function public.he_home_group(uuid);
+    alter table public.profiles drop column status, drop column eliminated_date,
+                                drop column eliminated_reason, drop column banked_skips;
+  end if;
+end $$;
+
+-- From here on every row has its group (no-ops once done).
+alter table public.monthly_wallets   alter column group_id set not null;
+alter table public.daily_logs        alter column group_id set not null;
+alter table public.skip_transactions alter column group_id set not null;
+alter table public.rescue_requests   alter column group_id set not null;
+do $$
+begin
+  if (select array_length(c.conkey, 1) from pg_constraint c
+       where c.conrelid = 'public.monthly_wallets'::regclass and c.contype = 'p') = 2 then
+    alter table public.monthly_wallets drop constraint monthly_wallets_pkey;
+    alter table public.monthly_wallets add primary key (group_id, user_id, year_month);
+  end if;
+  if (select array_length(c.conkey, 1) from pg_constraint c
+       where c.conrelid = 'public.daily_logs'::regclass and c.contype = 'p') = 2 then
+    alter table public.daily_logs drop constraint daily_logs_pkey;
+    alter table public.daily_logs add primary key (group_id, user_id, log_date);
+  end if;
+  -- A deleted group used to leave its rescues behind; now they go with it.
+  if exists (select 1 from pg_constraint c
+              where c.conrelid = 'public.rescue_requests'::regclass
+                and c.conname = 'rescue_requests_group_id_fkey' and c.confdeltype <> 'c') then
+    alter table public.rescue_requests drop constraint rescue_requests_group_id_fkey;
+    alter table public.rescue_requests add constraint rescue_requests_group_id_fkey
+      foreign key (group_id) references public.groups (id) on delete cascade;
+  end if;
+end $$;
+
 -- -----------------------------------------------------------------------------
 -- 5. Membership & date gates (used by RLS and RPCs)
 -- -----------------------------------------------------------------------------
@@ -485,6 +632,12 @@ as $$
   select exists (select 1 from public.group_members m
                   where m.group_id = p_group_id and m.user_id = (select auth.uid()))
 $$;
+
+-- All your groups ("Just me" included). RLS on the big tables compares against this list, which
+-- is worked out once per query instead of once per row.
+create or replace function public.he_my_groups()
+returns setof uuid language sql stable security definer set search_path = ''
+as $$ select m.group_id from public.group_members m where m.user_id = (select auth.uid()) $$;
 
 -- True for yourself and for anyone you share at least one group with.
 create or replace function public.he_shares_group(p_other_user_id uuid)
@@ -518,8 +671,8 @@ as $$
 $$;
 
 -- -----------------------------------------------------------------------------
--- 6. Row Level Security — you read your own data and that of people you share a
---    group with, nobody else's; every write goes through the SECURITY DEFINER
+-- 6. Row Level Security — you read what happened in your own groups and nothing
+--    from anyone's other groups; every write goes through the SECURITY DEFINER
 --    RPCs below (auth.uid() + FOR UPDATE row locks).
 -- -----------------------------------------------------------------------------
 alter table public.profiles          enable row level security;
@@ -531,18 +684,19 @@ alter table public.app_config        enable row level security;
 alter table public.day_closures      enable row level security;
 alter table public.groups            enable row level security;
 alter table public.group_members     enable row level security;
+alter table public.group_players     enable row level security;
 
 -- Table-level revokes also drop any column grants left by earlier versions.
 revoke all on public.profiles, public.monthly_wallets, public.daily_logs, public.rescue_requests,
               public.skip_transactions, public.app_config, public.day_closures,
-              public.groups, public.group_members from anon;
+              public.groups, public.group_members, public.group_players from anon;
 revoke insert, update, delete, truncate, references, trigger
   on public.profiles, public.monthly_wallets, public.daily_logs, public.rescue_requests,
      public.skip_transactions, public.app_config, public.day_closures,
-     public.groups, public.group_members from authenticated;
+     public.groups, public.group_members, public.group_players from authenticated;
 grant select on public.profiles, public.monthly_wallets, public.daily_logs, public.rescue_requests,
                 public.skip_transactions, public.app_config, public.day_closures,
-                public.groups, public.group_members to authenticated;
+                public.groups, public.group_members, public.group_players to authenticated;
 
 -- Direct-write policies of earlier versions (replaced by update_profile / log_workout / confirm_thank_you).
 drop policy if exists "update own display info" on public.profiles;
@@ -556,6 +710,10 @@ drop policy if exists "members read wallets" on public.monthly_wallets;
 drop policy if exists "members read logs" on public.daily_logs;
 drop policy if exists "members read rescues" on public.rescue_requests;
 drop policy if exists "members read ledger" on public.skip_transactions;
+-- … and those that showed a friend's whole history, whichever group it came from.
+drop policy if exists "group mates read wallets" on public.monthly_wallets;
+drop policy if exists "group mates read logs" on public.daily_logs;
+drop policy if exists "group mates read ledger" on public.skip_transactions;
 
 -- No lookup by name or invite code: joining goes through join_group_by_code.
 drop policy if exists "group members read group" on public.groups;
@@ -570,23 +728,25 @@ drop policy if exists "group mates read profiles" on public.profiles;
 create policy "group mates read profiles" on public.profiles
   for select to authenticated using (public.he_shares_group(id));
 
-drop policy if exists "group mates read wallets" on public.monthly_wallets;
-create policy "group mates read wallets" on public.monthly_wallets
-  for select to authenticated using (public.he_shares_group(user_id));
+drop policy if exists "group members read players" on public.group_players;
+create policy "group members read players" on public.group_players
+  for select to authenticated using (group_id in (select public.he_my_groups()));
 
-drop policy if exists "group mates read logs" on public.daily_logs;
-create policy "group mates read logs" on public.daily_logs
-  for select to authenticated using (public.he_shares_group(user_id));
+drop policy if exists "group members read wallets" on public.monthly_wallets;
+create policy "group members read wallets" on public.monthly_wallets
+  for select to authenticated using (group_id in (select public.he_my_groups()));
+
+drop policy if exists "group members read logs" on public.daily_logs;
+create policy "group members read logs" on public.daily_logs
+  for select to authenticated using (group_id in (select public.he_my_groups()));
 
 drop policy if exists "group members read rescues" on public.rescue_requests;
 create policy "group members read rescues" on public.rescue_requests
-  for select to authenticated using (
-    target_user_id = (select auth.uid())
-    or (group_id is not null and public.he_is_group_member(group_id)));
+  for select to authenticated using (group_id in (select public.he_my_groups()));
 
-drop policy if exists "group mates read ledger" on public.skip_transactions;
-create policy "group mates read ledger" on public.skip_transactions
-  for select to authenticated using (public.he_shares_group(user_id));
+drop policy if exists "group members read ledger" on public.skip_transactions;
+create policy "group members read ledger" on public.skip_transactions
+  for select to authenticated using (group_id in (select public.he_my_groups()));
 
 drop policy if exists "members read config" on public.app_config;
 create policy "members read config" on public.app_config
@@ -609,83 +769,126 @@ begin
   return v;
 end $$;
 
-create or replace function public.he_require_active(p public.profiles)
-returns void language plpgsql immutable set search_path = ''
+create or replace function public.he_in_group(p_group_id uuid, p_user_id uuid)
+returns boolean language sql stable security definer set search_path = ''
 as $$
-begin
-  if p.status <> 'ACTIVE' then raise exception '% is eliminated (owes libre food 🍕)', p.display_name; end if;
-end $$;
-
-create or replace function public.he_eliminate(p_user uuid, p_date date, p_reason text)
-returns void language sql security definer set search_path = ''
-as $$
-  update public.profiles set status = 'ELIMINATED', eliminated_date = p_date, eliminated_reason = p_reason
-  where id = p_user and status = 'ACTIVE'
+  select exists (select 1 from public.group_members m where m.group_id = p_group_id and m.user_id = p_user_id)
 $$;
 
--- Carry shares a savior has claimed in still-OPEN rescues that day.
-create or replace function public.he_reserved_units(p_user uuid, p_date date, p_exclude uuid)
+create or replace function public.he_is_personal(p_group_id uuid)
+returns boolean language sql stable security definer set search_path = ''
+as $$ select exists (select 1 from public.groups g where g.id = p_group_id and g.personal_of is not null) $$;
+
+-- Real friend groups someone is in ("Just me" doesn't count).
+create or replace function public.he_group_count(p_user uuid)
+returns int language sql stable security definer set search_path = ''
+as $$
+  select count(*)::int from public.group_members m join public.groups g on g.id = m.group_id
+   where m.user_id = p_user and g.personal_of is null
+$$;
+
+-- Does this game count right now? Yes for current members; "Just me" rests while its owner is in a
+-- real group.
+create or replace function public.he_in_play(p_group_id uuid, p_user_id uuid)
+returns boolean language sql stable security definer set search_path = ''
+as $$
+  select public.he_in_group(p_group_id, p_user_id)
+     and (not public.he_is_personal(p_group_id) or public.he_group_count(p_user_id) = 0)
+$$;
+
+-- The caller's own game in one of their groups.
+create or replace function public.he_my_player(p_group_id uuid)
+returns public.group_players language plpgsql stable security definer set search_path = ''
+as $$
+declare v public.group_players;
+begin
+  perform public.he_me();
+  if p_group_id is null or not public.he_in_group(p_group_id, (select auth.uid())) then
+    raise exception 'You are not in this group';
+  end if;
+  select * into v from public.group_players where group_id = p_group_id and user_id = (select auth.uid());
+  return v;
+end $$;
+
+create or replace function public.he_require_active(p public.group_players)
+returns void language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if p.status <> 'ACTIVE' then
+    raise exception '% is eliminated (owes libre food 🍕)', (select display_name from public.profiles where id = p.user_id);
+  end if;
+end $$;
+
+create or replace function public.he_eliminate(p_group uuid, p_user uuid, p_date date, p_reason text)
+returns void language sql security definer set search_path = ''
+as $$
+  update public.group_players set status = 'ELIMINATED', eliminated_date = p_date, eliminated_reason = p_reason
+  where group_id = p_group and user_id = p_user and status = 'ACTIVE'
+$$;
+
+-- Carry shares a savior has claimed in this group's still-OPEN rescues that day.
+create or replace function public.he_reserved_units(p_group uuid, p_user uuid, p_date date, p_exclude uuid)
 returns int language sql stable security definer set search_path = ''
 as $$
   select coalesce(sum(case when r.savior_1_id = p_user then r.savior_1_share_units else 0 end
                     + case when r.savior_2_id = p_user then r.savior_2_share_units else 0 end), 0)::int
     from public.rescue_requests r
-   where r.request_date = p_date and r.status = 'OPEN'
+   where r.group_id = p_group and r.request_date = p_date and r.status = 'OPEN'
      and (p_exclude is null or r.id <> p_exclude)
      and (r.savior_1_id = p_user or r.savior_2_id = p_user)
 $$;
 
 -- Spend a rest day: 3 on Boss days, else 1; expiring burns before reserved (mixing allowed).
-create or replace function public.he_spend_skip(p_user uuid, p_date date, p_auto boolean)
+create or replace function public.he_spend_skip(p_group uuid, p_user uuid, p_date date, p_auto boolean)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
 declare
   v_log    public.daily_logs;
   v_wallet public.monthly_wallets;
-  v_prof   public.profiles;
+  v_player public.group_players;
   v_cost   int := public.he_skip_cost(p_date);
   v_exp    int;
   v_bank   int;
   v_reason text := case when public.he_skip_cost(p_date) > 1 then 'SKIP_BOSS_DAY' else 'SKIP_DAY' end
                    || case when p_auto then '_AUTO' else '' end;
 begin
-  insert into public.daily_logs (user_id, log_date) values (p_user, p_date) on conflict do nothing;
-  select * into v_log from public.daily_logs where user_id = p_user and log_date = p_date for update;
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_group, p_user, p_date) on conflict do nothing;
+  select * into v_log from public.daily_logs where group_id = p_group and user_id = p_user and log_date = p_date for update;
   if v_log.status <> 'PENDING' then raise exception 'This day is already %', public.he_status_word(v_log.status); end if;
   select * into v_wallet from public.monthly_wallets
-   where user_id = p_user and year_month = to_char(p_date, 'YYYY-MM') for update;
+   where group_id = p_group and user_id = p_user and year_month = to_char(p_date, 'YYYY-MM') for update;
   if not found then raise exception 'No skip wallet for %', to_char(p_date, 'YYYY-MM'); end if;
-  select * into v_prof from public.profiles where id = p_user for update;
+  select * into v_player from public.group_players where group_id = p_group and user_id = p_user for update;
   v_exp := least(v_cost, v_wallet.expiring_skips_left);
   v_bank := v_cost - v_exp;
-  if v_bank > v_prof.banked_skips then
+  if v_bank > v_player.banked_skips then
     raise exception '%', case when v_cost > 1 then format('Month-End Boss Day: resting costs %s skips', v_cost)
                               else 'No skips left' end;
   end if;
   update public.monthly_wallets set expiring_skips_left = expiring_skips_left - v_exp
-   where user_id = p_user and year_month = v_wallet.year_month;
-  update public.profiles set banked_skips = banked_skips - v_bank where id = p_user;
+   where group_id = p_group and user_id = p_user and year_month = v_wallet.year_month;
+  update public.group_players set banked_skips = banked_skips - v_bank where group_id = p_group and user_id = p_user;
   update public.daily_logs
      set status = 'SKIPPED', expiring_skips_used = v_exp, banked_skips_used = v_bank, finished_at = now(),
          note = case when p_auto then 'Auto-skip at midnight' else note end
-   where user_id = p_user and log_date = p_date;
+   where group_id = p_group and user_id = p_user and log_date = p_date;
   if v_exp > 0 then
-    insert into public.skip_transactions (user_id, log_date, bucket, delta, reason) values (p_user, p_date, 'EXPIRING', -v_exp, v_reason);
+    insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason) values (p_group, p_user, p_date, 'EXPIRING', -v_exp, v_reason);
   end if;
   if v_bank > 0 then
-    insert into public.skip_transactions (user_id, log_date, bucket, delta, reason) values (p_user, p_date, 'BANKED', -v_bank, v_reason);
+    insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason) values (p_group, p_user, p_date, 'BANKED', -v_bank, v_reason);
   end if;
   update public.rescue_requests set status = 'CANCELLED'
-   where target_user_id = p_user and request_date = p_date and status = 'OPEN';
+   where group_id = p_group and target_user_id = p_user and request_date = p_date and status = 'OPEN';
   return jsonb_build_object('cost', v_cost, 'expiring_used', v_exp, 'banked_used', v_bank);
 end $$;
 
 -- Mark a log finished. Only a Special Event pays a bonus — finishing a Regular day earns
 -- nothing extra (the other way to earn skips is Save a Friend):
---   SPECIAL_EVENT → SPECIAL_CLEARED, +3 reserved (once per member & day)
+--   SPECIAL_EVENT → SPECIAL_CLEARED, +3 reserved (once per player & day)
 --   REGULAR       → CLEARED
 -- Callers have validated the load and hold the row lock.
-create or replace function public.he_finish_log(p_user uuid, p_date date)
+create or replace function public.he_finish_log(p_group uuid, p_user uuid, p_date date)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -693,92 +896,111 @@ declare
   v_status text := 'CLEARED';
   v_bonus  int := 0;
 begin
-  select * into v_log from public.daily_logs where user_id = p_user and log_date = p_date for update;
+  select * into v_log from public.daily_logs where group_id = p_group and user_id = p_user and log_date = p_date for update;
   if not found then raise exception 'Nothing logged for %', p_date; end if;
   if v_log.mode = 'SPECIAL_EVENT' then
     if not exists (select 1 from public.skip_transactions t
-                    where t.user_id = p_user and t.log_date = p_date and t.reason = 'SPECIAL_EVENT_BONUS') then
-      update public.profiles set banked_skips = banked_skips + 3 where id = p_user;
-      insert into public.skip_transactions (user_id, log_date, bucket, delta, reason)
-      values (p_user, p_date, 'BANKED', 3, 'SPECIAL_EVENT_BONUS');
+                    where t.group_id = p_group and t.user_id = p_user and t.log_date = p_date and t.reason = 'SPECIAL_EVENT_BONUS') then
+      update public.group_players set banked_skips = banked_skips + 3 where group_id = p_group and user_id = p_user;
+      insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason)
+      values (p_group, p_user, p_date, 'BANKED', 3, 'SPECIAL_EVENT_BONUS');
       v_bonus := 3;
     end if;
     v_status := 'SPECIAL_CLEARED';
   end if;
   update public.daily_logs
      set status = v_status, finished_at = coalesce(finished_at, now())
-   where user_id = p_user and log_date = p_date;
+   where group_id = p_group and user_id = p_user and log_date = p_date;
   return jsonb_build_object('status', v_status, 'special_bonus', v_bonus);
 end $$;
 
+-- "Also count this for …": copy a finished workout into another of the same person's groups, where
+-- it finishes that day too. Only an unsettled day is filled in (a planned skip there is dropped);
+-- the video check-in is not copied, since each group has its own chat.
+-- Returns the new status, or null with no change when that group's day can't take it.
+create or replace function public.he_copy_workout(p_user uuid, p_date date, p_from uuid, p_to uuid)
+returns text language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_src public.daily_logs;
+  v_dst public.daily_logs;
+begin
+  if p_to = p_from or not public.he_in_group(p_to, p_user)
+     or not exists (select 1 from public.group_players
+                     where group_id = p_to and user_id = p_user and status = 'ACTIVE') then return null; end if;
+  select * into v_src from public.daily_logs where group_id = p_from and user_id = p_user and log_date = p_date;
+  if not found or v_src.status not in ('CLEARED', 'SPECIAL_CLEARED') then return null; end if;
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_to, p_user, p_date) on conflict do nothing;
+  select * into v_dst from public.daily_logs where group_id = p_to and user_id = p_user and log_date = p_date for update;
+  if v_dst.status <> 'PENDING' then return null; end if;
+  -- Carrying a friend there needs the Regular workout.
+  if v_src.mode = 'SPECIAL_EVENT' and public.he_reserved_units(p_to, p_user, p_date, null) > 0 then return null; end if;
+  update public.daily_logs
+     set mode = v_src.mode, pullups = v_src.pullups, pushups = v_src.pushups, squats = v_src.squats,
+         distance_km = v_src.distance_km, plank_seconds = v_src.plank_seconds, jumps = v_src.jumps,
+         skip_planned = false
+   where group_id = p_to and user_id = p_user and log_date = p_date;
+  return public.he_finish_log(p_to, p_user, p_date) ->> 'status';
+end $$;
+
 -- Lock a savior's REGULAR log, verify free load (beyond their own 1× and other carries), commit the carry.
-create or replace function public.he_commit_carry(p_savior uuid, p_request_id uuid, p_date date, p_share int)
+create or replace function public.he_commit_carry(p_group uuid, p_savior uuid, p_request_id uuid, p_date date, p_share int)
 returns void language plpgsql security definer set search_path = ''
 as $$
 declare
-  v_prof     public.profiles;
+  v_player   public.group_players;
+  v_name     text;
   v_log      public.daily_logs;
   v_you      boolean := p_savior = (select auth.uid());
   v_req      int := public.he_required_units(p_date);
   v_capacity int;
 begin
-  select * into v_prof from public.profiles where id = p_savior;
-  perform public.he_require_active(v_prof);
-  insert into public.daily_logs (user_id, log_date) values (p_savior, p_date) on conflict do nothing;
-  select * into v_log from public.daily_logs where user_id = p_savior and log_date = p_date for update;
+  select display_name into v_name from public.profiles where id = p_savior;
+  select * into v_player from public.group_players where group_id = p_group and user_id = p_savior;
+  perform public.he_require_active(v_player);
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_group, p_savior, p_date) on conflict do nothing;
+  select * into v_log from public.daily_logs where group_id = p_group and user_id = p_savior and log_date = p_date for update;
   if v_log.status in ('SKIPPED', 'SAVED', 'MISSED') then
     raise exception '%', case when v_you then 'You must do your own workout today to carry a friend'
-                              else v_prof.display_name || ' didn''t work out today' end;
+                              else v_name || ' didn''t work out today' end;
   end if;
   if v_log.mode = 'SPECIAL_EVENT' then
     raise exception '%', case when v_you then 'You''re on the Special Event today — rescues use the Regular workout'
-                              else v_prof.display_name || ' is on the Special Event today' end;
+                              else v_name || ' is on the Special Event today' end;
   end if;
   v_capacity := public.he_log_units(v_log) - v_req
-              - v_log.rescue_carry_units - public.he_reserved_units(p_savior, p_date, p_request_id);
+              - v_log.rescue_carry_units - public.he_reserved_units(p_group, p_savior, p_date, p_request_id);
   if v_capacity < p_share then
     raise exception '% % more to carry this load',
-      case when v_you then 'You need' else v_prof.display_name || ' needs' end,
+      case when v_you then 'You need' else v_name || ' needs' end,
       public.he_fmt_units(v_log.day_type, p_share - v_capacity); -- includes their own 1× if not done yet
   end if;
   update public.daily_logs
      set rescue_carry_units = rescue_carry_units + p_share,
          status = case when status = 'PENDING' then 'CLEARED' else status end,
          finished_at = coalesce(finished_at, now())
-   where user_id = p_savior and log_date = p_date;
+   where group_id = p_group and user_id = p_savior and log_date = p_date;
 end $$;
 
 -- Saved players get SAVED on the Regular track — never the +3 Special Event bonus.
-create or replace function public.he_mark_saved(p_target uuid, p_date date)
+create or replace function public.he_mark_saved(p_group uuid, p_target uuid, p_date date)
 returns void language plpgsql security definer set search_path = ''
 as $$
 begin
-  insert into public.daily_logs (user_id, log_date) values (p_target, p_date) on conflict do nothing;
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_group, p_target, p_date) on conflict do nothing;
   update public.daily_logs set status = 'SAVED', mode = 'REGULAR', finished_at = now()
-   where user_id = p_target and log_date = p_date and status = 'PENDING';
+   where group_id = p_group and user_id = p_target and log_date = p_date and status = 'PENDING';
   if not found then raise exception 'Target day is already settled'; end if;
 end $$;
 
-create or replace function public.he_in_group(p_group_id uuid, p_user_id uuid)
-returns boolean language sql stable security definer set search_path = ''
-as $$
-  select exists (select 1 from public.group_members m where m.group_id = p_group_id and m.user_id = p_user_id)
-$$;
-
--- A savior and the friend they carry must both be in the rescue's group
--- (or, for a rescue from before groups existed, share any group).
+-- A savior and the friend they carry must both be in the rescue's group.
 create or replace function public.he_require_rescue_mates(p_group_id uuid, p_savior uuid, p_target uuid)
 returns void language plpgsql stable security definer set search_path = ''
 as $$
 begin
-  if p_group_id is not null then
-    if public.he_in_group(p_group_id, p_savior) and public.he_in_group(p_group_id, p_target) then return; end if;
-  elsif exists (select 1 from public.group_members a
-                  join public.group_members b on b.group_id = a.group_id
-                 where a.user_id = p_savior and b.user_id = p_target) then
-    return;
+  if not (public.he_in_group(p_group_id, p_savior) and public.he_in_group(p_group_id, p_target)) then
+    raise exception 'You can only save a friend from this rescue''s group';
   end if;
-  raise exception 'You can only save a friend from this rescue''s group';
 end $$;
 
 -- 8 characters from 32 unambiguous ones (no 0/O/1/I), taken from the random bytes of a v4 UUID.
@@ -791,14 +1013,25 @@ as $$
     from r, unnest(array[0, 1, 2, 3, 4, 5, 10, 11]) as i
 $$;
 
--- Lock a group and check the caller owns it.
+-- Refuse one group too many. Locks the profile, so two quick taps can't both slip through.
+create or replace function public.he_require_group_slot(p_user uuid)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform 1 from public.profiles where id = p_user for update;
+  if public.he_group_count(p_user) >= public.he_max_groups() then
+    raise exception 'You can be in up to % groups. Leave one first.', public.he_max_groups();
+  end if;
+end $$;
+
+-- Lock a friend group and check the caller owns it.
 create or replace function public.he_require_owner(p_group_id uuid)
 returns void language plpgsql security definer set search_path = ''
 as $$
 begin
   perform public.he_me();
-  perform 1 from public.groups where id = p_group_id for update;
-  if not exists (select 1 from public.group_members m
+  perform 1 from public.groups where id = p_group_id and personal_of is null for update;
+  if not found or not exists (select 1 from public.group_members m
                   where m.group_id = p_group_id and m.user_id = (select auth.uid()) and m.role = 'owner') then
     raise exception 'Only the group owner can do that';
   end if;
@@ -837,6 +1070,7 @@ declare
 begin
   v_me := public.he_me();
   if char_length(v_name) not between 1 and 40 then raise exception 'Group name must be 1–40 characters'; end if;
+  perform public.he_require_group_slot(v_me.id);
   loop
     insert into public.groups (name, emoji, invite_code, created_by)
     values (v_name, coalesce(nullif(trim(p_emoji), ''), '🏆'), public.he_new_invite_code(), v_me.id)
@@ -859,13 +1093,17 @@ begin
   v_me := public.he_me();
   select * into g from public.groups
    where invite_code = upper(regexp_replace(coalesce(p_invite_code, ''), '[[:space:]-]', '', 'g'))
+     and personal_of is null
      for update;
   if not found then raise exception 'No group found for that invite code'; end if;
+  if public.he_in_group(g.id, v_me.id) then return g; end if;
+  perform public.he_require_group_slot(v_me.id);
   insert into public.group_members (group_id, user_id) values (g.id, v_me.id) on conflict do nothing;
   return g;
 end $$;
 
--- The last owner hands over to the earliest-joined member; the last member out deletes the group.
+-- The last owner hands over to the earliest-joined member; the last member out deletes the group
+-- with everything in it. Otherwise the leaver's game stays, ready for when they join again.
 create or replace function public.leave_group(p_group_id uuid)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -873,7 +1111,9 @@ declare v_me public.profiles;
 begin
   v_me := public.he_me();
   perform 1 from public.groups where id = p_group_id for update;
-  if not public.he_in_group(p_group_id, v_me.id) then raise exception 'You are not in this group'; end if;
+  if not public.he_in_group(p_group_id, v_me.id) or public.he_is_personal(p_group_id) then
+    raise exception 'You are not in this group';
+  end if;
   perform public.he_exit_group_rescues(p_group_id, v_me.id);
   delete from public.group_members where group_id = p_group_id and user_id = v_me.id;
   if not exists (select 1 from public.group_members where group_id = p_group_id) then
@@ -930,7 +1170,7 @@ end $$;
 
 -- ---- Skips, workouts and rescues ----------------------------------------------
 
--- Idempotently backfills Jan..p_year_month for ACTIVE members:
+-- Idempotently backfills Jan..p_year_month for ACTIVE players, in each of their groups:
 -- 4 expiring + 1 reserved (banked) per month.
 create or replace function public.ensure_wallets_for_month(p_year_month text)
 returns void language plpgsql security definer set search_path = ''
@@ -950,44 +1190,47 @@ begin
     v_first := make_date(2027, m, 1);
 
     with created as (
-      insert into public.monthly_wallets (user_id, year_month, expiring_skips_left, banked_granted)
-      select p.id, v_ym, 4, false from public.profiles p
+      insert into public.monthly_wallets (group_id, user_id, year_month, expiring_skips_left, banked_granted)
+      select p.group_id, p.user_id, v_ym, 4, false from public.group_players p
        where p.status = 'ACTIVE'
-         and p.created_at < ((v_first + interval '1 month')::timestamp at time zone 'Asia/Manila')
-      on conflict (user_id, year_month) do nothing
-      returning user_id
+         and p.joined_at < ((v_first + interval '1 month')::timestamp at time zone 'Asia/Manila')
+         and public.he_in_play(p.group_id, p.user_id)
+      on conflict (group_id, user_id, year_month) do nothing
+      returning group_id, user_id
     )
-    insert into public.skip_transactions (user_id, log_date, bucket, delta, reason)
-    select user_id, v_first, 'EXPIRING', 4, 'MONTHLY_EXPIRING' from created;
+    insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason)
+    select group_id, user_id, v_first, 'EXPIRING', 4, 'MONTHLY_EXPIRING' from created;
 
     with granted as (
       update public.monthly_wallets w set banked_granted = true
-        from public.profiles p
-       where w.user_id = p.id and w.year_month = v_ym and not w.banked_granted and p.status = 'ACTIVE'
-      returning w.user_id
+        from public.group_players p
+       where w.group_id = p.group_id and w.user_id = p.user_id and w.year_month = v_ym
+         and not w.banked_granted and p.status = 'ACTIVE'
+      returning w.group_id, w.user_id
     ), bumped as (
-      update public.profiles p set banked_skips = p.banked_skips + 1
-        from granted g where p.id = g.user_id
-      returning p.id
+      update public.group_players p set banked_skips = p.banked_skips + 1
+        from granted g where p.group_id = g.group_id and p.user_id = g.user_id
+      returning p.group_id, p.user_id
     )
-    insert into public.skip_transactions (user_id, log_date, bucket, delta, reason)
-    select id, v_first, 'BANKED', 1, 'MONTHLY_BANKED' from bumped;
+    insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason)
+    select group_id, user_id, v_first, 'BANKED', 1, 'MONTHLY_BANKED' from bumped;
   end loop;
 
   -- Sept 1 midway gift (+3 reserved): OFF by default. To enable it, make
   -- he_policy_sept_gift() return true (section 1) AND set ENABLE_SEPT_GIFT = true
-  -- in src/lib/harderEveryday.ts. Idempotent through the ledger (one gift per member).
+  -- in src/lib/harderEveryday.ts. Idempotent through the ledger (one gift per player per group).
   if public.he_policy_sept_gift() and v_target >= 9 then
     perform pg_advisory_xact_lock(hashtext('harder-everyday:sept-gift'));
     with gifted as (
-      update public.profiles p set banked_skips = p.banked_skips + 3
+      update public.group_players p set banked_skips = p.banked_skips + 3
        where p.status = 'ACTIVE'
+         and public.he_in_play(p.group_id, p.user_id)
          and not exists (select 1 from public.skip_transactions t
-                          where t.user_id = p.id and t.reason = 'SEPT_MIDWAY_GIFT')
-      returning p.id
+                          where t.group_id = p.group_id and t.user_id = p.user_id and t.reason = 'SEPT_MIDWAY_GIFT')
+      returning p.group_id, p.user_id
     )
-    insert into public.skip_transactions (user_id, log_date, bucket, delta, reason)
-    select id, date '2027-09-01', 'BANKED', 3, 'SEPT_MIDWAY_GIFT' from gifted;
+    insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason)
+    select group_id, user_id, date '2027-09-01', 'BANKED', 3, 'SEPT_MIDWAY_GIFT' from gifted;
   end if;
 end $$;
 
@@ -995,7 +1238,10 @@ end $$;
 -- p_is_special_event: Days 100/200/300 only — the day number in push-ups (push-ups only,
 -- no pull-ups or squats) for a flat +3 reserved skips (once). The mode can change while PENDING and locks once the day is
 -- finished. Finishing always needs exactly 1× (plus any friend you carry): no 2× farming.
+-- p_also_group_ids: once finished, also count it in these other groups of yours (he_copy_workout).
+-- The result lists the ones that took it: also: [{group_id, status}].
 create or replace function public.log_workout(
+  p_group_id         uuid,
   p_date             date,
   p_pullups          int     default 0,
   p_pushups          int     default 0,
@@ -1006,12 +1252,13 @@ create or replace function public.log_workout(
   p_is_special_event boolean default false,
   p_video_posted     boolean default null,
   p_note             text    default null,
-  p_mark_finished    boolean default false
+  p_mark_finished    boolean default false,
+  p_also_group_ids   uuid[]  default null
 )
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
 declare
-  v_me        public.profiles;
+  v_me        public.group_players;
   v_log       public.daily_logs;
   v_mode      text := case when coalesce(p_is_special_event, false) then 'SPECIAL_EVENT' else 'REGULAR' end;
   v_pull      int := coalesce(p_pullups, 0);
@@ -1027,8 +1274,11 @@ declare
   v_reserved  int;
   v_finishing boolean := coalesce(p_mark_finished, false);
   v_result    jsonb;
+  v_also      jsonb := '[]';
+  v_to        uuid;
+  v_copied    text;
 begin
-  v_me := public.he_me();
+  v_me := public.he_my_player(p_group_id);
   perform public.he_require_active(v_me);
   if not public.he_can_plan_date(p_date) then raise exception 'You can only plan today or a future challenge day'; end if;
   if v_mode = 'SPECIAL_EVENT' and not public.he_is_special_event(p_date) then
@@ -1056,8 +1306,8 @@ begin
   v_req := public.he_mission_units(p_date, v_mode, v_family);
 
   perform public.ensure_wallets_for_month(to_char(p_date, 'YYYY-MM'));
-  insert into public.daily_logs (user_id, log_date) values (v_me.id, p_date) on conflict do nothing;
-  select * into v_log from public.daily_logs where user_id = v_me.id and log_date = p_date for update;
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_group_id, v_me.user_id, p_date) on conflict do nothing;
+  select * into v_log from public.daily_logs where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date for update;
   if v_log.status in ('SKIPPED', 'SAVED', 'MISSED') then
     raise exception 'This day is already %', public.he_status_word(v_log.status);
   end if;
@@ -1072,7 +1322,7 @@ begin
      and (v_finishing or p_video_posted is not null or v_log.status <> 'PENDING') then
     raise exception 'Future days can only have workout progress planned';
   end if;
-  v_reserved := public.he_reserved_units(v_me.id, p_date, null);
+  v_reserved := public.he_reserved_units(p_group_id, v_me.user_id, p_date, null);
   if v_mode = 'SPECIAL_EVENT' and (v_log.rescue_carry_units > 0 or v_reserved > 0) then
     raise exception 'You''re carrying a friend today — rescues use the Regular workout, so the Special Event is off';
   end if;
@@ -1088,122 +1338,137 @@ begin
          distance_km = v_dist, plank_seconds = v_plank, jumps = v_jumps,
          video_posted = coalesce(p_video_posted, video_posted),
          note = case when p_note is null then note else nullif(left(trim(p_note), 280), '') end
-   where user_id = v_me.id and log_date = p_date;
+   where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date;
 
   if v_finishing then
-    v_result := public.he_finish_log(v_me.id, p_date);
+    v_result := public.he_finish_log(p_group_id, v_me.user_id, p_date);
+    for v_to in select distinct x from unnest(p_also_group_ids) x order by x loop
+      v_copied := public.he_copy_workout(v_me.user_id, p_date, p_group_id, v_to);
+      if v_copied is not null then
+        v_also := v_also || jsonb_build_object('group_id', v_to, 'status', v_copied);
+      end if;
+    end loop;
   else
     v_result := jsonb_build_object('status', v_log.status, 'special_bonus', 0);
   end if;
-  return v_result || jsonb_build_object('units', v_units, 'required', v_req);
+  return v_result || jsonb_build_object('units', v_units, 'required', v_req, 'also', v_also);
+end $$;
+
+-- "Count it here too": bring a workout you already finished in one group into another one.
+create or replace function public.copy_workout(p_date date, p_from_group_id uuid, p_to_group_id uuid)
+returns text language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_me     public.group_players;
+  v_status text;
+begin
+  v_me := public.he_my_player(p_from_group_id);
+  v_me := public.he_my_player(p_to_group_id);
+  perform public.he_require_active(v_me);
+  if not public.he_can_log_date(p_date) then raise exception 'You can only finish today''s workout (Asia/Manila)'; end if;
+  v_status := public.he_copy_workout(v_me.user_id, p_date, p_from_group_id, p_to_group_id);
+  if v_status is null then raise exception 'That workout can''t be counted here — log it instead'; end if;
+  return v_status;
 end $$;
 
 -- Rest day: 3 skips on Boss days, 1 on Days 100/200/300 and normal days; expiring first.
-create or replace function public.use_skip(p_date date)
+create or replace function public.use_skip(p_group_id uuid, p_date date)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
-declare v_me public.profiles;
+declare v_me public.group_players;
 begin
-  v_me := public.he_me();
+  v_me := public.he_my_player(p_group_id);
   perform public.he_require_active(v_me);
   if not public.he_can_log_date(p_date) then raise exception 'You can only skip today (Asia/Manila)'; end if;
   perform public.ensure_wallets_for_month(to_char(p_date, 'YYYY-MM'));
-  return public.he_spend_skip(v_me.id, p_date, false);
+  return public.he_spend_skip(p_group_id, v_me.user_id, p_date, false);
 end $$;
 
-create or replace function public.set_skip_planned(p_date date, p_planned boolean)
+create or replace function public.set_skip_planned(p_group_id uuid, p_date date, p_planned boolean)
 returns void language plpgsql security definer set search_path = ''
 as $$
-declare v_me public.profiles;
+declare v_me public.group_players;
 begin
-  v_me := public.he_me();
+  v_me := public.he_my_player(p_group_id);
   perform public.he_require_active(v_me);
   if not public.he_can_plan_date(p_date) then raise exception 'You can only plan a skip for today or a future challenge day'; end if;
-  insert into public.daily_logs (user_id, log_date) values (v_me.id, p_date) on conflict do nothing;
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_group_id, v_me.user_id, p_date) on conflict do nothing;
   update public.daily_logs
      set skip_planned = coalesce(p_planned, false)
-   where user_id = v_me.id and log_date = p_date and status = 'PENDING';
+   where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date and status = 'PENDING';
   if not found then raise exception 'This day is already settled'; end if;
 end $$;
 
-create or replace function public.set_video_posted(p_date date, p_posted boolean)
+create or replace function public.set_video_posted(p_group_id uuid, p_date date, p_posted boolean)
 returns void language plpgsql security definer set search_path = ''
 as $$
-declare v_me public.profiles;
+declare v_me public.group_players;
 begin
-  v_me := public.he_me();
+  v_me := public.he_my_player(p_group_id);
   perform public.he_require_active(v_me);
   if not public.he_can_log_date(p_date) then raise exception 'The GC video check-in closes at midnight (Asia/Manila)'; end if;
-  insert into public.daily_logs (user_id, log_date) values (v_me.id, p_date) on conflict do nothing;
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_group_id, v_me.user_id, p_date) on conflict do nothing;
   update public.daily_logs set video_posted = coalesce(p_posted, false)
-   where user_id = v_me.id and log_date = p_date and status <> 'MISSED';
+   where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date and status <> 'MISSED';
   if not found then raise exception 'This day was missed'; end if;
 end $$;
 
 -- A forgotten video can be explained until the end of the following day.
-create or replace function public.set_missed_video_reason(p_date date, p_reason text)
+create or replace function public.set_missed_video_reason(p_group_id uuid, p_date date, p_reason text)
 returns void language plpgsql security definer set search_path = ''
 as $$
-declare v_me public.profiles;
+declare v_me public.group_players;
 begin
-  v_me := public.he_me();
+  v_me := public.he_my_player(p_group_id);
   if coalesce(trim(p_reason), '') = '' then raise exception 'Write a short reason'; end if;
   if not (public.he_can_log_date(p_date) or p_date between public.he_today() - 1 and public.he_today()) then
     raise exception 'Too late to explain this video';
   end if;
-  insert into public.daily_logs (user_id, log_date) values (v_me.id, p_date) on conflict do nothing;
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_group_id, v_me.user_id, p_date) on conflict do nothing;
   update public.daily_logs set missed_video_reason = left(trim(p_reason), 280)
-   where user_id = v_me.id and log_date = p_date;
+   where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date;
 end $$;
 
 -- Open an SOS, in one of your groups, for a friend there (or yourself) who can't afford today's
 -- skip (0 skips on a normal day, fewer than 3 on a Boss day). May 1+.
--- A friend has at most one live rescue a day across ALL their groups. If their SOS sits unclaimed in
--- another group, it moves here so this group can answer it; once claimed or completed, it stays put.
+-- A friend has at most one live rescue a day in each group; asking again returns the same one.
 drop function if exists public.request_rescue(uuid, date); -- had no group: would bypass the checks below
 create or replace function public.request_rescue(p_target_user_id uuid, p_date date, p_group_id uuid)
 returns uuid language plpgsql security definer set search_path = ''
 as $$
 declare
-  v_me     public.profiles;
-  v_target public.profiles;
+  v_me     public.group_players;
+  v_target public.group_players;
+  v_name   text;
   v_log    public.daily_logs;
   r        public.rescue_requests;
   v_exp    int;
   v_id     uuid;
 begin
-  v_me := public.he_me();
+  if p_group_id is null or public.he_is_personal(p_group_id) then raise exception 'Pick a group to post this SOS in'; end if;
+  v_me := public.he_my_player(p_group_id);
   perform public.he_require_active(v_me);
-  if p_group_id is null then raise exception 'Pick a group to post this SOS in'; end if;
-  if not public.he_in_group(p_group_id, v_me.id) then raise exception 'You are not in this group'; end if;
   if not public.he_in_group(p_group_id, p_target_user_id) then raise exception 'That friend is not in this group'; end if;
   if not public.he_can_log_date(p_date) then raise exception 'Rescues happen on the day itself'; end if;
   if p_date < date '2027-05-01' then raise exception 'Save a Friend unlocks May 1, 2027'; end if;
-  select * into v_target from public.profiles where id = p_target_user_id;
-  if not found then raise exception 'Friend not found'; end if;
-  perform public.he_require_active(v_target);
+  select display_name into v_name from public.profiles where id = p_target_user_id;
   perform public.ensure_wallets_for_month(to_char(p_date, 'YYYY-MM'));
+  select * into v_target from public.group_players where group_id = p_group_id and user_id = p_target_user_id;
+  perform public.he_require_active(v_target);
 
-  insert into public.daily_logs (user_id, log_date) values (p_target_user_id, p_date) on conflict do nothing;
-  select * into v_log from public.daily_logs where user_id = p_target_user_id and log_date = p_date for update;
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_group_id, p_target_user_id, p_date) on conflict do nothing;
+  select * into v_log from public.daily_logs where group_id = p_group_id and user_id = p_target_user_id and log_date = p_date for update;
   select * into r from public.rescue_requests
-   where target_user_id = p_target_user_id and request_date = p_date and status in ('OPEN', 'COMPLETED')
+   where group_id = p_group_id and target_user_id = p_target_user_id and request_date = p_date and status in ('OPEN', 'COMPLETED')
      for update;
-  if found then
-    if r.group_id = p_group_id then return r.id; end if;
-    if r.status = 'OPEN' and r.savior_1_id is null and r.savior_2_id is null then
-      update public.rescue_requests set group_id = p_group_id where id = r.id;
-      return r.id;
-    end if;
-    raise exception '% already has a rescue today', v_target.display_name;
-  end if;
+  if found then return r.id; end if;
   if v_log.status <> 'PENDING' then
-    raise exception '%''s day is already %', v_target.display_name, public.he_status_word(v_log.status);
+    raise exception '%''s day is already %', v_name, public.he_status_word(v_log.status);
   end if;
   select coalesce(max(w.expiring_skips_left), 0) into v_exp from public.monthly_wallets w
-   where w.user_id = p_target_user_id and w.year_month = to_char(p_date, 'YYYY-MM');
+   where w.group_id = p_group_id and w.user_id = p_target_user_id and w.year_month = to_char(p_date, 'YYYY-MM');
   if v_exp + v_target.banked_skips >= public.he_skip_cost(p_date) then
-    raise exception '% still has enough skips — no rescue needed', v_target.display_name;
+    raise exception '% still has enough skips — no rescue needed', v_name;
   end if;
   insert into public.rescue_requests (request_date, target_user_id, group_id) values (p_date, p_target_user_id, p_group_id)
   returning id into v_id;
@@ -1216,21 +1481,22 @@ create or replace function public.claim_rescue(p_request_id uuid, p_mode text)
 returns void language plpgsql security definer set search_path = ''
 as $$
 declare
-  v_me   public.profiles;
+  v_me   public.group_players;
   r      public.rescue_requests;
   v_own  public.daily_logs;
   v_req  int;
   v_half int;
 begin
-  v_me := public.he_me();
-  perform public.he_require_active(v_me);
+  perform public.he_me();
   if p_mode not in ('SOLO', 'COOP') then raise exception 'Mode must be SOLO or COOP'; end if;
   select * into r from public.rescue_requests where id = p_request_id for update;
   if not found or r.status <> 'OPEN' then raise exception 'This rescue is closed'; end if;
   if not public.he_can_log_date(r.request_date) then raise exception 'Rescues happen on the day itself'; end if;
-  if r.target_user_id = v_me.id then raise exception 'You can''t carry yourself'; end if;
-  perform public.he_require_rescue_mates(r.group_id, v_me.id, r.target_user_id);
-  select * into v_own from public.daily_logs where user_id = v_me.id and log_date = r.request_date;
+  if r.target_user_id = (select auth.uid()) then raise exception 'You can''t carry yourself'; end if;
+  perform public.he_require_rescue_mates(r.group_id, (select auth.uid()), r.target_user_id);
+  v_me := public.he_my_player(r.group_id);
+  perform public.he_require_active(v_me);
+  select * into v_own from public.daily_logs where group_id = r.group_id and user_id = v_me.user_id and log_date = r.request_date;
   if found and v_own.status in ('SKIPPED', 'SAVED', 'MISSED') then
     raise exception 'You must do your own workout today to carry a friend';
   end if;
@@ -1239,19 +1505,19 @@ begin
   end if;
   v_req := public.he_required_units(r.request_date);
   v_half := v_req / 2;
-  if r.savior_1_id is null or r.savior_1_id = v_me.id then
+  if r.savior_1_id is null or r.savior_1_id = v_me.user_id then
     if p_mode = 'SOLO' and r.savior_2_id is null then
       update public.rescue_requests
-         set savior_1_id = v_me.id, mode = 'SOLO', savior_1_share_units = v_req, savior_2_share_units = 0
+         set savior_1_id = v_me.user_id, mode = 'SOLO', savior_1_share_units = v_req, savior_2_share_units = 0
        where id = r.id;
     else
       update public.rescue_requests
-         set savior_1_id = v_me.id, mode = 'COOP', savior_1_share_units = v_req - v_half, savior_2_share_units = v_half
+         set savior_1_id = v_me.user_id, mode = 'COOP', savior_1_share_units = v_req - v_half, savior_2_share_units = v_half
        where id = r.id;
     end if;
   elsif r.savior_2_id is null then
     update public.rescue_requests
-       set savior_2_id = v_me.id, mode = 'COOP', savior_1_share_units = v_req - v_half, savior_2_share_units = v_half
+       set savior_2_id = v_me.user_id, mode = 'COOP', savior_1_share_units = v_req - v_half, savior_2_share_units = v_half
      where id = r.id;
   else
     raise exception 'This rescue already has two saviors';
@@ -1305,11 +1571,11 @@ begin
   if not public.he_can_log_date(r.request_date) then raise exception 'Rescues must be completed before midnight'; end if;
 
   perform public.he_require_rescue_mates(r.group_id, r.savior_1_id, r.target_user_id);
-  perform public.he_commit_carry(r.savior_1_id, r.id, r.request_date, r.savior_1_share_units);
-  perform public.he_mark_saved(r.target_user_id, r.request_date);
-  update public.profiles set banked_skips = banked_skips + 1 where id = r.savior_1_id;
-  insert into public.skip_transactions (user_id, log_date, bucket, delta, reason, ref_id)
-  values (r.savior_1_id, r.request_date, 'BANKED', 1, 'RESCUE_SOLO', r.id);
+  perform public.he_commit_carry(r.group_id, r.savior_1_id, r.id, r.request_date, r.savior_1_share_units);
+  perform public.he_mark_saved(r.group_id, r.target_user_id, r.request_date);
+  update public.group_players set banked_skips = banked_skips + 1 where group_id = r.group_id and user_id = r.savior_1_id;
+  insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason, ref_id)
+  values (r.group_id, r.savior_1_id, r.request_date, 'BANKED', 1, 'RESCUE_SOLO', r.id);
   update public.rescue_requests
      set status = 'COMPLETED', completed_at = now(), skip_recipient_id = r.savior_1_id
    where id = r.id;
@@ -1337,9 +1603,9 @@ begin
 
   perform public.he_require_rescue_mates(r.group_id, r.savior_1_id, r.target_user_id);
   perform public.he_require_rescue_mates(r.group_id, r.savior_2_id, r.target_user_id);
-  perform public.he_commit_carry(r.savior_1_id, r.id, r.request_date, r.savior_1_share_units);
-  perform public.he_commit_carry(r.savior_2_id, r.id, r.request_date, r.savior_2_share_units);
-  perform public.he_mark_saved(r.target_user_id, r.request_date);
+  perform public.he_commit_carry(r.group_id, r.savior_1_id, r.id, r.request_date, r.savior_1_share_units);
+  perform public.he_commit_carry(r.group_id, r.savior_2_id, r.id, r.request_date, r.savior_2_share_units);
+  perform public.he_mark_saved(r.group_id, r.target_user_id, r.request_date);
   update public.rescue_requests set status = 'COMPLETED', completed_at = now() where id = r.id;
   return jsonb_build_object('awaiting_pick', true);
 end $$;
@@ -1365,9 +1631,9 @@ begin
     raise exception 'Pick one of the saviors';
   end if;
   update public.rescue_requests set skip_recipient_id = p_recipient_id where id = r.id;
-  update public.profiles set banked_skips = banked_skips + 1 where id = p_recipient_id;
-  insert into public.skip_transactions (user_id, log_date, bucket, delta, reason, ref_id)
-  values (p_recipient_id, r.request_date, 'BANKED', 1, 'RESCUE_COOP', r.id);
+  update public.group_players set banked_skips = banked_skips + 1 where group_id = r.group_id and user_id = p_recipient_id;
+  insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason, ref_id)
+  values (r.group_id, p_recipient_id, r.request_date, 'BANKED', 1, 'RESCUE_COOP', r.id);
 end $$;
 
 -- Thank-you tax: the saved friend confirms public Stories on Facebook AND Instagram.
@@ -1394,19 +1660,20 @@ begin
    where id = v_me.id;
 end $$;
 
--- Settle a past day for every player, in any group (idempotent; anyone signed in may call):
+-- Settle a past day for every player in every group (idempotent; anyone signed in may call):
 --  • planned skip (if affordable) → SKIPPED
 --  • saved progress that meets the target → finished exactly as tapping FINISHED
 --    (a Special Event still pays +3)
 --  • else auto-skip if affordable, else MISSED → ELIMINATED (libre food)
 --  • after the grace day: settled day without video and without reason → ELIMINATED
+-- "Just me" has no group chat and nobody to buy food for: days are settled, but nobody is eliminated.
 create or replace function public.close_day(p_date date)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
 declare
   v_c      public.day_closures;
   v_log    public.daily_logs;
-  v_prof   public.profiles;
+  v_player public.group_players;
   v_exp    int;
   v_afford boolean;
   v_need   int;
@@ -1424,31 +1691,34 @@ begin
     perform public.ensure_wallets_for_month(to_char(p_date, 'YYYY-MM'));
     update public.rescue_requests set status = 'CANCELLED' where request_date = p_date and status = 'OPEN';
     for rec in
-      select p.id from public.profiles p
+      select p.group_id, p.user_id, public.he_is_personal(p.group_id) as solo from public.group_players p
        where p.status = 'ACTIVE'
-         and p.created_at < ((p_date + 1)::timestamp at time zone 'Asia/Manila')
-       order by p.id
+         and p.joined_at < ((p_date + 1)::timestamp at time zone 'Asia/Manila')
+         and public.he_in_play(p.group_id, p.user_id)
+       order by p.group_id, p.user_id
     loop
-      insert into public.daily_logs (user_id, log_date) values (rec.id, p_date) on conflict do nothing;
-      select * into v_log from public.daily_logs where user_id = rec.id and log_date = p_date for update;
+      insert into public.daily_logs (group_id, user_id, log_date) values (rec.group_id, rec.user_id, p_date) on conflict do nothing;
+      select * into v_log from public.daily_logs where group_id = rec.group_id and user_id = rec.user_id and log_date = p_date for update;
       continue when v_log.status <> 'PENDING';
-      select * into v_prof from public.profiles where id = rec.id;
+      select * into v_player from public.group_players where group_id = rec.group_id and user_id = rec.user_id;
       select coalesce(max(w.expiring_skips_left), 0) into v_exp from public.monthly_wallets w
-       where w.user_id = rec.id and w.year_month = to_char(p_date, 'YYYY-MM');
-      v_afford := v_exp + v_prof.banked_skips >= public.he_skip_cost(p_date);
+       where w.group_id = rec.group_id and w.user_id = rec.user_id and w.year_month = to_char(p_date, 'YYYY-MM');
+      v_afford := v_exp + v_player.banked_skips >= public.he_skip_cost(p_date);
       if v_log.skip_planned and v_afford then
-        perform public.he_spend_skip(rec.id, p_date, true);
+        perform public.he_spend_skip(rec.group_id, rec.user_id, p_date, true);
         continue;
       end if;
       v_need := public.he_mission_units(p_date, v_log.mode, public.he_log_family(v_log)) + v_log.rescue_carry_units;
       if public.he_log_units(v_log) >= v_need then
-        perform public.he_finish_log(rec.id, p_date);
+        perform public.he_finish_log(rec.group_id, rec.user_id, p_date);
       elsif v_afford then
-        perform public.he_spend_skip(rec.id, p_date, true);
+        perform public.he_spend_skip(rec.group_id, rec.user_id, p_date, true);
       else
-        update public.daily_logs set status = 'MISSED' where user_id = rec.id and log_date = p_date;
-        perform public.he_eliminate(rec.id, p_date,
-          format('Missed %s with no skips left & no rescue — owes libre food 🍕', v_label));
+        update public.daily_logs set status = 'MISSED' where group_id = rec.group_id and user_id = rec.user_id and log_date = p_date;
+        if not rec.solo then
+          perform public.he_eliminate(rec.group_id, rec.user_id, p_date,
+            format('Missed %s with no skips left & no rescue — owes libre food 🍕', v_label));
+        end if;
       end if;
     end loop;
     update public.day_closures set statuses_closed_at = now() where log_date = p_date;
@@ -1456,12 +1726,15 @@ begin
 
   if v_c.videos_closed_at is null and p_date <= public.he_today() - 2 then
     for rec in
-      select l.user_id from public.daily_logs l join public.profiles p on p.id = l.user_id
+      select l.group_id, l.user_id
+        from public.daily_logs l
+        join public.group_players p on p.group_id = l.group_id and p.user_id = l.user_id
        where l.log_date = p_date and p.status = 'ACTIVE'
+         and public.he_in_group(l.group_id, l.user_id) and not public.he_is_personal(l.group_id)
          and l.status in ('CLEARED', 'SPECIAL_CLEARED', 'SKIPPED', 'SAVED')
          and not l.video_posted and coalesce(trim(l.missed_video_reason), '') = ''
     loop
-      perform public.he_eliminate(rec.user_id, p_date,
+      perform public.he_eliminate(rec.group_id, rec.user_id, p_date,
         format('No GC video or explanation for %s — owes libre food 🍕', v_label));
     end loop;
     update public.day_closures set videos_closed_at = now() where log_date = p_date;
@@ -1496,21 +1769,26 @@ begin
   return n;
 end $$;
 
--- Admin escape hatch: reinstate after a glitch, or eliminate by group vote.
-create or replace function public.admin_set_member_status(p_user_id uuid, p_status text)
+-- Escape hatch for the group's owner (or an app admin in that group): reinstate someone after a
+-- glitch, or eliminate by group vote. Only counts in this group.
+create or replace function public.admin_set_member_status(p_group_id uuid, p_user_id uuid, p_status text)
 returns void language plpgsql security definer set search_path = ''
 as $$
 declare v_me public.profiles;
 begin
   v_me := public.he_me();
-  if v_me.role <> 'admin' then raise exception 'Admins only'; end if;
-  if p_status not in ('ACTIVE', 'ELIMINATED') then raise exception 'Status must be ACTIVE or ELIMINATED'; end if;
-  update public.profiles
+  if public.he_is_personal(p_group_id) or not exists (
+       select 1 from public.group_members m
+        where m.group_id = p_group_id and m.user_id = v_me.id and (m.role = 'owner' or v_me.role = 'admin')) then
+    raise exception 'Only the group owner can do that';
+  end if;
+  if p_status is null or p_status not in ('ACTIVE', 'ELIMINATED') then raise exception 'Status must be ACTIVE or ELIMINATED'; end if;
+  if not public.he_in_group(p_group_id, p_user_id) then raise exception 'That person is not in this group'; end if;
+  update public.group_players
      set status = p_status,
          eliminated_date = case when p_status = 'ACTIVE' then null else coalesce(eliminated_date, public.he_today()) end,
-         eliminated_reason = case when p_status = 'ACTIVE' then null else coalesce(eliminated_reason, 'Set by admin') end
-   where id = p_user_id;
-  if not found then raise exception 'Member not found'; end if;
+         eliminated_reason = case when p_status = 'ACTIVE' then null else coalesce(eliminated_reason, 'Set by the group owner') end
+   where group_id = p_group_id and user_id = p_user_id;
 end $$;
 
 -- -----------------------------------------------------------------------------
@@ -1521,16 +1799,24 @@ declare f text;
 begin
   foreach f in array array[
     'public.he_me()',
-    'public.he_require_active(public.profiles)',
-    'public.he_eliminate(uuid, date, text)',
-    'public.he_reserved_units(uuid, date, uuid)',
-    'public.he_spend_skip(uuid, date, boolean)',
-    'public.he_finish_log(uuid, date)',
-    'public.he_commit_carry(uuid, uuid, date, integer)',
-    'public.he_mark_saved(uuid, date)',
+    'public.he_my_player(uuid)',
+    'public.he_require_active(public.group_players)',
+    'public.he_eliminate(uuid, uuid, date, text)',
+    'public.he_reserved_units(uuid, uuid, date, uuid)',
+    'public.he_spend_skip(uuid, uuid, date, boolean)',
+    'public.he_finish_log(uuid, uuid, date)',
+    'public.he_copy_workout(uuid, date, uuid, uuid)',
+    'public.he_commit_carry(uuid, uuid, uuid, date, integer)',
+    'public.he_mark_saved(uuid, uuid, date)',
     'public.he_handle_new_user()',
     'public.he_ledger_append_only()',
+    'public.he_add_player()',
+    'public.he_ensure_personal(uuid)',
     'public.he_in_group(uuid, uuid)',
+    'public.he_is_personal(uuid)',
+    'public.he_group_count(uuid)',
+    'public.he_in_play(uuid, uuid)',
+    'public.he_require_group_slot(uuid)',
     'public.he_require_rescue_mates(uuid, uuid, uuid)',
     'public.he_new_invite_code()',
     'public.he_require_owner(uuid)',
@@ -1541,11 +1827,12 @@ begin
 
   foreach f in array array[
     'public.ensure_wallets_for_month(text)',
-    'public.log_workout(date, integer, integer, integer, numeric, integer, integer, boolean, boolean, text, boolean)',
-    'public.use_skip(date)',
-    'public.set_skip_planned(date, boolean)',
-    'public.set_video_posted(date, boolean)',
-    'public.set_missed_video_reason(date, text)',
+    'public.log_workout(uuid, date, integer, integer, integer, numeric, integer, integer, boolean, boolean, text, boolean, uuid[])',
+    'public.copy_workout(date, uuid, uuid)',
+    'public.use_skip(uuid, date)',
+    'public.set_skip_planned(uuid, date, boolean)',
+    'public.set_video_posted(uuid, date, boolean)',
+    'public.set_missed_video_reason(uuid, date, text)',
     'public.create_group(text, text)',
     'public.join_group_by_code(text)',
     'public.leave_group(uuid)',
@@ -1562,9 +1849,10 @@ begin
     'public.update_profile(text, text, text)',
     'public.close_day(date)',
     'public.close_overdue_days()',
-    'public.admin_set_member_status(uuid, text)',
+    'public.admin_set_member_status(uuid, uuid, text)',
     'public.he_is_member()',
     'public.he_is_group_member(uuid)',
+    'public.he_my_groups()',
     'public.he_shares_group(uuid)',
     'public.he_preview_mode()',
     'public.he_can_log_date(date)',
@@ -1584,7 +1872,7 @@ begin
   if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     create publication supabase_realtime;
   end if;
-  foreach t in array array['daily_logs', 'profiles', 'monthly_wallets', 'rescue_requests', 'groups', 'group_members'] loop
+  foreach t in array array['daily_logs', 'profiles', 'monthly_wallets', 'rescue_requests', 'groups', 'group_members', 'group_players'] loop
     if not exists (
       select 1 from pg_publication_tables
        where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
@@ -1602,12 +1890,12 @@ notify pgrst, 'reload schema';
 --
 --   truncate public.skip_transactions, public.rescue_requests, public.daily_logs,
 --            public.monthly_wallets, public.day_closures;
---   update public.profiles
+--   update public.group_players
 --      set banked_skips = 0, status = 'ACTIVE', eliminated_date = null, eliminated_reason = null;
 --
--- That KEEPS public.groups and public.group_members, which is what you want if your real friend
--- circles are already set up: nobody has to re-join. If the groups were only test groups too, also
--- run this (everyone is back to 0 groups, and old invite links stop working):
+-- That KEEPS your groups and who is in them, which is what you want if your real friend circles are
+-- already set up: nobody has to re-join. If the groups were only test groups too, also run this
+-- (it deletes them with everything in them; "Just me" spaces stay, and old invite links stop working):
 --
---   truncate public.group_members, public.groups, public.rescue_requests;
+--   delete from public.groups where personal_of is null;
 -- -----------------------------------------------------------------------------

@@ -50,12 +50,12 @@ function LaunchHero() {
 }
 
 export function TodayTab() {
-  const { me, today, previewDate, selectedDate } = useApp()
+  const { me, today, previewDate, selectedDate, snapshot } = useApp()
   return (
     <div className="space-y-6">
       <GroupSwitcher />
       {today < E.CHALLENGE_START && !previewDate && <LaunchHero />}
-      <DayView dateStr={selectedDate} selectedUserId={me.id} liveBanner={false} />
+      <DayView key={snapshot.groupId} dateStr={selectedDate} selectedUserId={me.id} liveBanner={false} />
       <FriendsStrip date={selectedDate} />
     </div>
   )

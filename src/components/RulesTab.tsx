@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
+import { MAX_GROUPS } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { ExerciseIcon } from './ExerciseIcon'
+import { GroupSwitcher } from './GroupSwitcher'
 import { SettingsPanel } from './SettingsPanel'
 import { SectionTitle } from './ui'
 
@@ -71,7 +73,7 @@ function SpecialEventDays() {
 }
 
 export function RulesTab() {
-  const { snapshot } = useApp()
+  const { snapshot, activeGroup, groups } = useApp()
   const { regular, withSpecials } = E.yearTotals()
   const ledger = [...snapshot.transactions].sort((a, b) => b.id - a.id).slice(0, 80)
   const day1 = E.missionFor(E.CHALLENGE_START)
@@ -184,6 +186,14 @@ export function RulesTab() {
           </RuleCard>
         )}
 
+        <RuleCard emoji="👥" title="Two groups, two games" tone="bg-violet-50">
+          <p>
+            Each group keeps its own workouts, skips, rescues and eliminations. You can be in up to {MAX_GROUPS} groups.
+          </p>
+          <p>Work out once: when you finish, “Also count this for…” marks your other group done too. Skips are never shared, and each group chat needs its own video.</p>
+          <p>Joining a group starts a fresh game there. Leaving and coming back continues the old one.</p>
+        </RuleCard>
+
         <RuleCard emoji="📹" title="Accountability" tone="bg-rose-50">
           <p>Toggle “Sent video to Group Chat!” before midnight (Asia/Manila) — workouts, skips and rescues alike.</p>
           <p>Forgot? Add a reason by the end of the next day.</p>
@@ -211,9 +221,11 @@ export function RulesTab() {
         </RuleCard>
       </div>
 
+      {groups.length > 1 && <GroupSwitcher />}
+
       <section id="skip-ledger" className="card scroll-mt-4 p-4">
         <SectionTitle icon="🧾" className="mb-3">
-          My skip ledger
+          My skip ledger{activeGroup ? ` · ${activeGroup.name}` : ''}
         </SectionTitle>
         {ledger.length === 0 ? (
           <p className="text-sm font-bold text-ink-soft">No skip activity yet — wallets fill up on the 1st of each 2027 month.</p>

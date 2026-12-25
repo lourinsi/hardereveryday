@@ -1,32 +1,65 @@
 /**
- * Live backend: reads the tables (RLS returns only me and people I share a group
- * with) and performs every mutation through the SECURITY DEFINER RPCs in schema.sql.
+ * Live backend: reads the tables (RLS returns only what happened in my own groups)
+ * and performs every mutation through the SECURITY DEFINER RPCs in schema.sql.
  * Realtime postgres_changes trigger a debounced reload.
+ *
+ * Logs are by far the biggest table, so they are fetched a month at a time and kept: after that,
+ * a reload only asks for rows changed since the last one.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import * as E from './harderEveryday'
 import {
   BackendError,
+  type Account,
   type ActionResult,
   type Backend,
   type DailyLog,
   type Group,
   type GroupMember,
+  type GroupPlayer,
   type LogWorkoutInput,
   type MonthlyWallet,
-  type Profile,
   type ProfilePatch,
   type RescueRequest,
   type SkipTransaction,
-  type Snapshot,
+  type World,
 } from './types'
 
 const PAGE = 1000
+/** Rows get their transaction's start time, so a slow one can land just behind what was already fetched. */
+const OVERLAP_MS = 60_000
+const LEDGER_ROWS = 200
+
+/** The database is older than this build: a table, column or function is missing. */
+const OUTDATED = new Set(['PGRST202', 'PGRST204', 'PGRST205', '42P01', '42703', '42883'])
+const fail = (what: string, error: { code?: string; message: string }) =>
+  new BackendError(OUTDATED.has(error.code ?? '') ? 'the database needs an update — re-run supabase/schema.sql' : what + error.message)
+
+const logKey = (l: DailyLog) => `${l.group_id}|${l.user_id}|${l.log_date}`
+const monthEnd = (ym: string) => `${ym}-${E.daysInMonth(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1)}`
+
+type Query = ReturnType<ReturnType<SupabaseClient['from']>['select']>
+
+/** Logs and skip history kept between loads. */
+interface Cache {
+  /** The groups it was filled for: joining one reveals older rows, so then it starts over. */
+  groups: string
+  months: Set<string>
+  logs: Map<string, DailyLog>
+  /** Newest updated_at seen (the server's clock, never this device's). */
+  newest: string
+  ledger: Map<number, SkipTransaction>
+}
 
 export class SupabaseBackend implements Backend {
   readonly mode = 'supabase' as const
   private client: SupabaseClient
   private userId: string
+  private cache: Cache | null = null
+  /** Every month asked for so far. */
+  private wanted = new Set<string>()
+  private running: Promise<World> | null = null
+  private waiting: Promise<World> | null = null
 
   constructor(client: SupabaseClient, userId: string) {
     this.client = client
@@ -35,52 +68,126 @@ export class SupabaseBackend implements Backend {
 
   private async rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
     const { data, error } = await this.client.rpc(fn, args)
-    if (error) throw new BackendError(error.message || `${fn} failed`)
+    if (error) throw fail('', { code: error.code, message: error.message || `${fn} failed` })
     return data as T
   }
 
-  private async fetchAll<T>(table: string, orderBy: string): Promise<T[]> {
+  /** Every row of a query, a page at a time. `orderBy` must be unique per row, or pages could overlap. */
+  private async fetchAll<T>(table: string, orderBy: string[], narrow: (q: Query) => Query = (q) => q): Promise<T[]> {
     const rows: T[] = []
     for (let from = 0; ; from += PAGE) {
-      const { data, error } = await this.client
-        .from(table)
-        .select('*')
-        .order(orderBy, { ascending: true })
-        .range(from, from + PAGE - 1)
-      if (error) {
-        // The database is older than this build (table missing from the API or from Postgres).
-        if (error.code === 'PGRST205' || error.code === '42P01') throw new BackendError(`the ${table} table is missing — re-run supabase/schema.sql`)
-        throw new BackendError(`${table}: ${error.message}`)
-      }
+      let q = narrow(this.client.from(table).select('*'))
+      for (const column of orderBy) q = q.order(column, { ascending: true })
+      const { data, error } = await q.range(from, from + PAGE - 1)
+      if (error) throw fail(`${table}: `, error)
       rows.push(...((data ?? []) as T[]))
       if (!data || data.length < PAGE) return rows
     }
   }
 
-  async load(): Promise<Snapshot> {
-    const [groups, groupMembers, profiles, wallets, logs, rescues, txRes, cfgRes] = await Promise.all([
-      this.fetchAll<Group>('groups', 'created_at'),
-      this.fetchAll<GroupMember>('group_members', 'joined_at'),
-      this.fetchAll<Profile>('profiles', 'created_at'),
-      this.fetchAll<MonthlyWallet>('monthly_wallets', 'year_month'),
-      this.fetchAll<DailyLog>('daily_logs', 'log_date'),
-      this.fetchAll<RescueRequest>('rescue_requests', 'created_at'),
-      this.client.from('skip_transactions').select('*').eq('user_id', this.userId).order('id', { ascending: false }).limit(500),
+  private async fetchLogs(narrow?: (q: Query) => Query): Promise<DailyLog[]> {
+    const logs = await this.fetchAll<DailyLog>('daily_logs', ['log_date', 'group_id', 'user_id'], narrow)
+    return logs.map((l) => ({ ...l, distance_km: Number(l.distance_km) }))
+  }
+
+  /**
+   * One load at a time, so an older answer can never replace a newer one. Anything asked for while
+   * one is running shares a single follow-up, which starts after it and so includes every change
+   * made up to now.
+   */
+  load(months: readonly string[]): Promise<World> {
+    for (const m of months) this.wanted.add(m)
+    if (this.waiting) return this.waiting
+    if (!this.running) return this.start()
+    const next = () => {
+      this.waiting = null
+      return this.start()
+    }
+    this.waiting = this.running.then(next, next)
+    return this.waiting
+  }
+
+  private start(): Promise<World> {
+    const load = this.fetchWorld([...this.wanted].sort()).finally(() => {
+      if (this.running === load) this.running = null
+    })
+    this.running = load
+    return load
+  }
+
+  private async fetchWorld(months: string[]): Promise<World> {
+    const [groups, ...small] = await Promise.all([
+      this.fetchAll<Group>('groups', ['id']),
+      this.fetchAll<GroupMember>('group_members', ['group_id', 'user_id']),
+      this.fetchAll<GroupPlayer>('group_players', ['group_id', 'user_id']),
+      this.fetchAll<Account>('profiles', ['id']),
+      this.fetchAll<MonthlyWallet>('monthly_wallets', ['group_id', 'user_id', 'year_month']),
+      // Rescues are few and have no change date: refetch the span on screen.
+      months.length > 0
+        ? this.fetchAll<RescueRequest>('rescue_requests', ['created_at', 'id'], (q) =>
+            q.gte('request_date', `${months[0]}-01`).lte('request_date', monthEnd(months[months.length - 1])),
+          )
+        : Promise.resolve([]),
       this.client.from('app_config').select('preview_mode').maybeSingle(),
     ])
-    if (txRes.error) throw new BackendError(`skip_transactions: ${txRes.error.message}`)
-    const previewMode = Boolean((cfgRes.data as { preview_mode?: boolean } | null)?.preview_mode)
+    const [groupMembers, players, accounts, wallets, rescues, config] = small
+    const cache = await this.refresh(groups.map((g) => g.id).sort().join(), months)
+    const previewMode = Boolean((config.data as { preview_mode?: boolean } | null)?.preview_mode)
     return {
       meId: this.userId,
       groups,
       groupMembers,
-      profiles,
+      players,
+      accounts,
       wallets,
-      logs: logs.map((l) => ({ ...l, distance_km: Number(l.distance_km) })),
+      logs: [...cache.logs.values()],
       rescues,
-      transactions: ((txRes.data ?? []) as SkipTransaction[]).reverse(),
+      transactions: [...cache.ledger.values()],
       previewWindowOpen: previewMode || E.manilaToday() < E.CHALLENGE_START,
+      months: [...cache.months],
     }
+  }
+
+  /** Brings the cache up to date: whole months it doesn't have yet, and changed rows for the rest. */
+  private async refresh(groups: string, months: string[]): Promise<Cache> {
+    const old = this.cache?.groups === groups ? this.cache : null
+    const lastId = old ? Math.max(0, ...old.ledger.keys()) : 0
+    const since = old?.newest ? new Date(Date.parse(old.newest) - OVERLAP_MS).toISOString() : null
+    const missing = months.filter((m) => !since || !old?.months.has(m))
+    const mine = this.client.from('skip_transactions').select('*').eq('user_id', this.userId)
+    const [ledger, changed, ...fresh] = await Promise.all([
+      lastId > 0 ? mine.gt('id', lastId).order('id', { ascending: true }) : mine.order('id', { ascending: false }).limit(LEDGER_ROWS),
+      // The first time: rest days scheduled in any month, because every one of them sets skips aside.
+      this.fetchLogs((q) => (since ? q.gte('updated_at', since) : q.eq('skip_planned', true).eq('status', 'PENDING'))),
+      ...missing.map((m) => this.fetchLogs((q) => q.gte('log_date', `${m}-01`).lte('log_date', monthEnd(m)))),
+    ])
+    if (ledger.error) throw fail('skip_transactions: ', ledger.error)
+    const next: Cache = {
+      groups,
+      months: new Set([...(old?.months ?? []), ...missing]),
+      logs: new Map(old?.logs),
+      newest: old?.newest ?? '',
+      ledger: new Map(old?.ledger),
+    }
+    for (const l of [...fresh.flat(), ...changed]) {
+      const key = logKey(l)
+      const known = next.logs.get(key)
+      if (!known || known.updated_at <= l.updated_at) next.logs.set(key, l)
+      if (l.updated_at > next.newest) next.newest = l.updated_at
+    }
+    for (const t of (ledger.data ?? []) as SkipTransaction[]) next.ledger.set(t.id, t)
+    this.cache = next
+    return next
+  }
+
+  async exportAll(): Promise<unknown> {
+    const world = await this.load([])
+    const [logs, rescues, transactions] = await Promise.all([
+      this.fetchLogs(),
+      this.fetchAll<RescueRequest>('rescue_requests', ['created_at', 'id']),
+      this.fetchAll<SkipTransaction>('skip_transactions', ['id'], (q) => q.eq('user_id', this.userId)),
+    ])
+    return { ...world, logs, rescues, transactions, months: null }
   }
 
   subscribe(onChange: () => void) {
@@ -90,7 +197,7 @@ export class SupabaseBackend implements Backend {
       timer = setTimeout(onChange, 250)
     }
     const channel = this.client.channel('harder-everyday-sync')
-    for (const table of ['daily_logs', 'profiles', 'monthly_wallets', 'rescue_requests', 'groups', 'group_members']) {
+    for (const table of ['daily_logs', 'profiles', 'monthly_wallets', 'rescue_requests', 'groups', 'group_members', 'group_players']) {
       channel.on('postgres_changes', { event: '*', schema: 'public', table }, bump)
     }
     channel.subscribe()
@@ -110,7 +217,8 @@ export class SupabaseBackend implements Backend {
 
   async logWorkout(input: LogWorkoutInput): Promise<ActionResult> {
     const v = input.values
-    const res = await this.rpc<{ status: E.LogStatus; special_bonus: number }>('log_workout', {
+    const res = await this.rpc<{ status: E.LogStatus; special_bonus: number; also?: { group_id: string }[] }>('log_workout', {
+      p_group_id: input.groupId,
       p_date: input.date,
       p_pullups: v.pullups,
       p_pushups: v.pushups,
@@ -122,26 +230,31 @@ export class SupabaseBackend implements Backend {
       p_video_posted: input.videoPosted ?? null,
       p_note: input.note ?? null,
       p_mark_finished: input.markFinished,
+      p_also_group_ids: input.alsoGroupIds ?? null,
     })
-    return { status: res?.status, specialBonus: Number(res?.special_bonus ?? 0) }
+    return { status: res?.status, specialBonus: Number(res?.special_bonus ?? 0), also: (res?.also ?? []).map((x) => x.group_id) }
   }
 
-  async spendSkip(date: E.ISODate): Promise<ActionResult> {
-    const res = await this.rpc<{ cost: number }>('use_skip', { p_date: date })
+  async copyWorkout(date: E.ISODate, fromGroupId: string, toGroupId: string) {
+    await this.rpc('copy_workout', { p_date: date, p_from_group_id: fromGroupId, p_to_group_id: toGroupId })
+  }
+
+  async spendSkip(groupId: string, date: E.ISODate): Promise<ActionResult> {
+    const res = await this.rpc<{ cost: number }>('use_skip', { p_group_id: groupId, p_date: date })
     const cost = res?.cost ?? 1
     return { status: 'SKIPPED', message: `Rest day! −${cost} skip${cost > 1 ? 's' : ''}` }
   }
 
-  async setSkipPlanned(date: E.ISODate, planned: boolean) {
-    await this.rpc('set_skip_planned', { p_date: date, p_planned: planned })
+  async setSkipPlanned(groupId: string, date: E.ISODate, planned: boolean) {
+    await this.rpc('set_skip_planned', { p_group_id: groupId, p_date: date, p_planned: planned })
   }
 
-  async setVideoPosted(date: E.ISODate, posted: boolean) {
-    await this.rpc('set_video_posted', { p_date: date, p_posted: posted })
+  async setVideoPosted(groupId: string, date: E.ISODate, posted: boolean) {
+    await this.rpc('set_video_posted', { p_group_id: groupId, p_date: date, p_posted: posted })
   }
 
-  async setMissedVideoReason(date: E.ISODate, reason: string) {
-    await this.rpc('set_missed_video_reason', { p_date: date, p_reason: reason })
+  async setMissedVideoReason(groupId: string, date: E.ISODate, reason: string) {
+    await this.rpc('set_missed_video_reason', { p_group_id: groupId, p_date: date, p_reason: reason })
   }
 
   async requestRescue(targetUserId: string, date: E.ISODate, groupId: string) {
@@ -182,8 +295,8 @@ export class SupabaseBackend implements Backend {
     })
   }
 
-  async adminSetStatus(userId: string, status: E.MemberStatus) {
-    await this.rpc('admin_set_member_status', { p_user_id: userId, p_status: status })
+  async adminSetStatus(groupId: string, userId: string, status: E.MemberStatus) {
+    await this.rpc('admin_set_member_status', { p_group_id: groupId, p_user_id: userId, p_status: status })
   }
 
   async createGroup(name: string, emoji: string) {

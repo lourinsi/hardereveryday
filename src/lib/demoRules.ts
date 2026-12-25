@@ -9,22 +9,25 @@ import { newLog } from './selectors'
 import {
   BackendError,
   type ActionResult,
+  MAX_GROUPS,
+  type Account,
   type DailyLog,
   type Group,
   type GroupMember,
+  type GroupPlayer,
   type LogWorkoutInput,
   type MonthlyWallet,
-  type Profile,
   type RescueRequest,
   type SkipTransaction,
 } from './types'
 
 export interface DemoDB {
-  /** 4 = strength scored in thirds of a point (squat 1/3 pt); 3 was halves (squat 0.5 pt). */
-  version: 4
-  profiles: Profile[]
+  /** 5 = every group is its own game; up to 4, skips and workouts were shared by all your groups. */
+  version: 5
+  accounts: Account[]
   groups: Group[]
   groupMembers: GroupMember[]
+  players: GroupPlayer[]
   wallets: MonthlyWallet[]
   logs: DailyLog[]
   rescues: RescueRequest[]
@@ -61,18 +64,25 @@ const isClosedOut = (s: E.LogStatus) => s === 'SKIPPED' || s === 'SAVED' || s ==
 // Row helpers
 // ---------------------------------------------------------------------------
 
-export function profileOf(db: DemoDB, id: string): Profile {
-  const p = db.profiles.find((x) => x.id === id)
+export function accountOf(db: DemoDB, id: string): Account {
+  const p = db.accounts.find((x) => x.id === id)
   if (!p) throw new BackendError('Member not found')
   return p
 }
 
-function assertActive(p: Profile) {
-  if (p.status !== 'ACTIVE') throw new BackendError(`${p.display_name} is eliminated (owes libre food 🍕)`)
+/** Someone's game in a group they are in now. */
+export function playerOf(db: DemoDB, groupId: string, userId: string): GroupPlayer {
+  const p = db.players.find((x) => x.group_id === groupId && x.user_id === userId)
+  if (!p || !inGroup(db, groupId, userId)) throw new BackendError('You are not in this group')
+  return p
 }
 
-export function findLog(db: DemoDB, userId: string, date: E.ISODate): DailyLog | undefined {
-  return db.logs.find((l) => l.user_id === userId && l.log_date === date)
+function assertActive(db: DemoDB, p: GroupPlayer) {
+  if (p.status !== 'ACTIVE') throw new BackendError(`${accountOf(db, p.user_id).display_name} is eliminated (owes libre food 🍕)`)
+}
+
+export function findLog(db: DemoDB, groupId: string, userId: string, date: E.ISODate): DailyLog | undefined {
+  return db.logs.find((l) => l.group_id === groupId && l.user_id === userId && l.log_date === date)
 }
 
 /** Mirrors the he_daily_logs_defaults trigger: targets always follow (date, mode). */
@@ -83,10 +93,10 @@ function applyTargets(log: DailyLog, mission: E.Mission) {
   log.target_tenths = mission.family === 'CARDIO_CORE' ? mission.target : 0
 }
 
-export function getOrCreateLog(db: DemoDB, userId: string, date: E.ISODate): DailyLog {
-  const found = findLog(db, userId, date)
+export function getOrCreateLog(db: DemoDB, groupId: string, userId: string, date: E.ISODate): DailyLog {
+  const found = findLog(db, groupId, userId, date)
   if (found) return found
-  const log = newLog(userId, date)
+  const log = newLog(groupId, userId, date)
   db.logs.push(log)
   return log
 }
@@ -105,14 +115,15 @@ export function logValues(log: DailyLog): E.WorkoutValues {
 export const logMission = (log: DailyLog) => E.missionForValues(log.log_date, log.mode, logValues(log))
 export const logUnits = (log: DailyLog) => E.missionUnits(logMission(log), logValues(log))
 
-function walletOf(db: DemoDB, userId: string, ym: string): MonthlyWallet {
-  const w = db.wallets.find((x) => x.user_id === userId && x.year_month === ym)
+function walletOf(db: DemoDB, groupId: string, userId: string, ym: string): MonthlyWallet {
+  const w = db.wallets.find((x) => x.group_id === groupId && x.user_id === userId && x.year_month === ym)
   if (!w) throw new BackendError(`No ${ym} wallet yet`)
   return w
 }
 
 export function addTx(
   db: DemoDB,
+  groupId: string,
   userId: string,
   date: E.ISODate | null,
   bucket: E.SkipBucket,
@@ -121,21 +132,20 @@ export function addTx(
   refId: string | null = null,
 ) {
   if (delta === 0) return
-  db.transactions.push({ id: db.nextTxId++, user_id: userId, log_date: date, bucket, delta, reason, ref_id: refId, created_at: nowIso() })
+  db.transactions.push({ id: db.nextTxId++, group_id: groupId, user_id: userId, log_date: date, bucket, delta, reason, ref_id: refId, created_at: nowIso() })
 }
 
-const hasTx = (db: DemoDB, userId: string, reason: string, date?: E.ISODate) =>
-  db.transactions.some((t) => t.user_id === userId && t.reason === reason && (date === undefined || t.log_date === date))
+const hasTx = (db: DemoDB, groupId: string, userId: string, reason: string, date?: E.ISODate) =>
+  db.transactions.some((t) => t.group_id === groupId && t.user_id === userId && t.reason === reason && (date === undefined || t.log_date === date))
 
-/** Sum of carry shares a savior has claimed in still-OPEN rescues that day. */
-export function reservedUnits(db: DemoDB, userId: string, date: E.ISODate, excludeId?: string): number {
+/** Sum of carry shares a savior has claimed in this group's still-OPEN rescues that day. */
+export function reservedUnits(db: DemoDB, groupId: string, userId: string, date: E.ISODate, excludeId?: string): number {
   return db.rescues
-    .filter((r) => r.request_date === date && r.status === 'OPEN' && r.id !== excludeId)
+    .filter((r) => r.group_id === groupId && r.request_date === date && r.status === 'OPEN' && r.id !== excludeId)
     .reduce((sum, r) => sum + (r.savior_1_id === userId ? r.savior_1_share_units : 0) + (r.savior_2_id === userId ? r.savior_2_share_units : 0), 0)
 }
 
-function eliminate(db: DemoDB, userId: string, date: E.ISODate, reason: string) {
-  const p = profileOf(db, userId)
+function eliminate(p: GroupPlayer, date: E.ISODate, reason: string) {
   if (p.status === 'ELIMINATED') return
   p.status = 'ELIMINATED'
   p.eliminated_date = date
@@ -146,79 +156,82 @@ function eliminate(db: DemoDB, userId: string, date: E.ISODate, reason: string) 
 // RPC mirrors
 // ---------------------------------------------------------------------------
 
-/** ensure_wallets_for_month — backfills every month Jan..ym for ACTIVE members (4 expiring + 1 reserved). */
+/** ensure_wallets_for_month — backfills every month Jan..ym for ACTIVE players in every group (4 expiring + 1 reserved). */
 export function ensureWalletsThrough(db: DemoDB, ym: string) {
   if (!/^2027-(0[1-9]|1[0-2])$/.test(ym)) throw new BackendError(`Bad month ${ym}`)
   const target = Number(ym.slice(5, 7))
   for (let m = 1; m <= target; m++) {
     const month = `2027-${String(m).padStart(2, '0')}`
     const first = `${month}-01`
-    for (const p of db.profiles) {
-      if (p.status !== 'ACTIVE') continue
-      let w = db.wallets.find((x) => x.user_id === p.id && x.year_month === month)
+    for (const p of db.players) {
+      if (p.status !== 'ACTIVE' || p.joined_at.slice(0, 7) > month || !inPlay(db, p.group_id, p.user_id)) continue
+      const { group_id, user_id } = p
+      let w = db.wallets.find((x) => x.group_id === group_id && x.user_id === user_id && x.year_month === month)
       if (!w) {
-        w = { user_id: p.id, year_month: month, expiring_skips_left: E.EXPIRING_SKIPS_PER_MONTH, banked_granted: false, created_at: nowIso() }
+        w = { group_id, user_id, year_month: month, expiring_skips_left: E.EXPIRING_SKIPS_PER_MONTH, banked_granted: false, created_at: nowIso() }
         db.wallets.push(w)
-        addTx(db, p.id, first, 'EXPIRING', E.EXPIRING_SKIPS_PER_MONTH, 'MONTHLY_EXPIRING')
+        addTx(db, group_id, user_id, first, 'EXPIRING', E.EXPIRING_SKIPS_PER_MONTH, 'MONTHLY_EXPIRING')
       }
       if (!w.banked_granted) {
         w.banked_granted = true
         p.banked_skips += E.BANKED_SKIPS_PER_MONTH
-        addTx(db, p.id, first, 'BANKED', E.BANKED_SKIPS_PER_MONTH, 'MONTHLY_BANKED')
+        addTx(db, group_id, user_id, first, 'BANKED', E.BANKED_SKIPS_PER_MONTH, 'MONTHLY_BANKED')
       }
     }
   }
   // Retired by default (ENABLE_SEPT_GIFT). Idempotent through the append-only ledger.
   if (E.ENABLE_SEPT_GIFT && target >= 9) {
-    for (const p of db.profiles) {
-      if (p.status !== 'ACTIVE' || hasTx(db, p.id, 'SEPT_MIDWAY_GIFT')) continue
+    for (const p of db.players) {
+      if (p.status !== 'ACTIVE' || !inPlay(db, p.group_id, p.user_id) || hasTx(db, p.group_id, p.user_id, 'SEPT_MIDWAY_GIFT')) continue
       p.banked_skips += E.SEPT_GIFT_SKIPS
-      addTx(db, p.id, E.SEPT_GIFT_DATE, 'BANKED', E.SEPT_GIFT_SKIPS, 'SEPT_MIDWAY_GIFT')
+      addTx(db, p.group_id, p.user_id, E.SEPT_GIFT_DATE, 'BANKED', E.SEPT_GIFT_SKIPS, 'SEPT_MIDWAY_GIFT')
     }
   }
 }
 
-export function walletState(db: DemoDB, userId: string, date: E.ISODate): E.WalletState {
-  const w = db.wallets.find((x) => x.user_id === userId && x.year_month === E.yearMonthOf(date))
-  return { expiringLeft: w?.expiring_skips_left ?? 0, banked: profileOf(db, userId).banked_skips }
+export function walletState(db: DemoDB, groupId: string, userId: string, date: E.ISODate): E.WalletState {
+  const w = db.wallets.find((x) => x.group_id === groupId && x.user_id === userId && x.year_month === E.yearMonthOf(date))
+  return { expiringLeft: w?.expiring_skips_left ?? 0, banked: playerOf(db, groupId, userId).banked_skips }
 }
 
 /**
  * Mark a log finished. Only a Special Event pays a bonus — finishing a Regular
  * day earns nothing extra (the other way to earn skips is Save a Friend):
- *  SPECIAL_EVENT → SPECIAL_CLEARED, +3 reserved (once per member & day)
+ *  SPECIAL_EVENT → SPECIAL_CLEARED, +3 reserved (once per player & day)
  *  REGULAR       → CLEARED
  */
-function finishLog(db: DemoDB, userId: string, log: DailyLog, mission: E.Mission): ActionResult {
+function finishLog(db: DemoDB, log: DailyLog, mission: E.Mission): ActionResult {
+  const { group_id: groupId, user_id: userId } = log
   log.finished_at ??= nowIso()
   if (mission.mode !== 'SPECIAL_EVENT') {
     log.status = 'CLEARED'
     return { status: log.status }
   }
   log.status = 'SPECIAL_CLEARED'
-  if (hasTx(db, userId, 'SPECIAL_EVENT_BONUS', log.log_date)) return { status: log.status, specialBonus: 0 }
-  profileOf(db, userId).banked_skips += E.SPECIAL_EVENT_BONUS
-  addTx(db, userId, log.log_date, 'BANKED', E.SPECIAL_EVENT_BONUS, 'SPECIAL_EVENT_BONUS')
+  if (hasTx(db, groupId, userId, 'SPECIAL_EVENT_BONUS', log.log_date)) return { status: log.status, specialBonus: 0 }
+  playerOf(db, groupId, userId).banked_skips += E.SPECIAL_EVENT_BONUS
+  addTx(db, groupId, userId, log.log_date, 'BANKED', E.SPECIAL_EVENT_BONUS, 'SPECIAL_EVENT_BONUS')
   return { status: log.status, specialBonus: E.SPECIAL_EVENT_BONUS }
 }
 
-/** log_workout(p_date, …, p_jumps, p_is_special_event, …, p_mark_finished) */
+/** log_workout(p_group_id, p_date, …, p_jumps, p_is_special_event, …, p_mark_finished, p_also_group_ids) */
 export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): ActionResult {
-  const p = profileOf(db, userId)
-  assertActive(p)
+  const { groupId } = input
+  const p = playerOf(db, groupId, userId)
+  assertActive(db, p)
   const info = E.getDayInfo(input.date)
   const mode: E.DayMode = input.mode === 'SPECIAL_EVENT' ? 'SPECIAL_EVENT' : 'REGULAR'
   if (mode === 'SPECIAL_EVENT' && !info.isSpecialEvent) {
     throw new BackendError('Special Event is only on Days 100, 200 and 300')
   }
   ensureWalletsThrough(db, E.yearMonthOf(input.date))
-  const log = getOrCreateLog(db, userId, input.date)
+  const log = getOrCreateLog(db, groupId, userId, input.date)
   if (isClosedOut(log.status)) throw new BackendError(`This day is already ${STATUS_WORDS[log.status]}`)
   if (E.isWorkoutDone(log.status) && log.mode !== mode) {
     throw new BackendError(`You already finished today's ${log.mode === 'SPECIAL_EVENT' ? 'Special Event' : 'Regular workout'} — that choice is locked`)
   }
   if (input.markFinished && log.skip_planned) throw new BackendError('Untick your scheduled skip before finishing this workout')
-  const reserved = reservedUnits(db, userId, input.date)
+  const reserved = reservedUnits(db, groupId, userId, input.date)
   if (mode === 'SPECIAL_EVENT' && (log.rescue_carry_units > 0 || reserved > 0)) {
     throw new BackendError("You're carrying a friend today — rescues use the Regular workout, so the Special Event is off")
   }
@@ -245,19 +258,40 @@ export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): 
   log.jumps = v.jumps
   if (input.videoPosted !== undefined) log.video_posted = input.videoPosted
   if (input.note !== undefined) log.note = input.note?.trim() ? input.note.trim().slice(0, 280) : null
-  const result = finishing ? finishLog(db, userId, log, mission) : { status: log.status }
   log.updated_at = nowIso()
-  return result
+  if (!finishing) return { status: log.status }
+  const result = finishLog(db, log, mission)
+  const others = [...new Set(input.alsoGroupIds ?? [])].filter((to) => copyWorkout(db, userId, input.date, groupId, to))
+  return { ...result, also: others }
 }
 
-/** use_skip(p_date) — 3 skips on boss days, 1 on Days 100/200/300 and normal days; expiring burns first. */
-export function spendSkip(db: DemoDB, userId: string, date: E.ISODate, auto = false): ActionResult {
-  const p = profileOf(db, userId)
-  assertActive(p)
+/**
+ * he_copy_workout — count a finished workout in another of the same person's groups. Only an
+ * unsettled day is filled in; its video check-in stays unticked, since each group has its own chat.
+ */
+export function copyWorkout(db: DemoDB, userId: string, date: E.ISODate, from: string, to: string): boolean {
+  if (from === to || !inGroup(db, to, userId) || playerOf(db, to, userId).status !== 'ACTIVE') return false
+  const src = findLog(db, from, userId, date)
+  if (!src || !E.isWorkoutDone(src.status)) return false
+  const dst = getOrCreateLog(db, to, userId, date)
+  if (dst.status !== 'PENDING') return false
+  if (src.mode === 'SPECIAL_EVENT' && reservedUnits(db, to, userId, date) > 0) return false
+  const mission = logMission(src)
+  applyTargets(dst, mission)
+  const { pushups, pullups, squats, distance_km, plank_seconds, jumps } = src
+  Object.assign(dst, { pushups, pullups, squats, distance_km, plank_seconds, jumps, skip_planned: false, updated_at: nowIso() })
+  finishLog(db, dst, mission)
+  return true
+}
+
+/** use_skip(p_group_id, p_date) — 3 skips on boss days, 1 on Days 100/200/300 and normal days; expiring burns first. */
+export function spendSkip(db: DemoDB, groupId: string, userId: string, date: E.ISODate, auto = false): ActionResult {
+  const p = playerOf(db, groupId, userId)
+  assertActive(db, p)
   ensureWalletsThrough(db, E.yearMonthOf(date))
-  const log = getOrCreateLog(db, userId, date)
+  const log = getOrCreateLog(db, groupId, userId, date)
   if (log.status !== 'PENDING') throw new BackendError(`This day is already ${STATUS_WORDS[log.status]}`)
-  const w = walletOf(db, userId, E.yearMonthOf(date))
+  const w = walletOf(db, groupId, userId, E.yearMonthOf(date))
   const cost = E.skipCostOf(date)
   const boss = cost === E.BOSS_SKIP_COST
   const plan = E.planSkipSpend(cost, { expiringLeft: w.expiring_skips_left, banked: p.banked_skips })
@@ -273,35 +307,35 @@ export function spendSkip(db: DemoDB, userId: string, date: E.ISODate, auto = fa
   log.updated_at = nowIso()
   if (auto) log.note = 'Auto-skip at midnight'
   const reason = (boss ? 'SKIP_BOSS_DAY' : 'SKIP_DAY') + (auto ? '_AUTO' : '')
-  addTx(db, userId, date, 'EXPIRING', -plan.fromExpiring, reason)
-  addTx(db, userId, date, 'BANKED', -plan.fromBanked, reason)
+  addTx(db, groupId, userId, date, 'EXPIRING', -plan.fromExpiring, reason)
+  addTx(db, groupId, userId, date, 'BANKED', -plan.fromBanked, reason)
   for (const r of db.rescues) {
-    if (r.target_user_id === userId && r.request_date === date && r.status === 'OPEN') r.status = 'CANCELLED'
+    if (r.group_id === groupId && r.target_user_id === userId && r.request_date === date && r.status === 'OPEN') r.status = 'CANCELLED'
   }
   return { status: 'SKIPPED', message: `Rest day! −${cost} skip${cost > 1 ? 's' : ''}` }
 }
 
-export function setSkipPlanned(db: DemoDB, userId: string, date: E.ISODate, planned: boolean) {
-  assertActive(profileOf(db, userId))
-  const log = getOrCreateLog(db, userId, date)
+export function setSkipPlanned(db: DemoDB, groupId: string, userId: string, date: E.ISODate, planned: boolean) {
+  assertActive(db, playerOf(db, groupId, userId))
+  const log = getOrCreateLog(db, groupId, userId, date)
   if (log.status !== 'PENDING') throw new BackendError(`This day is already ${STATUS_WORDS[log.status]}`)
   log.skip_planned = planned
   log.updated_at = nowIso()
 }
 
-export function setVideoPosted(db: DemoDB, userId: string, date: E.ISODate, posted: boolean) {
-  assertActive(profileOf(db, userId))
-  const log = getOrCreateLog(db, userId, date)
+export function setVideoPosted(db: DemoDB, groupId: string, userId: string, date: E.ISODate, posted: boolean) {
+  assertActive(db, playerOf(db, groupId, userId))
+  const log = getOrCreateLog(db, groupId, userId, date)
   if (log.status === 'MISSED') throw new BackendError('This day was missed')
   log.video_posted = posted
   log.updated_at = nowIso()
 }
 
-export function setMissedVideoReason(db: DemoDB, userId: string, date: E.ISODate, reason: string, today: E.ISODate) {
+export function setMissedVideoReason(db: DemoDB, groupId: string, userId: string, date: E.ISODate, reason: string, today: E.ISODate) {
   const text = reason.trim()
   if (!text) throw new BackendError('Write a short reason')
   if (today < date || today > E.videoReasonDeadline(date)) throw new BackendError('Too late to explain this video')
-  const log = getOrCreateLog(db, userId, date)
+  const log = getOrCreateLog(db, groupId, userId, date)
   log.missed_video_reason = text.slice(0, 280)
   log.updated_at = nowIso()
 }
@@ -317,6 +351,36 @@ export const inGroup = (db: DemoDB, groupId: string, userId: string) =>
 export const sharesGroup = (db: DemoDB, a: string, b: string) =>
   a === b || db.groupMembers.some((m) => m.user_id === a && inGroup(db, m.group_id, b))
 
+const isPersonal = (db: DemoDB, groupId: string) => db.groups.some((g) => g.id === groupId && g.personal_of !== null)
+
+const groupCount = (db: DemoDB, userId: string) =>
+  db.groupMembers.filter((m) => m.user_id === userId && !isPersonal(db, m.group_id)).length
+
+/** he_in_play: current members play; "Just me" rests while its owner is in a friend group. */
+export const inPlay = (db: DemoDB, groupId: string, userId: string) =>
+  inGroup(db, groupId, userId) && (!isPersonal(db, groupId) || groupCount(db, userId) === 0)
+
+/** A membership plus its game, unless they played here before: then that one goes on. */
+function addMember(db: DemoDB, groupId: string, userId: string, role: GroupMember['role'], today: E.ISODate) {
+  db.groupMembers.push({ group_id: groupId, user_id: userId, role, joined_at: nowIso() })
+  if (db.players.some((p) => p.group_id === groupId && p.user_id === userId)) return
+  db.players.push(newPlayer(groupId, userId, `${today}T00:00:00.000Z`))
+}
+
+export const newPlayer = (group_id: string, user_id: string, joined_at: string): GroupPlayer => ({
+  group_id,
+  user_id,
+  status: 'ACTIVE',
+  eliminated_date: null,
+  eliminated_reason: null,
+  banked_skips: 0,
+  joined_at,
+})
+
+function assertGroupSlot(db: DemoDB, userId: string) {
+  if (groupCount(db, userId) >= MAX_GROUPS) throw new BackendError(`You can be in up to ${MAX_GROUPS} groups. Leave one first.`)
+}
+
 function groupOf(db: DemoDB, id: string): Group {
   const g = db.groups.find((x) => x.id === id)
   if (!g) throw new BackendError('You are not in this group')
@@ -330,7 +394,7 @@ function groupName(raw: string): string {
 }
 
 function ownedGroup(db: DemoDB, callerId: string, groupId: string): Group {
-  if (!db.groupMembers.some((m) => m.group_id === groupId && m.user_id === callerId && m.role === 'owner')) {
+  if (isPersonal(db, groupId) || !db.groupMembers.some((m) => m.group_id === groupId && m.user_id === callerId && m.role === 'owner')) {
     throw new BackendError('Only the group owner can do that')
   }
   return groupOf(db, groupId)
@@ -343,25 +407,30 @@ function freshInviteCode(db: DemoDB): string {
   }
 }
 
-export function createGroup(db: DemoDB, callerId: string, name: string, emoji: string): Group {
+export function createGroup(db: DemoDB, callerId: string, name: string, emoji: string, today: E.ISODate): Group {
+  const cleanName = groupName(name)
+  assertGroupSlot(db, callerId)
   const g: Group = {
     id: uuid(),
-    name: groupName(name),
+    name: cleanName,
     emoji: emoji.trim() || '🏆',
     invite_code: freshInviteCode(db),
     created_by: callerId,
     created_at: nowIso(),
+    personal_of: null,
   }
   db.groups.push(g)
-  db.groupMembers.push({ group_id: g.id, user_id: callerId, role: 'owner', joined_at: nowIso() })
+  addMember(db, g.id, callerId, 'owner', today)
   return g
 }
 
-export function joinGroupByCode(db: DemoDB, callerId: string, rawCode: string): Group {
+export function joinGroupByCode(db: DemoDB, callerId: string, rawCode: string, today: E.ISODate): Group {
   const code = normalizeInviteCode(rawCode)
   const g = db.groups.find((x) => x.invite_code === code)
   if (!g) throw new BackendError('No group found for that invite code')
-  if (!inGroup(db, g.id, callerId)) db.groupMembers.push({ group_id: g.id, user_id: callerId, role: 'member', joined_at: nowIso() })
+  if (inGroup(db, g.id, callerId)) return g
+  assertGroupSlot(db, callerId)
+  addMember(db, g.id, callerId, 'member', today)
   return g
 }
 
@@ -375,14 +444,19 @@ function removeMembership(db: DemoDB, groupId: string, userId: string) {
   db.groupMembers = db.groupMembers.filter((m) => !(m.group_id === groupId && m.user_id === userId))
 }
 
-/** leave_group — the last owner hands over to the earliest-joined member; the last one out deletes the group. */
+/** leave_group — the last owner hands over to the earliest-joined member; the last one out deletes the group and everything in it. */
 export function leaveGroup(db: DemoDB, callerId: string, groupId: string) {
-  if (!inGroup(db, groupId, callerId)) throw new BackendError('You are not in this group')
+  if (!inGroup(db, groupId, callerId) || isPersonal(db, groupId)) throw new BackendError('You are not in this group')
   removeMembership(db, groupId, callerId)
   const left = db.groupMembers.filter((m) => m.group_id === groupId)
   if (left.length === 0) {
+    const elsewhere = (x: { group_id: string }) => x.group_id !== groupId
     db.groups = db.groups.filter((g) => g.id !== groupId)
-    for (const r of db.rescues) if (r.group_id === groupId) r.group_id = null
+    db.players = db.players.filter(elsewhere)
+    db.wallets = db.wallets.filter(elsewhere)
+    db.logs = db.logs.filter(elsewhere)
+    db.rescues = db.rescues.filter(elsewhere)
+    db.transactions = db.transactions.filter(elsewhere)
   } else if (!left.some((m) => m.role === 'owner')) {
     left.reduce((a, b) => (b.joined_at < a.joined_at ? b : a)).role = 'owner'
   }
@@ -410,10 +484,7 @@ export function removeGroupMember(db: DemoDB, callerId: string, groupId: string,
 
 /** he_require_rescue_mates — savior and target must both be in the rescue's group. */
 function assertRescueMates(db: DemoDB, r: RescueRequest, saviorId: string) {
-  const ok = r.group_id
-    ? inGroup(db, r.group_id, saviorId) && inGroup(db, r.group_id, r.target_user_id)
-    : sharesGroup(db, saviorId, r.target_user_id)
-  if (!ok) throw new BackendError("You can only save a friend from this rescue's group")
+  if (!inGroup(db, r.group_id, saviorId) || !inGroup(db, r.group_id, r.target_user_id)) throw new BackendError("You can only save a friend from this rescue's group")
 }
 
 // ---------------------------------------------------------------------------
@@ -428,27 +499,24 @@ function rescueOf(db: DemoDB, id: string): RescueRequest {
 
 /**
  * request_rescue(p_target_user_id, p_date, p_group_id) — only when the target can't afford today's
- * skip. One live rescue a day across all groups: an unclaimed SOS moves to the group asking for it.
+ * skip there. One live rescue a day in each group; asking again returns the same one.
  */
 export function requestRescue(db: DemoDB, callerId: string, targetId: string, date: E.ISODate, groupId: string): string {
-  assertActive(profileOf(db, callerId))
-  if (!inGroup(db, groupId, callerId)) throw new BackendError('You are not in this group')
+  if (isPersonal(db, groupId)) throw new BackendError('Pick a group to post this SOS in')
+  assertActive(db, playerOf(db, groupId, callerId))
   if (!inGroup(db, groupId, targetId)) throw new BackendError('That friend is not in this group')
-  const target = profileOf(db, targetId)
-  assertActive(target)
+  assertActive(db, playerOf(db, groupId, targetId))
   if (!E.unlocksActive(date)) throw new BackendError('Save a Friend unlocks May 1, 2027')
   ensureWalletsThrough(db, E.yearMonthOf(date))
-  const existing = db.rescues.find((r) => r.target_user_id === targetId && r.request_date === date && r.status !== 'CANCELLED')
-  if (existing) {
-    const unclaimed = existing.status === 'OPEN' && !existing.savior_1_id && !existing.savior_2_id
-    if (existing.group_id !== groupId && !unclaimed) throw new BackendError(`${target.display_name} already has a rescue today`)
-    existing.group_id = groupId
-    return existing.id
-  }
-  const log = getOrCreateLog(db, targetId, date)
-  if (log.status !== 'PENDING') throw new BackendError(`${target.display_name}'s day is already ${STATUS_WORDS[log.status]}`)
-  if (E.canAffordSkip(date, walletState(db, targetId, date))) {
-    throw new BackendError(`${target.display_name} still has enough skips — no rescue needed`)
+  const existing = db.rescues.find(
+    (r) => r.group_id === groupId && r.target_user_id === targetId && r.request_date === date && r.status !== 'CANCELLED',
+  )
+  if (existing) return existing.id
+  const { display_name } = accountOf(db, targetId)
+  const log = getOrCreateLog(db, groupId, targetId, date)
+  if (log.status !== 'PENDING') throw new BackendError(`${display_name}'s day is already ${STATUS_WORDS[log.status]}`)
+  if (E.canAffordSkip(date, walletState(db, groupId, targetId, date))) {
+    throw new BackendError(`${display_name} still has enough skips — no rescue needed`)
   }
   const r: RescueRequest = {
     id: uuid(),
@@ -471,9 +539,9 @@ export function requestRescue(db: DemoDB, callerId: string, targetId: string, da
   return r.id
 }
 
-function assertCanCarry(db: DemoDB, saviorId: string, date: E.ISODate) {
-  const p = profileOf(db, saviorId)
-  const own = findLog(db, saviorId, date)
+function assertCanCarry(db: DemoDB, groupId: string, saviorId: string, date: E.ISODate) {
+  const p = accountOf(db, saviorId)
+  const own = findLog(db, groupId, saviorId, date)
   const you = p.id === 'me'
   if (own && isClosedOut(own.status)) {
     throw new BackendError(you ? 'You must do your own workout today to carry a friend' : `${p.display_name} didn't work out today`)
@@ -491,8 +559,8 @@ export function claimRescue(db: DemoDB, callerId: string, requestId: string, mod
   if (r.status !== 'OPEN') throw new BackendError('This rescue is closed')
   if (r.target_user_id === callerId) throw new BackendError("You can't carry yourself")
   assertRescueMates(db, r, callerId)
-  assertActive(profileOf(db, callerId))
-  assertCanCarry(db, callerId, r.request_date)
+  assertActive(db, playerOf(db, r.group_id, callerId))
+  assertCanCarry(db, r.group_id, callerId, r.request_date)
   const required = E.requiredUnitsFor(r.request_date)
   const [a, b] = E.coopShares(required)
   if (!r.savior_1_id || r.savior_1_id === callerId) {
@@ -538,16 +606,16 @@ export function cancelRescue(db: DemoDB, callerId: string, requestId: string) {
 }
 
 function commitCarry(db: DemoDB, saviorId: string, r: RescueRequest, share: number) {
-  const p = profileOf(db, saviorId)
-  assertActive(p)
+  const p = accountOf(db, saviorId)
   assertRescueMates(db, r, saviorId)
-  assertCanCarry(db, saviorId, r.request_date)
-  const log = getOrCreateLog(db, saviorId, r.request_date)
+  assertActive(db, playerOf(db, r.group_id, saviorId))
+  assertCanCarry(db, r.group_id, saviorId, r.request_date)
+  const log = getOrCreateLog(db, r.group_id, saviorId, r.request_date)
   const capacity = E.carryCapacity({
     units: logUnits(log),
     requiredUnits: E.requiredUnitsFor(r.request_date),
     carryUnits: log.rescue_carry_units,
-    reservedUnits: reservedUnits(db, saviorId, r.request_date, r.id),
+    reservedUnits: reservedUnits(db, r.group_id, saviorId, r.request_date, r.id),
   })
   if (capacity < share) {
     const who = p.id === 'me' ? 'You need' : `${p.display_name} needs`
@@ -559,7 +627,7 @@ function commitCarry(db: DemoDB, saviorId: string, r: RescueRequest, share: numb
 
 /** Saved players get SAVED on the Regular track — never the +3 Special Event bonus. */
 function markSaved(db: DemoDB, r: RescueRequest) {
-  const target = getOrCreateLog(db, r.target_user_id, r.request_date)
+  const target = getOrCreateLog(db, r.group_id, r.target_user_id, r.request_date)
   if (target.status !== 'PENDING') throw new BackendError('Target day is already settled')
   applyTargets(target, E.missionFor(r.request_date))
   target.status = 'SAVED'
@@ -591,8 +659,8 @@ export function completeRescueSolo(db: DemoDB, callerId: string, requestId: stri
   const log = commitCarry(db, r.savior_1_id, r, r.savior_1_share_units)
   markSaved(db, r)
   settleCarry(log, r.savior_1_share_units)
-  profileOf(db, r.savior_1_id).banked_skips += E.RESCUE_BONUS
-  addTx(db, r.savior_1_id, r.request_date, 'BANKED', E.RESCUE_BONUS, 'RESCUE_SOLO', r.id)
+  playerOf(db, r.group_id, r.savior_1_id).banked_skips += E.RESCUE_BONUS
+  addTx(db, r.group_id, r.savior_1_id, r.request_date, 'BANKED', E.RESCUE_BONUS, 'RESCUE_SOLO', r.id)
   r.skip_recipient_id = r.savior_1_id
   r.status = 'COMPLETED'
   r.completed_at = nowIso()
@@ -625,8 +693,10 @@ export function awardCoopSkip(db: DemoDB, callerId: string, requestId: string, r
   if (callerId !== r.target_user_id && !allowProxy) throw new BackendError('Only the saved friend picks')
   if (recipientId !== r.savior_1_id && recipientId !== r.savior_2_id) throw new BackendError('Pick one of the saviors')
   r.skip_recipient_id = recipientId
-  profileOf(db, recipientId).banked_skips += E.RESCUE_BONUS
-  addTx(db, recipientId, r.request_date, 'BANKED', E.RESCUE_BONUS, 'RESCUE_COOP', r.id)
+  // Even if they have left the group since: the load was carried.
+  const player = db.players.find((p) => p.group_id === r.group_id && p.user_id === recipientId)
+  if (player) player.banked_skips += E.RESCUE_BONUS
+  addTx(db, r.group_id, recipientId, r.request_date, 'BANKED', E.RESCUE_BONUS, 'RESCUE_COOP', r.id)
 }
 
 export function confirmThankYou(db: DemoDB, callerId: string, requestId: string, fb: boolean, ig: boolean, allowProxy = false) {
@@ -638,7 +708,7 @@ export function confirmThankYou(db: DemoDB, callerId: string, requestId: string,
 }
 
 /**
- * close_day — settle a past day for everyone:
+ * close_day — settle a past day for every player in every group ("Just me" never eliminates):
  *  planned skip (if affordable) → SKIPPED; saved progress that meets the target →
  *  finished exactly as tapping FINISHED (a Special Event still pays +3); else auto-skip if affordable,
  *  else MISSED → ELIMINATED. After the grace day: no video and no reason → ELIMINATED.
@@ -649,51 +719,51 @@ export function closeDay(db: DemoDB, date: E.ISODate, today: E.ISODate) {
   if (!c.statuses) {
     ensureWalletsThrough(db, E.yearMonthOf(date))
     for (const r of db.rescues) if (r.request_date === date && r.status === 'OPEN') r.status = 'CANCELLED'
-    for (const p of db.profiles) {
-      if (p.status !== 'ACTIVE') continue
-      const log = getOrCreateLog(db, p.id, date)
+    for (const p of db.players) {
+      const { group_id, user_id } = p
+      if (p.status !== 'ACTIVE' || p.joined_at.slice(0, 10) > date || !inPlay(db, group_id, user_id)) continue
+      const log = getOrCreateLog(db, group_id, user_id, date)
       if (log.status !== 'PENDING') continue
-      const affordable = E.canAffordSkip(date, walletState(db, p.id, date))
+      const affordable = E.canAffordSkip(date, walletState(db, group_id, user_id, date))
       if (log.skip_planned && affordable) {
-        spendSkip(db, p.id, date, true)
+        spendSkip(db, group_id, user_id, date, true)
         continue
       }
       const mission = logMission(log)
-      const units = logUnits(log)
-      if (units >= E.finishNeed(mission, log.rescue_carry_units)) {
-        finishLog(db, p.id, log, mission)
+      if (logUnits(log) >= E.finishNeed(mission, log.rescue_carry_units)) {
+        finishLog(db, log, mission)
         log.updated_at = nowIso()
       } else if (affordable) {
-        spendSkip(db, p.id, date, true)
+        spendSkip(db, group_id, user_id, date, true)
       } else {
         log.status = 'MISSED'
         log.updated_at = nowIso()
-        eliminate(db, p.id, date, `Missed ${E.formatShortDate(date)} with no skips left & no rescue — owes libre food 🍕`)
+        if (!isPersonal(db, group_id)) eliminate(p, date, `Missed ${E.formatShortDate(date)} with no skips left & no rescue — owes libre food 🍕`)
       }
     }
     c.statuses = true
   }
   if (!c.videos && today > E.videoReasonDeadline(date)) {
-    for (const p of db.profiles) {
-      if (p.status !== 'ACTIVE') continue
-      const log = findLog(db, p.id, date)
+    for (const p of db.players) {
+      if (p.status !== 'ACTIVE' || isPersonal(db, p.group_id) || !inGroup(db, p.group_id, p.user_id)) continue
+      const log = findLog(db, p.group_id, p.user_id, date)
       if (log && E.isSettledStatus(log.status) && !log.video_posted && !log.missed_video_reason?.trim()) {
-        eliminate(db, p.id, date, `No GC video or explanation for ${E.formatShortDate(date)} — owes libre food 🍕`)
+        eliminate(p, date, `No GC video or explanation for ${E.formatShortDate(date)} — owes libre food 🍕`)
       }
     }
     c.videos = true
   }
 }
 
-export function adminSetStatus(db: DemoDB, callerId: string, userId: string, status: E.MemberStatus, today: E.ISODate) {
-  if (profileOf(db, callerId).role !== 'admin') throw new BackendError('Admins only')
-  const p = profileOf(db, userId)
+export function adminSetStatus(db: DemoDB, callerId: string, groupId: string, userId: string, status: E.MemberStatus, today: E.ISODate) {
+  if (accountOf(db, callerId).role !== 'admin' || !inGroup(db, groupId, callerId)) ownedGroup(db, callerId, groupId)
+  const p = playerOf(db, groupId, userId)
   p.status = status
   if (status === 'ACTIVE') {
     p.eliminated_date = null
     p.eliminated_reason = null
   } else {
     p.eliminated_date = today
-    p.eliminated_reason = p.eliminated_reason ?? 'Set by admin'
+    p.eliminated_reason = p.eliminated_reason ?? 'Set by the group owner'
   }
 }

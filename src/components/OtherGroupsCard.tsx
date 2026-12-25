@@ -1,0 +1,101 @@
+import { ArrowRight } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { isWorkoutDone, type ISODate } from '../lib/harderEveryday'
+import { findLogIn, myDayIn, myLogIn, summaryOfLog } from '../lib/selectors'
+import type { Group } from '../lib/types'
+import { useApp } from '../state/appContext'
+import { ChunkyButton } from './ui'
+
+/**
+ * Today only: what my other group still needs from me, so a day finished here isn't forgotten there
+ * (and the other way around). Shows nothing while both are open or both are done.
+ */
+export function OtherGroupsCard({ date }: { date: ISODate }) {
+  const { otherGroups, isLive } = useApp()
+  if (!isLive(date)) return null
+  return otherGroups.map((g) => <OtherGroup key={g.id} group={g} date={date} />)
+}
+
+function OtherGroup({ group, date }: { group: Group; date: ISODate }) {
+  const { world, snapshot, me, activeGroup, backend, run, busy, celebrate, setActiveGroup } = useApp()
+  const here = snapshot.groupId
+  const hereLog = findLogIn(snapshot, me.id, date)
+  const hereDay = myDayIn(world, here, date)
+  const thereDay = myDayIn(world, group.id, date)
+  const there = `${group.emoji} ${group.name}`
+
+  const copy = (from: string, to: string, name: string) =>
+    void run(
+      () => backend.copyWorkout(date, from, to).then(() => true),
+      () => {
+        celebrate()
+        return `Counted in ${name} too — send your video there as well 📹`
+      },
+    )
+  const open = (
+    <ChunkyButton tone="white" size="sm" onClick={() => setActiveGroup(group.id)}>
+      Open {group.name} <ArrowRight className="size-4" />
+    </ChunkyButton>
+  )
+  const card = (title: string, text: string, actions: ReactNode) => (
+    <section aria-label={`Today in ${group.name}`} className="space-y-2.5 rounded-3xl border-2 border-violet-200 bg-violet-50 p-4">
+      <div>
+        <div className="font-display font-semibold text-violet-900">{title}</div>
+        <p className="text-sm font-bold text-violet-700">{text}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">{actions}</div>
+    </section>
+  )
+
+  // Not done here, but finished over there: bring it in.
+  const thereLog = myLogIn(world, group.id, date)
+  if ((hereDay === 'TODO' || hereDay === 'SKIP_PLANNED') && isWorkoutDone(thereLog?.status)) {
+    return card(
+      `You already worked out in ${there}`,
+      `${summaryOfLog(thereLog)}. ${hereDay === 'SKIP_PLANNED' ? 'Counting it here cancels the skip you scheduled, so you keep it.' : 'No need to do it twice.'}`,
+      <ChunkyButton tone="violet" size="sm" disabled={busy} onClick={() => copy(group.id, here, activeGroup?.name ?? 'this group')}>
+        Count it here too
+      </ChunkyButton>,
+    )
+  }
+
+  // The rest is a nudge for once this group's day is settled.
+  if (hereDay !== 'DONE' && hereDay !== 'VIDEO' && hereDay !== 'OUT') return null
+  if (thereDay === 'TODO') {
+    const worked = isWorkoutDone(hereLog?.status)
+    return card(
+      `${there} still needs today`,
+      worked
+        ? 'This workout only counts here so far.'
+        : hereDay === 'OUT'
+          ? 'You’re still in the game there.'
+          : 'Each group has its own day: a skip or rescue here doesn’t cover it.',
+      <>
+        {worked && (
+          <ChunkyButton tone="violet" size="sm" disabled={busy} onClick={() => copy(here, group.id, group.name)}>
+            Count it there too
+          </ChunkyButton>
+        )}
+        {open}
+      </>,
+    )
+  }
+  if (thereDay === 'VIDEO') {
+    return card(
+      `📹 ${there} needs your video too`,
+      'Your day there is done. Send the video to that group chat before midnight.',
+      <>
+        <ChunkyButton
+          tone="violet"
+          size="sm"
+          disabled={busy}
+          onClick={() => void run(() => backend.setVideoPosted(group.id, date, true), `Video check-in ✓ in ${group.name}`)}
+        >
+          Sent it there
+        </ChunkyButton>
+        {open}
+      </>,
+    )
+  }
+  return null
+}

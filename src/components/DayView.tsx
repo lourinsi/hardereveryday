@@ -13,14 +13,15 @@ import { DayBadges } from './Header'
 import { RescueBoard } from './RescueBoard'
 import { RescueSheet } from './RescueSheet'
 import { MonthSkipsChip } from './SkipBadges'
+import { OtherGroupsCard } from './OtherGroupsCard'
 import { ChunkyButton, Notice, Pill } from './ui'
 
 /** "Cleared ✅ · 12 push-ups · GC video ✓": what a day holds, at a glance. */
-function statusLine(log: DailyLog | undefined): string {
+function statusLine(log: DailyLog | undefined, hasChat: boolean): string {
   if (!log) return 'Nothing logged.'
   const summary = summaryOfLog(log)
   const work = summary ? ` · ${summary}` : ''
-  const video = !E.isSettledStatus(log.status)
+  const video = !hasChat || !E.isSettledStatus(log.status)
     ? ''
     : log.video_posted
       ? ' · GC video ✓'
@@ -45,9 +46,10 @@ function statusLine(log: DailyLog | undefined): string {
 
 /** Today (live) / Plan ahead / Past day for your own day, or a read-only label on a friend's. */
 function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Profile; liveBanner: boolean }) {
-  const { snapshot, me, today, previewDate, canLog, canPlan } = useApp()
+  const { snapshot, me, today, previewDate, canLog, canPlan, activeGroup } = useApp()
   const log = findLogIn(snapshot, person.id, date)
   const day = E.formatWeekdayDate(date)
+  const status = statusLine(log, !!activeGroup)
   if (person.id !== me.id) {
     const meta = BADGE_META[badgeFor(snapshot, person, date, today)]
     return (
@@ -61,7 +63,7 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
           </span>
         }
       >
-        Read-only: this is {person.display_name}&apos;s log, so nothing here can change it. {statusLine(log)}
+        Read-only: this is {person.display_name}&apos;s log, so nothing here can change it. {status}
       </Notice>
     )
   }
@@ -70,7 +72,7 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
   if (date < today) {
     return (
       <Notice tone="slate" icon={<span className="text-xl">📜</span>} title={`Past day · ${day}`}>
-        Read-only. {statusLine(log)}
+        Read-only. {status}
       </Notice>
     )
   }
@@ -78,7 +80,7 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
     if (!liveBanner) return null
     return (
       <Notice tone="mint" icon={<span className="text-xl">⏱️</span>} title={`Today · ${day} — this is live`}>
-        Log it, finish it and tick your GC video right here before midnight (Asia/Manila).
+        Log it{activeGroup ? ', finish it and tick your GC video' : ' and finish it'} right here before midnight (Asia/Manila).
       </Notice>
     )
   }
@@ -120,6 +122,26 @@ function FriendSaveAction({ person, date }: { person: Profile; date: E.ISODate }
   )
 }
 
+/** A month opened for the first time: its days arrive a moment later. */
+export function DayLoading() {
+  const { loadError, reload } = useApp()
+  if (!loadError) {
+    return (
+      <p role="status" className="card animate-pulse p-8 text-center font-display font-semibold text-ink-soft">
+        Loading this day…
+      </p>
+    )
+  }
+  return (
+    <Notice tone="sos" title="Couldn't load this month">
+      <p className="mb-2 break-words">{loadError}</p>
+      <ChunkyButton tone="white" size="sm" onClick={() => void reload()}>
+        Try again
+      </ChunkyButton>
+    </Notice>
+  )
+}
+
 /**
  * One day, full page, exactly as the Today tab lays it out: the mode banner, the mission card with
  * its star bar, the 3-checkbox auto-balancer and steppers, Finish / GC video / Save Partial Progress,
@@ -136,20 +158,22 @@ export function DayView({
   /** The Today tab's header already says "today": it hides the live banner. */
   liveBanner?: boolean
 }) {
-  const { snapshot, me, today } = useApp()
+  const { snapshot, me, today, activeGroup, isLoaded } = useApp()
   const person = snapshot.profiles.find((p) => p.id === selectedUserId) ?? me
   const isMe = person.id === me.id
   // On the day itself, a GC video you forgot yesterday still needs its reason.
   const yesterday = E.addDays(today, -1)
-  const yLog = isMe && dateStr === today && E.isInChallenge(yesterday) ? findLogIn(snapshot, me.id, yesterday) : undefined
+  const yLog = activeGroup && isMe && dateStr === today && E.isInChallenge(yesterday) ? findLogIn(snapshot, me.id, yesterday) : undefined
   const yNeedsReason =
     !!yLog && E.videoNeedsReason({ date: yesterday, today, status: yLog.status, videoPosted: yLog.video_posted, reason: yLog.missed_video_reason })
 
+  if (!isLoaded(dateStr)) return <DayLoading />
   return (
     <div className="space-y-6">
       <ModeBanner date={dateStr} person={person} liveBanner={liveBanner} />
       {!isMe && <FriendSaveAction person={person} date={dateStr} />}
       {yNeedsReason && yLog && <VideoReasonCard log={yLog} />}
+      {isMe && <OtherGroupsCard date={dateStr} />}
       <DayPlanner date={dateStr} userId={person.id} />
       <RescueBoard date={dateStr} involving={person.id} />
     </div>
@@ -212,7 +236,7 @@ export function CalendarDateView({ date }: { date: E.ISODate }) {
 
       {/* Keyed per day and person, so typed-in reasons and open sheets never leak into the next day. */}
       <div className="pt-2">
-        <DayView key={`${person.id}|${date}`} dateStr={date} selectedUserId={person.id} />
+        <DayView key={`${snapshot.groupId}|${person.id}|${date}`} dateStr={date} selectedUserId={person.id} />
       </div>
 
       <div className="flex flex-wrap justify-center gap-2 pt-2">

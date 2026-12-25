@@ -4,8 +4,8 @@ import { Toasts } from '../components/Toasts'
 import { Splash } from '../components/Splash'
 import type { DemoBackend } from '../lib/demoBackend'
 import * as E from '../lib/harderEveryday'
-import { membersOf, myGroups, scopeToGroup, withSkipEdits } from '../lib/selectors'
-import type { Backend, Snapshot } from '../lib/types'
+import { membersOf, myGroups, personalSpace, scopeToGroup, walletOf, withSkipEdits } from '../lib/selectors'
+import type { Backend, World } from '../lib/types'
 import {
   AppContext,
   PREVIEW_STORAGE_KEY,
@@ -23,23 +23,26 @@ import { ME_PARAM, historyState, parseRoute, routeHash, type Route, type RouteHi
 // Module-level state: only one provider is mounted at a time.
 let toastSeq = 0
 let loadSeq = 0
+let appliedSeq = 0
+/** Months the screen needs, for whichever reload comes next. */
+let neededMonths: readonly string[] = []
 let skipEditSeq = 0
-/** The last scheduled-skip write per day, so quick on/off taps reach the server in order. These never reject. */
-const skipWrites = new Map<E.ISODate, Promise<void>>()
+/** The last scheduled-skip write per group and day, so quick on/off taps reach the server in order. These never reject. */
+const skipWrites = new Map<string, Promise<void>>()
 
 /** A scheduled-skip change shown before the server has it. Dropped once load number `settledBy` (or later) arrives. */
 interface SkipEdit {
   id: number
+  groupId: string
   date: E.ISODate
   planned: boolean
   settledBy?: number
 }
 
 export function AppProvider({ backend, demo, children }: { backend: Backend; demo: DemoBackend | null; children: ReactNode }) {
-  const [loaded, setSnapshot] = useState<Snapshot | null>(null)
+  const [loaded, setLoaded] = useState<World | null>(null)
   const [skipEdits, setSkipEdits] = useState<SkipEdit[]>([])
-  const allSnapshot = useMemo(() => loaded && withSkipEdits(loaded, skipEdits), [loaded, skipEdits])
-  const savingSkips = useMemo(() => new Set(skipEdits.filter((x) => x.settledBy === undefined).map((x) => x.date)), [skipEdits])
+  const world = useMemo(() => loaded && withSkipEdits(loaded, skipEdits), [loaded, skipEdits])
   const [loadError, setLoadError] = useState<string | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [previewDate, setPreviewState] = useState<E.ISODate | null>(readStoredPreview)
@@ -59,10 +62,17 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   // The group on screen. A Calendar link names its own; otherwise it's the last one used on this device.
   const [groupPref, setGroupPref] = useState(() => parseRoute(window.location.hash).group ?? readStoredGroup(backend.mode))
   const [groupSheet, openGroupSheet] = useState<GroupSheetView | null>(null)
-  const groups = useMemo(() => (allSnapshot ? myGroups(allSnapshot) : []), [allSnapshot])
+  const groups = useMemo(() => (world ? myGroups(world) : []), [world])
   const activeGroup = groups.find((g) => g.id === groupPref) ?? groups[0] ?? null
   const activeGroupId = activeGroup?.id ?? null
-  const snapshot = useMemo(() => (allSnapshot ? scopeToGroup(allSnapshot, activeGroupId) : null), [allSnapshot, activeGroupId])
+  const otherGroups = useMemo(() => groups.filter((g) => g.id !== activeGroupId), [groups, activeGroupId])
+  /** The game on screen: a group's, or my "Just me" space while I'm in none. */
+  const spaceId = activeGroupId ?? (world && personalSpace(world)?.id) ?? null
+  const snapshot = useMemo(() => (world && spaceId ? scopeToGroup(world, spaceId) : null), [world, spaceId])
+  const savingSkips = useMemo(
+    () => new Set(skipEdits.filter((x) => x.settledBy === undefined && x.groupId === spaceId).map((x) => x.date)),
+    [skipEdits, spaceId],
+  )
   useEffect(() => {
     if (activeGroupId) storeGroup(backend.mode, activeGroupId)
   }, [backend, activeGroupId])
@@ -77,13 +87,26 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     return () => clearInterval(t)
   }, [])
 
-  // Only the newest load may apply, so a slow older response never overwrites fresher data.
+  // The months the screen needs: around the day and its last two weeks, and around the Calendar's month
+  // (with its neighbours, so paging through it doesn't wait).
+  const viewMonth = tab === 'calendar' ? (route.month ?? E.parseISODate(dateView ?? selectedDate).monthIndex) : null
+  const needed = useMemo(() => {
+    const days = [selectedDate, E.addDays(selectedDate, -13), today, E.addDays(today, -1), ...(dateView ? [dateView] : [])]
+    if (viewMonth !== null) days.push(...[-1, 0, 1].map((n) => E.toISODate(E.CHALLENGE_YEAR, Math.min(11, Math.max(0, viewMonth + n)), 1)))
+    return [...new Set(days.map((d) => E.yearMonthOf(E.clampToChallenge(d))))].sort()
+  }, [selectedDate, today, dateView, viewMonth])
+  useEffect(() => {
+    neededMonths = needed
+  }, [needed])
+
+  // Answers arrive in order; one that was overtaken anyway must not replace fresher data.
   const reload = useCallback(() => {
     const seq = ++loadSeq
-    return backend.load().then(
-      (snap) => {
-        if (seq !== loadSeq) return
-        setSnapshot(snap)
+    return backend.load(neededMonths).then(
+      (next) => {
+        if (seq < appliedSeq) return
+        appliedSeq = seq
+        setLoaded(next)
         setSkipEdits((list) => (list.length ? list.filter((x) => x.settledBy === undefined || seq < x.settledBy) : list))
         setLoadError(null)
       },
@@ -97,6 +120,12 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     void reload()
     return backend.subscribe(() => void reload())
   }, [backend, reload])
+
+  const isLoaded = useCallback((date: E.ISODate) => !loaded?.months || loaded.months.includes(E.yearMonthOf(date)), [loaded])
+  const missingMonths = loaded?.months ? needed.filter((m) => !loaded.months?.includes(m)).join() : ''
+  useEffect(() => {
+    if (missingMonths) void reload()
+  }, [missingMonths, reload])
 
   // When "today" changes (midnight or Preview Date), jump the view and sync rules.
   const [syncedToday, setSyncedToday] = useState(today)
@@ -120,6 +149,18 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       }
     })()
   }, [backend, demo, today, realToday, reload])
+
+  // A group I just created or joined (or "Just me", after leaving the last one) has no skips for this month yet.
+  const meId = loaded?.meId ?? null
+  const needsWallet =
+    !!snapshot &&
+    E.isInChallenge(today) &&
+    snapshot.profiles.some((p) => p.id === meId && p.status === 'ACTIVE') &&
+    !walletOf(snapshot, snapshot.meId, today).hasWallet
+  useEffect(() => {
+    if (!needsWallet) return
+    backend.ensureWallets(E.yearMonthOf(today)).then(reload, (err: unknown) => console.warn('Adding skips failed', err))
+  }, [needsWallet, spaceId, today, backend, reload])
 
   // Back / Forward (and hand-edited hashes) re-read the URL. Only popstate restores the grid's
   // scroll: hashchange can follow it a task later, after the restore has already run.
@@ -200,10 +241,13 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
 
   const setSkipPlanned = useCallback(
     (date: E.ISODate, planned: boolean) => {
+      const groupId = spaceId
+      if (!groupId) return
+      const key = `${groupId}|${date}`
       const id = ++skipEditSeq
-      setSkipEdits((list) => [...list.filter((x) => x.date !== date), { id, date, planned }])
-      const write: Promise<void> = (skipWrites.get(date) ?? Promise.resolve())
-        .then(() => backend.setSkipPlanned(date, planned))
+      setSkipEdits((list) => [...list.filter((x) => x.groupId !== groupId || x.date !== date), { id, groupId, date, planned }])
+      const write: Promise<void> = (skipWrites.get(key) ?? Promise.resolve())
+        .then(() => backend.setSkipPlanned(groupId, date, planned))
         .then(
           () => {
             const settledBy = loadSeq + 1
@@ -212,17 +256,17 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
           (err: unknown) => {
             setSkipEdits((list) => list.filter((x) => x.id !== id))
             // A newer tap on the same day is already on its way: its result is the one that counts.
-            if (skipWrites.get(date) !== write) return
+            if (skipWrites.get(key) !== write) return
             notify(`Couldn't save your skip for ${E.formatShortDate(date)}: ${err instanceof Error ? err.message : String(err)}`, 'error')
           },
         )
         .then(() => {
-          if (skipWrites.get(date) === write) skipWrites.delete(date)
+          if (skipWrites.get(key) === write) skipWrites.delete(key)
           if (skipWrites.size === 0) void reload()
         })
-      skipWrites.set(date, write)
+      skipWrites.set(key, write)
     },
-    [backend, notify, reload],
+    [backend, notify, reload, spaceId],
   )
 
   const me = snapshot?.profiles.find((p) => p.id === snapshot.meId) ?? null
@@ -237,7 +281,6 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       snapshot.profiles.find((x) => x.id.toLowerCase() === f) ?? snapshot.profiles.find((x) => x.display_name.trim().toLowerCase() === f)
     return p?.id ?? me.id
   }, [snapshot, me, route.friend])
-  const meId = me?.id
   const friendParam = useCallback((id: string) => (id === meId ? ME_PARAM : id), [meId])
 
   const setCalendarView = useCallback(
@@ -304,10 +347,10 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       const cur = parseRoute(window.location.hash)
       if (cur.tab !== 'calendar') return
       // Keep inspecting the same friend if they're in this group too, else fall back to my own calendar.
-      const stays = !!allSnapshot && membersOf(allSnapshot, id).some((m) => m.user_id === calendarPersonId)
+      const stays = !!world && membersOf(world, id).some((m) => m.user_id === calendarPersonId)
       go({ ...cur, group: id, friend: stays ? friendParam(calendarPersonId) : ME_PARAM }, 'replace', window.history.state as RouteHistoryState | null)
     },
-    [go, allSnapshot, calendarPersonId, friendParam],
+    [go, world, calendarPersonId, friendParam],
   )
 
   // The server accepts the effective date when it is the real Manila date, or while its
@@ -317,11 +360,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       !!snapshot?.previewWindowOpen || date === realToday || (allowLater && date > realToday),
     [snapshot, realToday],
   )
-  const canLog = useCallback(
-    (date: E.ISODate) =>
-      !!snapshot && me?.status === 'ACTIVE' && E.isInChallenge(date) && date === today && serverAccepts(date, false),
-    [snapshot, me, today, serverAccepts],
-  )
+  const isLive = useCallback((date: E.ISODate) => E.isInChallenge(date) && date === today && serverAccepts(date, false), [today, serverAccepts])
+  const canLog = useCallback((date: E.ISODate) => me?.status === 'ACTIVE' && isLive(date), [me, isLive])
   const canPlan = useCallback(
     (date: E.ISODate) =>
       !!snapshot && me?.status === 'ACTIVE' && E.isInChallenge(date) && date >= today && serverAccepts(date, true),
@@ -330,14 +370,15 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
 
   const value = useMemo<AppState | null>(
     () =>
-      snapshot && allSnapshot && me
+      snapshot && world && me
         ? {
             backend,
             demo,
             snapshot,
-            allSnapshot,
+            world,
             groups,
             activeGroup,
+            otherGroups,
             setActiveGroup,
             groupSheet,
             openGroupSheet,
@@ -359,6 +400,9 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             stepDateView,
             closeDateView,
             canLog,
+            isLive,
+            isLoaded,
+            loadError,
             canPlan,
             notify,
             celebrate,
@@ -373,9 +417,10 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       backend,
       demo,
       snapshot,
-      allSnapshot,
+      world,
       groups,
       activeGroup,
+      otherGroups,
       setActiveGroup,
       groupSheet,
       me,
@@ -395,6 +440,9 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       stepDateView,
       closeDateView,
       canLog,
+      isLive,
+      isLoaded,
+      loadError,
       canPlan,
       notify,
       celebrate,
@@ -412,11 +460,11 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
         message={
           loadError
             ? `Couldn't load your group: ${loadError}`
-            : snapshot && !me
+            : loaded && !me
               ? 'Setting up your profile… (if this sticks, re-run supabase/schema.sql)'
               : 'Warming up…'
         }
-        onRetry={loadError || (snapshot && !me) ? () => void reload() : undefined}
+        onRetry={loadError || (loaded && !me) ? () => void reload() : undefined}
         onSignOut={backend.mode === 'supabase' ? () => void backend.signOut() : undefined}
       />
     )

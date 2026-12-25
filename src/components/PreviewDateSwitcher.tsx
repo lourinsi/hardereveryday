@@ -1,6 +1,7 @@
 import { FlaskConical, RotateCcw } from 'lucide-react'
 import * as E from '../lib/harderEveryday'
 import { cx } from '../lib/cx'
+import { membersOf } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { ChunkyButton, Notice } from './ui'
 
@@ -15,7 +16,12 @@ function presetTone(iso: E.ISODate, active: boolean) {
 
 /** Dev "time machine": jump the whole app to any 2027 date to test every rule today. */
 export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
-  const { previewDate, setPreviewDate, realToday, today, demo, run, notify } = useApp()
+  const { previewDate, setPreviewDate, realToday, today, demo, run, notify, world, groups, snapshot, activeGroup, me } = useApp()
+  // Demo Dave plays in Gym Bros (unless you've left it).
+  const daves = groups.filter((g) => membersOf(world, g.id).some((m) => m.user_id === 'dave'))
+  const drainDave = async () => {
+    for (const g of daves) await demo?.drainSkips(g.id, 'dave')
+  }
   const jump = (d: E.ISODate | null) => {
     if (d && demo && d < demo.getToday()) {
       notify('Jumped back in time — later demo days keep their data. Use “Reset Demo Data” for a clean timeline.', 'info')
@@ -87,12 +93,12 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
             <ChunkyButton
               size="sm"
               tone="sos"
-              disabled={!E.isInChallenge(today)}
-              onClick={() => void run(() => demo.drainSkips('dave'), E.unlocksActive(today) ? 'Dave is out of skips — SOS posted in Gym Bros!' : 'Dave is at 0 skips (rescues unlock May 1)')}
+              disabled={!E.isInChallenge(today) || daves.length === 0}
+              onClick={() => void run(drainDave, E.unlocksActive(today) ? `Dave is out of skips — SOS posted in ${daves.map((g) => g.name).join(' & ')}!` : 'Dave is at 0 skips (rescues unlock May 1)')}
             >
               Drain Dave&apos;s skips
             </ChunkyButton>
-            <ChunkyButton size="sm" tone="white" disabled={!E.isInChallenge(today)} onClick={() => void run(() => demo.drainSkips('me'), 'Your skips are drained 😬')}>
+            <ChunkyButton size="sm" tone="white" disabled={!E.isInChallenge(today)} onClick={() => void run(() => demo.drainSkips(snapshot.groupId, me.id), `Your ${activeGroup?.name ?? 'own'} skips are drained 😬`)}>
               Drain my skips
             </ChunkyButton>
             <ChunkyButton

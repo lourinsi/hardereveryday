@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { DemoBackend } from '../lib/demoBackend'
 import type { ISODate } from '../lib/harderEveryday'
-import type { Backend, Group, Profile, Snapshot } from '../lib/types'
+import type { Backend, Group, Profile, Snapshot, World } from '../lib/types'
 
 export type TabId = 'today' | 'calendar' | 'friends' | 'rules'
 export const TABS: readonly TabId[] = ['today', 'calendar', 'friends', 'rules']
@@ -19,17 +19,20 @@ export type GroupSheetView = 'manage' | 'create' | 'join'
 export interface AppState {
   backend: Backend
   demo: DemoBackend | null
-  /** What the active group shows: me and that group's members only. Use this for anything on screen. */
+  /** The game on screen: one group's members, logs, skips and rescues (or just mine, in "Just me"). */
   snapshot: Snapshot
-  /** Everyone I share any group with: for my own rescues in another group, and for backups. */
-  allSnapshot: Snapshot
-  /** My groups, in the order I joined them. */
+  /** Everything loaded from all my groups, for the few places that look beyond the one on screen. */
+  world: World
+  /** My friend groups, in the order I joined them. */
   groups: Group[]
-  /** The group on screen (null = I'm not in any group yet). */
+  /** The group on screen (null = I'm in none, so I'm playing my "Just me" space). */
   activeGroup: Group | null
+  /** My other friend groups. */
+  otherGroups: Group[]
   setActiveGroup: (id: string) => void
   groupSheet: GroupSheetView | null
   openGroupSheet: (view: GroupSheetView | null) => void
+  /** Me, with my status and skips in the group on screen. */
   me: Profile
   /** Real calendar date in Asia/Manila. */
   realToday: ISODate
@@ -57,6 +60,12 @@ export interface AppState {
   closeDateView: () => void
   /** True when the signed-in user may finish / skip / post video on `date` right now (date is "today"). */
   canLog: (date: ISODate) => boolean
+  /** True when `date` is today and open for logging, whether or not I'm still in this group's game. */
+  isLive: (date: ISODate) => boolean
+  /** False while that month's logs are still on their way. */
+  isLoaded: (date: ISODate) => boolean
+  /** Why the last load failed, if it did. */
+  loadError: string | null
   /** True when the user may save workout progress or schedule a skip on `date` (today or later). */
   canPlan: (date: ISODate) => boolean
   notify: (text: string, tone?: ToastTone) => void
@@ -66,7 +75,7 @@ export interface AppState {
   busy: boolean
   /** Schedule or cancel a skip. Shows at once and saves in the background; undone with a message if saving fails. */
   setSkipPlanned: (date: ISODate, planned: boolean) => void
-  /** Days whose scheduled-skip change is still on its way to the server. */
+  /** Days in this group whose scheduled-skip change is still on its way to the server. */
   savingSkips: ReadonlySet<ISODate>
   reload: () => Promise<void>
 }

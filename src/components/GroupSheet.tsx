@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import { clearPendingInvite, formatInviteCode, inviteLink, parseInvite, pendingInvite, stripInviteFromUrl } from '../lib/invite'
 import { membersOf } from '../lib/selectors'
-import type { Group } from '../lib/types'
+import { MAX_GROUPS, type Group } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { ChunkyButton, Pill, Sheet } from './ui'
@@ -48,6 +48,34 @@ function EmojiPicker({ value, onChange }: { value: string; onChange: (e: string)
   )
 }
 
+/** Instead of Create / Join while I'm in as many groups as allowed. */
+function GroupsFull() {
+  const { groups, setActiveGroup, openGroupSheet } = useApp()
+  return (
+    <div className="space-y-3">
+      <p className="font-semibold text-ink-soft">
+        You can be in up to {MAX_GROUPS} groups for now, and you&apos;re in {groups.length}. Leave one first to make room.
+      </p>
+      {groups.map((g) => (
+        <ChunkyButton
+          key={g.id}
+          tone="white"
+          size="sm"
+          className="w-full"
+          onClick={() => {
+            setActiveGroup(g.id)
+            openGroupSheet('manage')
+          }}
+        >
+          Manage {g.emoji} {g.name}
+        </ChunkyButton>
+      ))}
+    </div>
+  )
+}
+
+const FRESH_START = 'Each group is its own game, so you start there with fresh skips.'
+
 function CreateForm() {
   const { backend, run, busy, setActiveGroup, openGroupSheet } = useApp()
   const [name, setName] = useState('')
@@ -71,6 +99,7 @@ function CreateForm() {
       <ChunkyButton type="submit" tone="violet" className="w-full" disabled={busy || !name.trim()}>
         {emoji} Create group
       </ChunkyButton>
+      <p className="text-center text-xs font-bold text-ink-soft">{FRESH_START}</p>
     </form>
   )
 }
@@ -105,6 +134,7 @@ function JoinForm() {
       <ChunkyButton type="submit" tone="sky" className="w-full" disabled={busy || !code.trim()}>
         Join group
       </ChunkyButton>
+      <p className="text-center text-xs font-bold text-ink-soft">{FRESH_START}</p>
       {backend.mode === 'demo' && (
         <p className="text-xs font-bold text-ink-soft">
           Demo codes: BARKADA2 and GYMBUDS7. You start in both, so leave one first to try joining it again.
@@ -122,12 +152,12 @@ interface Confirm {
 }
 
 function ManageGroup({ group }: { group: Group }) {
-  const { allSnapshot, me, backend, run, busy, notify, openGroupSheet } = useApp()
+  const { world, snapshot, me, backend, run, busy, notify, openGroupSheet } = useApp()
   const [name, setName] = useState(group.name)
   const [emoji, setEmoji] = useState(group.emoji)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   // Owner first, then in the order people joined.
-  const members = membersOf(allSnapshot, group.id).sort(
+  const members = membersOf(world, group.id).sort(
     (a, b) => Number(b.role === 'owner') - Number(a.role === 'owner') || a.joined_at.localeCompare(b.joined_at),
   )
   const isOwner = members.some((m) => m.user_id === me.id && m.role === 'owner')
@@ -140,9 +170,9 @@ function ManageGroup({ group }: { group: Group }) {
     title: `Leave ${group.emoji} ${group.name}?`,
     body:
       members.length === 1
-        ? 'You are the last member, so this group will be deleted. Your workouts and skips stay yours.'
-        : `You won't see its members any more, and they won't see you there. Your workouts and skips stay yours.${isOwner ? ' The longest-standing member becomes the owner.' : ''}`,
-    label: 'Leave group',
+        ? 'You are the last member, so this group will be deleted with everything in it: workouts, skips and history. This can\'t be undone.'
+        : `You won't see its members any more, and they won't see you. Your workouts and skips here are kept in case you join again; they don't move to your other group.${isOwner ? ' The longest-standing member becomes the owner.' : ''}`,
+    label: members.length === 1 ? 'Delete group' : 'Leave group',
     action: async () => {
       const ok = await run(() => backend.leaveGroup(group.id).then(() => true), `You left ${group.name}`)
       if (ok) openGroupSheet(null)
@@ -180,7 +210,7 @@ function ManageGroup({ group }: { group: Group }) {
         <div className="font-display font-semibold">Members ({members.length})</div>
         <ul className="space-y-2">
           {members.map((m) => {
-            const p = allSnapshot.profiles.find((x) => x.id === m.user_id)
+            const p = snapshot.profiles.find((x) => x.id === m.user_id)
             if (!p) return null
             return (
               <li key={p.id} className="flex items-center gap-2.5 rounded-2xl border-2 border-line px-3 py-2">
@@ -255,7 +285,7 @@ function ManageGroup({ group }: { group: Group }) {
 
 /** Create / join / manage groups. Rendered once by the Shell; open it with `openGroupSheet`. */
 export function GroupSheet() {
-  const { groupSheet: view, openGroupSheet, activeGroup } = useApp()
+  const { groupSheet: view, openGroupSheet, activeGroup, groups } = useApp()
   if (!view || (view === 'manage' && !activeGroup)) return null
   return (
     <Sheet
@@ -265,6 +295,8 @@ export function GroupSheet() {
     >
       {view === 'manage' && activeGroup ? (
         <ManageGroup key={activeGroup.id} group={activeGroup} />
+      ) : groups.length >= MAX_GROUPS ? (
+        <GroupsFull />
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-1 rounded-2xl bg-cream-deep p-1">
@@ -289,7 +321,7 @@ export function GroupSheet() {
 
 /** "Join …?" after opening /?join=CODE, once signed in. The code waited on this device through the sign-in. */
 export function InvitePrompt() {
-  const { groups, backend, run, busy, notify, setActiveGroup, setTab } = useApp()
+  const { groups, backend, run, busy, notify, setActiveGroup, setTab, openGroupSheet } = useApp()
   const [already] = useState(() => {
     const pending = pendingInvite()
     return groups.find((g) => g.invite_code === pending)
@@ -310,6 +342,32 @@ export function InvitePrompt() {
     notify(`You're already in ${already.emoji} ${already.name}`)
   }, [already, setActiveGroup, notify])
   if (!code) return null
+  if (groups.length >= MAX_GROUPS) {
+    return (
+      <Sheet open onClose={done} title="💌 You're invited!">
+        <div className="space-y-4 text-center">
+          <p className="font-semibold text-ink-soft">
+            You can be in up to {MAX_GROUPS} groups for now, and you&apos;re in {groups.length}. Leave one, then open the invite link again.
+          </p>
+          <div className="flex gap-2">
+            <ChunkyButton tone="white" className="flex-1" onClick={done}>
+              Not now
+            </ChunkyButton>
+            <ChunkyButton
+              tone="violet"
+              className="flex-1"
+              onClick={() => {
+                done()
+                openGroupSheet('create')
+              }}
+            >
+              My groups
+            </ChunkyButton>
+          </div>
+        </div>
+      </Sheet>
+    )
+  }
   const join = async () => {
     const g = await run(() => backend.joinGroup(code), (joined) => `You're in ${joined.emoji} ${joined.name}!`)
     if (!g) return
@@ -322,7 +380,7 @@ export function InvitePrompt() {
       <div className="space-y-4 text-center">
         <p className="font-semibold text-ink-soft">Join the group with this invite code?</p>
         <div className="font-display text-3xl font-bold tracking-widest text-violet-900">{formatInviteCode(code)}</div>
-        <p className="text-sm font-semibold text-ink-soft">Its members will see your workouts and skips, and you&apos;ll see theirs.</p>
+        <p className="text-sm font-semibold text-ink-soft">Its members will see your workouts and skips there, and you&apos;ll see theirs. {FRESH_START}</p>
         <div className="flex gap-2">
           <ChunkyButton tone="white" className="flex-1" onClick={done}>
             Not now

@@ -19,9 +19,9 @@ function Count({ n }: { n: number }) {
   )
 }
 
-/** Header chip: my global reserved skips, the same on every tab and in every month. */
+/** Header chip: my reserved skips in the group on screen, the same on every tab and in every month. */
 export function ReservedSkipsChip() {
-  const { snapshot, me, today, setTab } = useApp()
+  const { snapshot, me, today, setTab, activeGroup } = useApp()
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   const { owned, held, free } = reservedBreakdown(snapshot, me.id, today)
@@ -49,7 +49,7 @@ export function ReservedSkipsChip() {
             <div className="font-display text-base font-semibold">
               🪙 {free} reserved skip{free === 1 ? '' : 's'} free
             </div>
-            <p className="text-sm font-bold text-ink-soft">Non-expiring · rolls over every month</p>
+            <p className="text-sm font-bold text-ink-soft">Non-expiring · rolls over every month{activeGroup && ` · only for ${activeGroup.name}`}</p>
             {held > 0 && (
               <p className="text-sm font-bold text-ink-soft">
                 You have {owned}, and your scheduled rest days will use {held}.

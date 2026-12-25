@@ -20,11 +20,14 @@ Year totals at 1×: 14,337 push-ups over 183 strength days and 1,408.9 km over 1
 
 ## Friend groups
 
-- Your workout, monthly expiring skips and reserved skips are **yours alone and count everywhere**: one workout a day, however many groups you're in. Groups only decide who sees whom.
-- The switcher (emoji, name, member count) on Today, Calendar and Friends picks the group on screen. The + button creates or joins another one.
+- **Each group is its own game**: its own workouts, skips (expiring, reserved and scheduled), rescues, eliminations and calendar. A skip scheduled in one group never shows up in another.
+- **Work out once, count it twice**: when you finish a day, "Also count this for…" (on by default) marks your other group done too. Turn it off to count it in one group only, or use "Count it here too" later that day. Skips never carry over, and each group chat needs its own video.
+- You can be in **up to 2 groups** (`MAX_GROUPS` in `src/lib/types.ts` and `he_max_groups()` in `supabase/schema.sql`; change both).
+- In no group, you play in a private **Just me** space: no video check and no eliminations. It rests while you're in a group.
+- The switcher on Today, Calendar and Friends picks the group on screen, and shows what each one still needs from you today.
 - Invite friends with an 8-character code or a link (`https://your-app/?join=CODE`). The code is remembered through sign-in, then the app asks before joining.
-- The owner can rename the group, make a new invite code and remove members. If the owner leaves, the longest-standing member takes over; when the last member leaves, the group is deleted.
-- An SOS belongs to one group and only that group can answer it. You can have one rescue a day across all your groups; while nobody has claimed it, it can move to another of your groups.
+- The owner can rename the group, make a new invite code and remove members. If the owner leaves, the longest-standing member takes over; when the last member leaves, the group is deleted with its whole history. Anyone else who leaves keeps their game: rejoining brings back the same skips and status, so leaving can't be used as a reset.
+- An SOS belongs to the group it was posted in: only that group can answer it, and it only saves your day there. The group's owner can eliminate or reinstate someone in Rules → Group admin.
 
 ## Quick start (Local Demo Mode)
 
@@ -72,7 +75,9 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
    As an alternative, the Connect Supabase steps (Demo pill, or *Rules → Data & mode*) can save them on one device only.
 6. Sign in, open **Friends → Create a Group** and share the invite link. Everyone signs up once, and the **first** account becomes admin. When they are all in, turn off "Allow new users to sign up" (while it is off, invite links only work for people who already have an account).
 
-**Upgrading a database from before groups existed:** re-run `schema.sql` before (or together with) deploying the new build. Workouts, wallets and reserved skips are kept. Everyone starts in 0 groups and sees only themselves until they share a group. Old rescue rows have no group, so only the rescued friend still sees them.
+**Upgrading an existing database:** re-run `schema.sql` right before deploying the new build; the two only work together, and people with the old page open need to refresh. Up to now, workouts and skips were shared by all of a person's groups. Re-running moves them into the group that person joined first (or "Just me" if they have none), and their other group starts fresh. Nobody is removed from a group, even if they're in more than 2.
+
+**Staying small on the free tier:** the app downloads logs one month at a time, keeps them while it's open, and then only asks for rows that changed.
 
 ### Testing live before launch
 
@@ -82,7 +87,7 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 
 ### How days close
 
-There is no server cron. Whenever any member opens the app, it calls `close_overdue_days()`, which settles every past day that is not closed yet: enough logged → finished with the same award as tapping FINISHED (the Special Event +3), otherwise an auto-skip if affordable, otherwise MISSED and eliminated. Missing group-chat videos are checked once the next-day grace window ends. An admin can reinstate anyone eliminated by mistake (Rules → Group admin).
+There is no server cron. Whenever any member opens the app, it calls `close_overdue_days()`, which settles every past day that is not closed yet: enough logged → finished with the same award as tapping FINISHED (the Special Event +3), otherwise an auto-skip if affordable, otherwise MISSED and eliminated. Missing group-chat videos are checked once the next-day grace window ends. The group's owner can reinstate anyone eliminated by mistake (Rules → Group admin).
 
 ### Policy flags
 

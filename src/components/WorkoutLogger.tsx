@@ -2,8 +2,8 @@ import { Link2, Link2Off, Save, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { valuesOfLog } from '../lib/selectors'
-import type { DailyLog } from '../lib/types'
+import { myDayIn, valuesOfLog } from '../lib/selectors'
+import type { DailyLog, Group } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { ExerciseIcon } from './ExerciseIcon'
 import { MissionCard, PathSwitcher } from './MissionCard'
@@ -42,7 +42,7 @@ export function WorkoutLogger({
   /** Whose log this is, when it isn't yours: shown read-only. */
   ownerName?: string
 }) {
-  const { backend, run, notify, celebrate, today } = useApp()
+  const { backend, run, notify, celebrate, today, snapshot, world, activeGroup, otherGroups } = useApp()
   const planning = info.date > today
   const committedCarry = log?.rescue_carry_units ?? 0
   const carry = committedCarry + reservedUnits
@@ -62,6 +62,18 @@ export function WorkoutLogger({
       setChecked(checkedFrom(saved))
     }
   }
+
+  // Finishing here can count in my other group too, if that day is still open there. On by default,
+  // unless I planned to rest there.
+  const [alsoPicks, setAlsoPicks] = useState<Record<string, boolean>>({})
+  const alsoOptions =
+    canFinish && !finished
+      ? otherGroups.flatMap((group) => {
+          const day = myDayIn(world, group.id, info.date)
+          return day === 'TODO' || day === 'SKIP_PLANNED' ? [{ group, resting: day === 'SKIP_PLANNED', on: alsoPicks[group.id] ?? day === 'TODO' }] : []
+        })
+      : []
+  const named = (g: Group) => `${g.emoji} ${g.name}`
 
   const mission = missionOfPath(info.date, path)
   const family = mission.family
@@ -119,15 +131,25 @@ export function WorkoutLogger({
 
   const save = (markFinished: boolean) =>
     run(
-      () => backend.logWorkout({ date: info.date, mode: mission.mode, values: clean, markFinished }),
+      () =>
+        backend.logWorkout({
+          groupId: snapshot.groupId,
+          alsoGroupIds: markFinished ? alsoOptions.filter((x) => x.on).map((x) => x.group.id) : [],
+          date: info.date,
+          mode: mission.mode,
+          values: clean,
+          markFinished,
+        }),
       (res) => {
         if (!markFinished) {
           return planning ? `Plan saved 💾 — finish it on ${E.formatWeekdayDate(info.date)}` : 'Progress saved 💾 — finish anytime before midnight'
         }
         celebrate()
-        if (res.specialBonus) return `SPECIAL EVENT CLEARED! +${res.specialBonus} reserved skips ⭐⭐⭐`
+        const also = otherGroups.filter((g) => res.also?.includes(g.id))
+        const there = also.length ? ` Counted in ${also.map(named).join(' and ')} too — send your video there as well 📹` : ''
+        if (res.specialBonus) return `SPECIAL EVENT CLEARED! +${res.specialBonus} reserved skips ⭐⭐⭐${there}`
         if (res.status === 'SPECIAL_CLEARED') return 'Special Event log updated ⭐'
-        return finished ? 'Log updated ✅' : 'CLEARED! Great work 🎉'
+        return finished ? 'Log updated ✅' : `CLEARED! Great work 🎉${there}`
       },
     )
 
@@ -231,6 +253,21 @@ export function WorkoutLogger({
           })}
         </ul>
 
+        {alsoOptions.map(({ group, resting, on }) => (
+          <div key={group.id} className="mt-3 rounded-2xl border-2 border-violet-200 bg-violet-50 px-3 py-2">
+            <Toggle checked={on} onChange={(next) => setAlsoPicks({ ...alsoPicks, [group.id]: next })} label={<>Also count this for {named(group)}</>} />
+            <p className="mt-0.5 text-xs font-bold text-violet-700">
+              {resting
+                ? on
+                  ? 'This replaces the skip you scheduled there today, so you keep it.'
+                  : 'You scheduled a skip there today. Switch on to use this workout instead.'
+                : on
+                  ? 'One workout, done in both groups when you finish.'
+                  : `You'll still need to finish today in ${group.name}.`}
+            </p>
+          </div>
+        ))}
+
         <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
           {!ownerName && (
             <ChunkyButton
@@ -245,16 +282,18 @@ export function WorkoutLogger({
               {finished ? 'UPDATE MY LOG' : special ? 'FINISHED! CLAIM +3 SKIPS' : 'FINISHED! MARK AS DONE'}
             </ChunkyButton>
           )}
+          {activeGroup && (
           <div className={cx('flex justify-center', !ownerName && 'sm:justify-start')}>
             <Toggle
               checked={!!log?.video_posted}
               disabled={!canFinish || !editable || log?.status === 'MISSED'}
               onChange={(next) =>
-                void run(() => backend.setVideoPosted(info.date, next), next ? 'Video check-in ✓ — thanks for the proof!' : undefined)
+                void run(() => backend.setVideoPosted(snapshot.groupId, info.date, next), next ? 'Video check-in ✓ — thanks for the proof!' : undefined)
               }
               label={<>Sent video to Group&nbsp;Chat!</>}
             />
           </div>
+          )}
         </div>
 
         {canFinish && editable && !canFinishNow && (

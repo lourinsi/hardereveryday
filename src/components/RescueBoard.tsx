@@ -11,7 +11,7 @@ import { Checkbox, ChunkyButton, Pill } from './ui'
 
 /** Rescue loads always ride on the day's Regular mission (never the Special Event). */
 function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string | null; share: number }) {
-  const { allSnapshot: snapshot } = useApp()
+  const { snapshot } = useApp()
   const mission = E.missionFor(r.request_date)
   const fmt = (u: number) => E.formatUnits(mission.family, u)
   if (!saviorId) {
@@ -56,9 +56,7 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
 }
 
 function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (p: Profile) => void }) {
-  // My own rescue may be in another group than the one on screen, so look its people up everywhere.
-  const { allSnapshot: snapshot, me, groups, backend, demo, run, canLog, celebrate } = useApp()
-  const group = groups.find((g) => g.id === r.group_id)
+  const { snapshot, me, backend, demo, run, canLog, celebrate } = useApp()
   const target = snapshot.profiles.find((p) => p.id === r.target_user_id)
   if (!target) return null
   const live = canLog(r.request_date)
@@ -88,13 +86,6 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (p: Profile) => v
           <div className="flex flex-wrap gap-1.5 pt-0.5">
             <Pill tone={tone}>{r.status === 'OPEN' ? 'SOS open' : r.status.toLowerCase()}</Pill>
             <Pill tone="sky">{r.mode === 'SOLO' ? 'Solo carry' : 'Co-op'}</Pill>
-            {group && groups.length > 1 && (
-              <Pill tone="violet" className="max-w-40">
-                <span className="truncate">
-                  {group.emoji} {group.name}
-                </span>
-              </Pill>
-            )}
           </div>
         </div>
       </header>
@@ -190,16 +181,11 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (p: Profile) => v
   )
 }
 
-/**
- * The active group's rescues that day; with `involving`, only those where that person is the target or
- * a savior. Mine (`involving` me) show whatever their group is: they're part of my day either way.
- */
+/** The group's rescues that day; with `involving`, only those where that person is the target or a savior. */
 export function RescueBoard({ date, involving, emptyText }: { date: E.ISODate; involving?: string; emptyText?: string }) {
-  const { snapshot, me, activeGroup } = useApp()
+  const { snapshot } = useApp()
   const [joining, setJoining] = useState<Profile | null>(null)
-  const items = rescuesOn(snapshot, date).filter((r) =>
-    involving === me.id ? isInvolved(r, me.id) : !!activeGroup && r.group_id === activeGroup.id && (!involving || isInvolved(r, involving)),
-  )
+  const items = rescuesOn(snapshot, date).filter((r) => !involving || isInvolved(r, involving))
   if (items.length === 0) {
     return emptyText ? <p className="rounded-2xl border-2 border-dashed border-line-strong p-4 text-center text-sm font-bold text-ink-soft">{emptyText}</p> : null
   }

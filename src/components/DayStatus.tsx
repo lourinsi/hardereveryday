@@ -12,7 +12,7 @@ import { ChunkyButton, Notice, Sheet, Toggle } from './ui'
  * Only my own day, on the day itself, gets a live GC video toggle.
  */
 export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLog | undefined; person: Profile }) {
-  const { snapshot, me, backend, run, canLog } = useApp()
+  const { snapshot, me, backend, run, canLog, activeGroup, otherGroups } = useApp()
   const isMe = person.id === me.id
   const editable = isMe && canLog(date)
   // A friend's days before they were knocked out still show what they did.
@@ -20,7 +20,8 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
   if (out) {
     return isMe ? (
       <Notice tone="sos" icon={<span className="text-2xl">🍕</span>} title="You're out — libre food time!">
-        {me.eliminated_reason ?? 'Eliminated.'} An admin can reinstate you from Rules → Group if this was a mistake.
+        {me.eliminated_reason ?? 'Eliminated.'} If this was a mistake, the group&apos;s owner can bring you back in Rules → Group admin.
+        {otherGroups.length > 0 && ` This only counts in ${activeGroup?.name ?? 'this group'}: your other group goes on.`}
       </Notice>
     ) : (
       <Notice tone="slate" icon={<span className="text-2xl">🍕</span>} title={`${person.display_name} is out — owes the group libre food`}>
@@ -29,11 +30,12 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
     )
   }
   if (!log) return null
-  const videoToggle = (
+  // "Just me" has no group chat to send a video to.
+  const videoToggle = activeGroup && (
     <Toggle
       checked={log.video_posted}
       disabled={!editable}
-      onChange={(next) => void run(() => backend.setVideoPosted(date, next), next ? 'Video check-in ✓' : undefined)}
+      onChange={(next) => void run(() => backend.setVideoPosted(snapshot.groupId, date, next), next ? 'Video check-in ✓' : undefined)}
       label="Sent video to Group Chat!"
     />
   )
@@ -48,7 +50,7 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
           {log.note ? ` · ${log.note}` : ''}
         </p>
         {videoToggle}
-        {!log.video_posted && editable && <p className="text-xs font-bold text-sos-ink">Rest days still need a GC video before midnight!</p>}
+        {activeGroup && !log.video_posted && editable && <p className="text-xs font-bold text-sos-ink">Rest days still need a GC video before midnight!</p>}
       </section>
     )
   }
@@ -83,7 +85,7 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
       <Notice tone={l.tone} icon={<span className="text-2xl">{l.icon}</span>} title={l.title}>
         {summaryOfLog(log)}
         {log.note ? ` · ${log.note}` : ''}
-        {!log.video_posted && editable && <span className="mt-1 block text-sos-ink">📹 Toggle “Sent video to Group Chat!” before midnight.</span>}
+        {activeGroup && !log.video_posted && editable && <span className="mt-1 block text-sos-ink">📹 Toggle “Sent video to Group Chat!” before midnight.</span>}
       </Notice>
     )
   }
@@ -92,17 +94,13 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
 
 /** Use-a-skip / SOS card for a PENDING day. */
 export function SkipCard({ date }: { date: E.ISODate }) {
-  const { snapshot, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, groups, activeGroup, openGroupSheet } = useApp()
+  const { snapshot, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet } = useApp()
   const [confirm, setConfirm] = useState(false)
   const info = E.getDayInfo(date)
   const wallet = walletOf(snapshot, me.id, date)
   const plan = E.planSkipSpend(info.skipCost, wallet)
   const sos = rescueForTarget(snapshot, me.id, date)
   const log = findLogIn(snapshot, me.id, date)
-  const sosGroup = groups.find((g) => g.id === sos?.group_id)
-  // One SOS a day across all my groups: while nobody has claimed it, it can move to the group on screen.
-  const canMoveSos = !!activeGroup && sos?.status === 'OPEN' && !sos.savior_1_id && sos.group_id !== activeGroup.id
-  const postSos = (groupId: string, message: string) => void run(() => backend.requestRescue(me.id, date, groupId), message)
 
   if (date > today || !canLog(date) || log?.skip_planned) {
     // What this day uses alongside the other rest days I've scheduled (or would, if I tick it).
@@ -158,6 +156,9 @@ export function SkipCard({ date }: { date: E.ISODate }) {
     )
   }
 
+  // This month's skips are still being added (a group I joined a moment ago).
+  if (!wallet.hasWallet) return null
+
   if (plan.affordable) {
     const held = scheduledSkips(snapshot, me.id, today).reduce((n, x) => n + (x.affordable ? x.cost : 0), 0)
     return (
@@ -183,9 +184,11 @@ export function SkipCard({ date }: { date: E.ISODate }) {
               {plan.fromExpiring > 0 && <li>⏳ {plan.fromExpiring} expiring skip{plan.fromExpiring > 1 ? 's' : ''} (burn first)</li>}
               {plan.fromBanked > 0 && <li>🪙 {plan.fromBanked} reserved skip{plan.fromBanked > 1 ? 's' : ''}</li>}
             </ul>
-            <Notice tone="amber" icon={<Video className="size-5" />}>
-              You still need to post your GC video today — every day status counts.
-            </Notice>
+            {activeGroup && (
+              <Notice tone="amber" icon={<Video className="size-5" />}>
+                This uses your {activeGroup.name} skips only. You still need to post your GC video today — every day status counts.
+              </Notice>
+            )}
             <div className="flex gap-2">
               <ChunkyButton tone="white" className="flex-1" onClick={() => setConfirm(false)}>
                 Keep grinding
@@ -193,7 +196,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
               <ChunkyButton
                 tone="sky"
                 className="flex-1"
-                onClick={() => void run(() => backend.spendSkip(date), (r) => r.message).then(() => setConfirm(false))}
+                onClick={() => void run(() => backend.spendSkip(snapshot.groupId, date), (r) => r.message).then(() => setConfirm(false))}
               >
                 Rest 😴
               </ChunkyButton>
@@ -211,7 +214,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
         {info.unlocksActive ? ' Clear the mission or ask a friend to carry you.' : ' Clear the mission today — Save a Friend unlocks May 1.'}
       </p>
       {info.unlocksActive && !sos && activeGroup && (
-        <ChunkyButton tone="sos" onClick={() => postSos(activeGroup.id, `SOS posted in ${activeGroup.name}! Your friends can claim your rescue 🆘`)}>
+        <ChunkyButton tone="sos" onClick={() => void run(() => backend.requestRescue(me.id, date, activeGroup.id), `SOS posted in ${activeGroup.name}! Your friends can claim your rescue 🆘`)}>
           Ask {activeGroup.emoji} {activeGroup.name} to SAVE ME
         </ChunkyButton>
       )}
@@ -222,13 +225,8 @@ export function SkipCard({ date }: { date: E.ISODate }) {
       )}
       {sos && (
         <p className="text-sm font-extrabold text-sos-ink">
-          Your SOS is live{sosGroup ? ` in ${sosGroup.emoji} ${sosGroup.name}` : ''} — see the rescue board below.
+          Your SOS is live{activeGroup ? ` in ${activeGroup.emoji} ${activeGroup.name}` : ''} — see the rescue board below.
         </p>
-      )}
-      {canMoveSos && (
-        <ChunkyButton tone="white" size="sm" onClick={() => postSos(activeGroup.id, `SOS moved to ${activeGroup.name} 🆘`)}>
-          Move it to {activeGroup.emoji} {activeGroup.name}
-        </ChunkyButton>
       )}
     </section>
   )
@@ -255,7 +253,7 @@ export function VideoReasonCard({ log }: { log: DailyLog }) {
           className="flex gap-2"
           onSubmit={(e) => {
             e.preventDefault()
-            void run(() => backend.setMissedVideoReason(log.log_date, text), 'Reason saved — the group will understand 🙏')
+            void run(() => backend.setMissedVideoReason(log.group_id, log.log_date, text), 'Reason saved — the group will understand 🙏')
           }}
         >
           <input

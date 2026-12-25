@@ -5,6 +5,7 @@ import { findLogIn } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
+import { DayLoading } from './DayView'
 import { GroupSwitcher } from './GroupSwitcher'
 import { MonthSkipsStrip } from './SkipBadges'
 import { SectionTitle } from './ui'
@@ -112,12 +113,13 @@ function monthStarts(month: number) {
 }
 
 export function CalendarTab() {
-  const { snapshot, me, today, previewDate, calendarMonth: month, calendarPersonId: personId, setCalendarView, openDateView } = useApp()
+  const { snapshot, me, today, previewDate, calendarMonth: month, calendarPersonId: personId, setCalendarView, openDateView, isLoaded, loadError } = useApp()
   const weeks = E.monthGrid(month)
   const first = E.toISODate(2027, month, 1)
   const last = E.toISODate(2027, month, E.daysInMonth(2027, month))
   const monthLogs = snapshot.logs.filter((l) => l.user_id === personId && l.log_date >= first && l.log_date <= last)
   const count = (s: E.LogStatus) => monthLogs.filter((l) => l.status === s).length
+  const loading = !isLoaded(first)
   const friend = personId === me.id ? null : snapshot.profiles.find((p) => p.id === personId)
 
   return (
@@ -159,12 +161,17 @@ export function CalendarTab() {
             🔒 Boss Days {E.formatShortDate(E.addDays(last, -1))}–{E.daysInMonth(2027, month)}: target = Day {E.dayOfYear(last)}
           </div>
         </div>
+        {loading && loadError && (
+          <div className="mb-3">
+            <DayLoading />
+          </div>
+        )}
         <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-extrabold tracking-wide text-ink-soft uppercase sm:gap-2">
           {E.WEEKDAY_SHORT.map((d) => (
             <div key={d}>{d}</div>
           ))}
         </div>
-        <div className="mt-1 grid grid-cols-7 gap-1 sm:gap-2">
+        <div aria-busy={loading} className={cx('mt-1 grid grid-cols-7 gap-1 sm:gap-2', loading && 'animate-pulse opacity-50')}>
           {weeks.flat().map((date, i) =>
             date ? (
               <DayCell
