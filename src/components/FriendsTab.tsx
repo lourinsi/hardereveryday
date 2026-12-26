@@ -1,16 +1,21 @@
-import { ChevronLeft, ChevronRight, Video, VideoOff } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Video, VideoOff } from 'lucide-react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, findLogIn, membersOf, missionOfLog, reservedBreakdown, summaryOfLog, unitsOfLog } from '../lib/selectors'
+import { badgeFor, findLogIn, isOwner, lacksVideo, missionOfLog, reservedBreakdown, skipsUsedText, summaryOfLog, unitsOfLog } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
-import { BADGE_META } from './badgeMeta'
-import { DayLoading } from './DayView'
+import { BADGE_META, dayMeta } from './badgeMeta'
+import { DayLoading } from './DayLoading'
+import { CommentText } from './DayComment'
+import { DemoSosButtons } from './DemoSosButtons'
 import { FriendsStrip } from './FriendsStrip'
 import { GroupSwitcher, NoGroupCard } from './GroupSwitcher'
-import { RescueBoard } from './RescueBoard'
-import { MonthSkipsChip } from './SkipBadges'
+import { ReinstateButton, RescuesUsed, StatusPills, VideoStreak } from './PlayerBadges'
+import { RescueBoard, UpcomingHelp } from './RescueBoard'
+import { HelpFriendButton } from './RescueSheet'
+import { SaveDayButton } from './SaveDay'
+import { MonthSkipsChip, ScheduledSkipsButton } from './SkipBadges'
 import { Badge, Pill, SectionTitle } from './ui'
 
 const DOT: Record<E.LogStatus, string> = {
@@ -23,21 +28,22 @@ const DOT: Record<E.LogStatus, string> = {
 }
 
 function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
-  const { snapshot, world, me, today } = useApp()
+  const { snapshot, world, me, today, openPersonCalendar } = useApp()
   const log = findLogIn(snapshot, p.id, date)
   const badge = badgeFor(snapshot, p, date, today)
   const meta = BADGE_META[badge]
   const history = Array.from({ length: 14 }, (_, i) => E.addDays(date, i - 13)).filter((d) => E.isInChallenge(d))
   return (
-    <article className={cx('card p-4', p.status === 'ELIMINATED' && 'opacity-80')}>
+    <article className="card p-4">
       <div className="flex items-start gap-3">
         <Avatar profile={p} size="lg" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-display text-xl font-semibold">{p.id === me.id && p.display_name.trim().toLowerCase() !== 'you' ? `${p.display_name} (you)` : p.display_name}</span>
-            {membersOf(world, snapshot.groupId).some((m) => m.user_id === p.id && m.role === 'owner') && <Pill tone="amber">👑 owner</Pill>}
-            {p.status === 'ACTIVE' ? <Pill tone="mint">active</Pill> : <Pill tone="sos">out · owes libre food 🍕</Pill>}
+            {isOwner(world, snapshot.groupId, p.id) && <Pill tone="amber">👑 owner</Pill>}
+            <StatusPills person={p} />
           </div>
+          {E.owesDays(p.status) && p.grace_deadline_date && <div className="mt-0.5 text-xs font-extrabold text-ink-soft">until {E.formatCutoff(p.grace_deadline_date)}</div>}
         </div>
         <Pill tone={meta.tone}>{meta.label}</Pill>
       </div>
@@ -47,7 +53,21 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
           🪙 {reservedBreakdown(snapshot, p.id, today).free} reserved
         </Badge>
         <MonthSkipsChip userId={p.id} date={date} />
-        {p.status === 'ELIMINATED' && p.eliminated_reason && <span className="text-sos-ink">{p.eliminated_reason}</span>}
+        {p.id !== me.id && <ScheduledSkipsButton person={p} />}
+        <VideoStreak person={p} />
+        <RescuesUsed person={p} date={date} />
+        <button
+          type="button"
+          onClick={() => openPersonCalendar(p.id)}
+          className="btn-press inline-flex items-center gap-1 rounded-full border-2 border-line bg-white px-2.5 py-0.5 text-xs font-extrabold text-sky-ink"
+        >
+          <CalendarDays className="size-3.5" /> {p.id === me.id ? 'Your calendar' : `${p.display_name}'s calendar`}
+        </button>
+        {E.isOut(p.status) && p.eliminated_reason && <span className="text-sos-ink">{p.eliminated_reason}</span>}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2 empty:hidden">
+        <SaveDayButton person={p} />
+        <ReinstateButton person={p} />
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-cream px-3 py-2 text-sm font-bold">
@@ -60,21 +80,23 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
           </span>
         ) : log?.status === 'SKIPPED' ? (
           <span>
-            Rest day · −{log.expiring_skips_used} expiring{log.banked_skips_used ? `, −${log.banked_skips_used} reserved` : ''}
+            {dayMeta(log)?.icon} {log.resolved_via === 'auto_skip' ? 'Auto-skipped' : log.resolved_via === 'pulled_scheduled_skip' ? 'Missed, a scheduled skip paid for it' : 'Rest day'}
+            {log.expiring_skips_used + log.banked_skips_used > 0 && ` · ${skipsUsedText(log.expiring_skips_used, log.banked_skips_used)}`}
           </span>
         ) : log?.status === 'SAVED' ? (
-          <span>Saved by friends 🤝</span>
+          <span>Helped by a friend 🤝</span>
         ) : (
           <span className="text-ink-soft">{badge === 'READY' ? 'Not started' : 'Nothing logged yet'}</span>
         )}
         {log && E.isSettledStatus(log.status) && (
           <span className={cx('ml-auto inline-flex items-center gap-1 text-xs', log.video_posted ? 'text-mint-deep' : 'text-ink-soft')}>
-            {log.video_posted ? <Video className="size-4" /> : <VideoOff className="size-4" />}
-            {log.video_posted ? 'GC video ✓' : log.missed_video_reason ? `Excused: ${log.missed_video_reason}` : 'No video yet'}
+            {log.video_posted ? <Video className="size-4" /> : lacksVideo(log) && <VideoOff className="size-4" />}
+            {log.video_posted ? 'GC video ✓' : lacksVideo(log) && 'No video'}
           </span>
         )}
       </div>
-      {log?.note && <p className="mt-1.5 px-1 text-xs font-semibold text-ink-soft">📝 {log.note}</p>}
+      {(log?.grace_note || log?.note) && <p className="mt-1.5 px-1 text-xs font-semibold text-ink-soft">📝 {[log.grace_note, log.note].filter(Boolean).join(' · ')}</p>}
+      {log?.comment && <CommentText text={'💬 ' + log.comment} className="mt-1.5 px-1 text-sm font-semibold" />}
 
       {history.length > 1 && (
         <div className="mt-3 flex items-center gap-1" aria-label="Last 14 days">
@@ -83,7 +105,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
             return (
               <span
                 key={d}
-                title={`${E.formatShortDate(d)}: ${l?.status.toLowerCase() ?? 'no log'}`}
+                title={`${E.formatShortDate(d)}: ${dayMeta(l)?.words ?? 'nothing logged'}`}
                 className={cx('h-3 flex-1 rounded-full', l ? DOT[l.status] : 'bg-cream-deep', d === date && 'ring-2 ring-sky-pop ring-offset-1')}
               />
             )
@@ -94,8 +116,15 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
   )
 }
 
+/** Who is still in without ever having been out, who was brought back, and who is out: they aren't the same in the bet. */
+const STANDINGS: { title: string; has: (p: Profile) => boolean }[] = [
+  { title: '🛡️ Undefeated', has: (p) => !E.isOut(p.status) && p.revived_count === 0 },
+  { title: '💪 Revived', has: (p) => !E.isOut(p.status) && p.revived_count > 0 },
+  { title: '🍕 Out, owes libre food', has: (p) => E.isOut(p.status) },
+]
+
 export function FriendsTab() {
-  const { snapshot, selectedDate, setSelectedDate, today, activeGroup, isLoaded } = useApp()
+  const { snapshot, demo, selectedDate, setSelectedDate, today, activeGroup, isLoaded } = useApp()
   const home = E.clampToChallenge(today)
   if (!activeGroup) return <NoGroupCard />
   return (
@@ -121,20 +150,34 @@ export function FriendsTab() {
           <FriendsStrip date={selectedDate} includeMe title="Group" />
 
           <section className="space-y-3">
-            <SectionTitle icon="🆘">Save a Friend board</SectionTitle>
-            {!E.unlocksActive(selectedDate) && (
-              <p className="rounded-2xl border-2 border-dashed border-amber-pop/70 bg-amber-wash/60 p-3 text-sm font-bold text-amber-ink">
-                🔒 Rescues unlock May 1, 2027. Until then, no skips left means you must clear the day.
-              </p>
+            <SectionTitle icon="🤝">Help a Friend</SectionTitle>
+            <HelpFriendButton date={selectedDate} />
+            <RescueBoard date={selectedDate} emptyText="Nobody is getting help this day. Offer yours for any day you like, even if they still have skips: your friend gets a 🔔 and can accept." />
+            <UpcomingHelp date={selectedDate} />
+            {demo && (
+              <div className="space-y-2 rounded-2xl border-2 border-dashed border-violet-300 bg-violet-50 p-3">
+                <p className="text-sm font-bold text-violet-800">🧸 Demo: have a friend ask for help today:</p>
+                <DemoSosButtons />
+              </div>
             )}
-            <RescueBoard date={selectedDate} emptyText="No SOS today — everyone's got skips or gains 💪" />
           </section>
 
           <section className="space-y-3">
             <SectionTitle icon="📋">Shared checklist</SectionTitle>
-            {snapshot.profiles.map((p) => (
-              <MemberRow key={p.id} p={p} date={selectedDate} />
-            ))}
+            {STANDINGS.map(({ title, has }) => {
+              const people = snapshot.profiles.filter(has)
+              if (people.length === 0) return null
+              return (
+                <section key={title} aria-label={title} className="space-y-3">
+                  <h3 className="px-1 font-display text-base font-semibold">
+                    {title} ({people.length})
+                  </h3>
+                  {people.map((p) => (
+                    <MemberRow key={p.id} p={p} date={selectedDate} />
+                  ))}
+                </section>
+              )
+            })}
           </section>
         </>
       )}

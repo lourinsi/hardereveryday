@@ -1,12 +1,14 @@
-import { ChevronLeft, ChevronRight, FlaskConical } from 'lucide-react'
+import { FlaskConical } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { useApp } from '../state/appContext'
+import { DayBar } from './DayBar'
 import { Mascot } from './Mascot'
+import { NotificationBell } from './NotificationBell'
 import { PreviewDateSwitcher } from './PreviewDateSwitcher'
 import { ProfileButton } from './ProfileSheet'
-import { MonthSkipsChip, ReservedSkipsChip, ScheduledSkipsChip } from './SkipBadges'
+import { ReservedSkipsChip, ScheduledSkipsChip } from './SkipBadges'
 import { Pill, Sheet } from './ui'
 
 function Title() {
@@ -21,14 +23,13 @@ function Title() {
   )
 }
 
-/** Special Event / Boss Day / Unlock Day / Sept gift pills for a day (nothing on an ordinary day). */
+/** Special Event / Boss Day / Sept gift pills for a day (nothing on an ordinary day). */
 export function DayBadges({ info }: { info: E.DayInfo }) {
-  if (!(info.isSpecialEvent || info.isBoss || info.isUnlockDay || info.isSeptGiftDay)) return null
+  if (!(info.isSpecialEvent || info.isBoss || info.isSeptGiftDay)) return null
   return (
     <div className="flex flex-wrap justify-center gap-1.5">
       {info.isSpecialEvent && <Pill tone="violet">⭐ Special Event · +3 skips</Pill>}
       {info.isBoss && <Pill tone="amber">🔒 Boss Day · skip costs {E.BOSS_SKIP_COST}</Pill>}
-      {info.isUnlockDay && <Pill tone="amber">🔓 Unlock Day</Pill>}
       {info.isSeptGiftDay && <Pill tone="mint">🎁 Sept gift</Pill>}
     </div>
   )
@@ -47,7 +48,15 @@ export function Countdown() {
   if (today > E.CHALLENGE_END) return <span>🏁 Challenge complete — legends only.</span>
   return (
     <span>
-      ⏰ <b className="tabular-nums">{E.formatClock(E.msUntilManilaMidnight(nowMs))}</b> left today · midnight Asia/Manila
+      ⏰ <b className="tabular-nums">{E.formatClock(E.msUntilRollover(nowMs))}</b> left today · until {E.CUTOFF} Asia/Manila
+      {/* Not while previewing another day than the one it really is. */}
+      {E.isLateNight(nowMs) && E.getEffectiveToday(nowMs) === today && (
+        <span className="mt-1 block text-center">
+          <span className="inline-block rounded-full bg-ink/80 px-2.5 py-0.5 text-[11px] font-extrabold text-sun">
+            🌙 Late-night window · still counts for {E.formatShortDate(today)} until {E.CUTOFF}
+          </span>
+        </span>
+      )}
     </span>
   )
 }
@@ -82,21 +91,22 @@ export function Header() {
               aria-label={previewDate ? `Preview: ${E.formatShortDate(previewDate)}` : 'Preview date'}
               onClick={() => setPreviewOpen(true)}
               className={cx(
-                'btn-press inline-flex items-center gap-1 rounded-full border-2 px-2 py-1 text-xs font-extrabold whitespace-nowrap uppercase min-[440px]:px-3 min-[440px]:tracking-wide max-[439px]:min-h-7 shadow-[0_3px_0_0_rgba(146,108,30,0.25)]',
+                'btn-press inline-flex items-center gap-1 rounded-full border-2 px-2 py-1 text-xs font-extrabold whitespace-nowrap uppercase sm:px-3 sm:tracking-wide max-[459px]:min-h-7 shadow-[0_3px_0_0_rgba(146,108,30,0.25)]',
                 previewDate ? 'border-white bg-violet-500 text-white' : 'border-white/80 bg-white/70 text-ink',
               )}
             >
               <FlaskConical className="size-3.5" />
-              {/* Phones only have room for the date, or just the flask, next to the skip chips. */}
+              {/* Phones only have room for the flask next to the skip chips and the bell. */}
               {previewDate ? (
-                <span className="hidden min-[380px]:inline">
-                  <span className="hidden min-[440px]:inline">Preview: </span>
+                <span className="hidden min-[460px]:inline">
+                  <span className="hidden sm:inline">Preview: </span>
                   {E.formatShortDate(previewDate)}
                 </span>
               ) : (
-                <span className="hidden min-[440px]:inline">Preview date</span>
+                <span className="hidden sm:inline">Preview date</span>
               )}
             </button>
+            <NotificationBell />
             <ProfileButton />
           </div>
         </div>
@@ -119,39 +129,9 @@ export function Header() {
                   2027 CHALLENGE • DAY {info.dayOfYear}
                 </div>
               </div>
-              <div className="flex w-full max-w-md items-stretch overflow-hidden rounded-full border-[3px] border-white bg-white shadow-[0_4px_0_0_rgba(146,108,30,0.25)]">
-                <button
-                  type="button"
-                  aria-label="Previous day"
-                  disabled={selectedDate <= E.CHALLENGE_START}
-                  onClick={() => setSelectedDate(E.addDays(selectedDate, -1))}
-                  className="grid w-11 shrink-0 place-items-center bg-cream-deep text-ink disabled:opacity-30"
-                >
-                  <ChevronLeft className="size-6" strokeWidth={3} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedDate(home)}
-                  className="min-w-0 flex-1 truncate px-2 py-2 text-center font-display text-[15px] font-semibold tracking-wide uppercase sm:text-lg"
-                  title="Back to today"
-                >
-                  {E.formatLongDate(selectedDate)} •{' '}
-                  <span className={info.dayType === 'STRENGTH' ? 'text-sky-ink' : 'text-mint-deep'}>
-                    {info.dayType === 'STRENGTH' ? '💪 Strength Day' : '🏃 Cardio / Core Day'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next day"
-                  disabled={selectedDate >= E.CHALLENGE_END}
-                  onClick={() => setSelectedDate(E.addDays(selectedDate, 1))}
-                  className="grid w-11 shrink-0 place-items-center bg-cream-deep text-ink disabled:opacity-30"
-                >
-                  <ChevronRight className="size-6" strokeWidth={3} />
-                </button>
-              </div>
-              {/* Tucked onto the date bar's lower edge: this month's skips belong to the date, not the wallet. */}
-              <MonthSkipsChip userId={me.id} date={selectedDate} className="relative -mt-4" />
+              <DayBar date={selectedDate} person={me} onChange={setSelectedDate} className="max-w-md">
+                {E.formatLongDate(selectedDate)} •
+              </DayBar>
               <DayBadges info={info} />
               <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[13px] font-bold text-ink/80">
                 <Countdown />

@@ -1,5 +1,5 @@
 import * as E from './harderEveryday'
-import type { DailyLog, Group, GroupMember, Profile, RescueRequest, Snapshot, World } from './types'
+import type { DailyLog, Group, GroupMember, GroupPlayer, MonthlyWallet, Profile, RescueRequest, Snapshot, World } from './types'
 
 export function findLogIn(s: Snapshot, userId: string, date: E.ISODate): DailyLog | undefined {
   return s.logs.find((l) => l.user_id === userId && l.log_date === date)
@@ -26,7 +26,10 @@ export function newLog(groupId: string, userId: string, date: E.ISODate): DailyL
     jumps: 0,
     video_posted: false,
     note: null,
-    missed_video_reason: null,
+    comment: null,
+    resolved_via: null,
+    grace_note: null,
+    pulled_for: null,
     expiring_skips_used: 0,
     banked_skips_used: 0,
     rescue_carry_units: 0,
@@ -34,6 +37,24 @@ export function newLog(groupId: string, userId: string, date: E.ISODate): DailyL
     updated_at: new Date().toISOString(),
   }
 }
+
+/** Someone who has just joined a group, as the database would create them. Their first day is `today`. */
+export const newPlayer = (groupId: string, userId: string, joinedAt: string, today: E.ISODate): GroupPlayer => ({
+  group_id: groupId,
+  user_id: userId,
+  status: 'ACTIVE',
+  grace_start_date: null,
+  grace_deadline_date: null,
+  grace_month: null,
+  eliminated_date: null,
+  eliminated_at: null,
+  eliminated_reason: null,
+  revived_count: 0,
+  last_revived_at: null,
+  banked_skips: 0,
+  settled_through: E.addDays(E.maxDate(today, E.CHALLENGE_START), -1),
+  joined_at: joinedAt,
+})
 
 /** My log in one of my groups, whichever is on screen. */
 export const myLogIn = (w: World, groupId: string, date: E.ISODate) =>
@@ -69,6 +90,9 @@ export const isInvolved = (r: RescueRequest, userId: string) =>
 
 export const membersOf = (w: { groupMembers: GroupMember[] }, groupId: string) => w.groupMembers.filter((m) => m.group_id === groupId)
 
+export const isOwner = (w: { groupMembers: GroupMember[] }, groupId: string, userId: string) =>
+  membersOf(w, groupId).some((m) => m.user_id === userId && m.role === 'owner')
+
 /** My friend groups, in the order I joined them ("Just me" isn't one). */
 export function myGroups(w: World): Group[] {
   const joined = new Map(w.groupMembers.filter((m) => m.user_id === w.meId).map((m) => [m.group_id, m.joined_at]))
@@ -82,17 +106,13 @@ export const personalSpace = (w: World) => w.groups.find((g) => g.personal_of ==
 export function scopeToGroup(w: World, groupId: string): Snapshot {
   const accounts = new Map(w.accounts.map((a) => [a.id, a]))
   const players = new Map(w.players.filter((p) => p.group_id === groupId).map((p) => [p.user_id, p]))
+  const videos = new Map(w.videos.filter((v) => v.group_id === groupId).map((v) => [v.user_id, v]))
   const profiles: Profile[] = []
   for (const { user_id, joined_at } of membersOf(w, groupId)) {
     const account = accounts.get(user_id)
     if (!account) continue
-    const { status, eliminated_date, eliminated_reason, banked_skips } = players.get(user_id) ?? {
-      status: 'ACTIVE' as const,
-      eliminated_date: null,
-      eliminated_reason: null,
-      banked_skips: 0,
-    }
-    profiles.push({ ...account, status, eliminated_date, eliminated_reason, banked_skips, joined_at: players.get(user_id)?.joined_at ?? joined_at })
+    const player = players.get(user_id) ?? newPlayer(groupId, user_id, joined_at, E.CHALLENGE_START)
+    profiles.push({ ...player, ...account, videos: videos.get(user_id) ?? { verified: 0, streak: 0 } })
   }
   profiles.sort((a, b) => Number(b.id === w.meId) - Number(a.id === w.meId) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
   const ids = new Set(profiles.map((p) => p.id))
@@ -136,10 +156,37 @@ export function unitsOfLog(log: DailyLog): number {
   return E.missionUnits(missionOfLog(log), valuesOfLog(log))
 }
 
+/**
+ * What rest days scheduled from `from` on have set aside, soonest first. Scheduling takes nothing out of a wallet: a rest
+ * day is paid when it closes. A month that is yet to begin brings its own skips; one they were away for has none.
+ * Twin of he_held_skips.
+ */
+export function heldSkips(
+  planned: readonly E.ISODate[],
+  wallets: readonly MonthlyWallet[],
+  banked: number,
+  from: E.ISODate,
+  today: E.ISODate,
+): E.ScheduledSkip[] {
+  const dates = planned.filter((d) => d >= from)
+  if (dates.length === 0) return []
+  const months = Array.from({ length: 12 }, (_, m) => {
+    const ym = E.yearMonthOf(E.toISODate(E.CHALLENGE_YEAR, m, 1))
+    const w = wallets.find((x) => x.year_month === ym)
+    if (w) return { expiringLeft: w.expiring_skips_left, reservedToCome: w.banked_granted && ym > E.yearMonthOf(from) ? E.BANKED_SKIPS_PER_MONTH : 0 }
+    return ym < E.yearMonthOf(today)
+      ? { expiringLeft: 0, reservedToCome: 0 }
+      : { expiringLeft: E.EXPIRING_SKIPS_PER_MONTH, reservedToCome: E.BANKED_SKIPS_PER_MONTH }
+  })
+  return E.forecastSkips(dates, E.bankedOn(from, banked, wallets), months)
+}
+
+/** The skips someone can use on `date`. */
 export function walletOf(s: Snapshot, userId: string, date: E.ISODate): E.WalletState & { hasWallet: boolean } {
-  const w = s.wallets.find((x) => x.user_id === userId && x.year_month === E.yearMonthOf(date))
+  const wallets = s.wallets.filter((x) => x.user_id === userId)
+  const w = wallets.find((x) => x.year_month === E.yearMonthOf(date))
   const p = s.profiles.find((x) => x.id === userId)
-  return { expiringLeft: w?.expiring_skips_left ?? 0, banked: p?.banked_skips ?? 0, hasWallet: !!w }
+  return { expiringLeft: w?.expiring_skips_left ?? 0, banked: E.bankedOn(date, p?.banked_skips ?? 0, wallets), hasWallet: !!w }
 }
 
 /**
@@ -166,24 +213,16 @@ export function reservedSkips(s: Snapshot, userId: string, today: E.ISODate): nu
  */
 export function scheduledSkips(s: Snapshot, userId: string, today: E.ISODate, withDate?: E.ISODate): E.ScheduledSkip[] {
   const person = s.profiles.find((p) => p.id === userId)
-  if (!person || person.status === 'ELIMINATED') return []
-  const dates = new Set(
-    s.logs.filter((l) => l.user_id === userId && l.skip_planned && l.status === 'PENDING' && l.log_date >= today).map((l) => l.log_date),
-  )
+  if (!person || E.isOut(person.status)) return []
+  const dates = new Set(plannedRests(s.logs, userId))
   if (withDate) dates.add(withDate)
-  if (dates.size === 0) return []
-  const thisMonth = E.yearMonthOf(E.clampToChallenge(today))
-  const months = Array.from({ length: 12 }, (_, m) => {
-    const first = E.toISODate(E.CHALLENGE_YEAR, m, 1)
-    const ym = E.yearMonthOf(first)
-    const granted = s.wallets.some((w) => w.user_id === userId && w.year_month === ym && w.banked_granted)
-    return {
-      expiringLeft: monthSkipsLeft(s, userId, first, today),
-      reservedToCome: ym < thisMonth || granted ? 0 : E.BANKED_SKIPS_PER_MONTH,
-    }
-  })
-  return E.forecastSkips([...dates], person.banked_skips, months)
+  const wallets = s.wallets.filter((w) => w.user_id === userId)
+  return heldSkips([...dates], wallets, person.banked_skips, E.maxDate(today, E.CHALLENGE_START), today)
 }
+
+/** Rest days someone has scheduled that aren't settled yet. */
+export const plannedRests = (logs: readonly DailyLog[], userId: string): E.ISODate[] =>
+  logs.filter((l) => l.user_id === userId && l.skip_planned && l.status === 'PENDING').map((l) => l.log_date)
 
 /** A month's expiring skips: still free, and set aside for scheduled rest days. */
 export function monthSkips(s: Snapshot, userId: string, date: E.ISODate, today: E.ISODate) {
@@ -209,11 +248,98 @@ export function lacksSkipsFor(s: Snapshot, userId: string, today: E.ISODate, dat
   return E.skipCostOf(date) > monthSkips(s, userId, date, today).free + reservedBreakdown(s, userId, today).free
 }
 
+/**
+ * Where someone stands on a month's perfect-month bonus (+1 reserved for working out every day of it):
+ * EARNED once the month is over, ON_TRACK while every day so far is worked out, else null — also for a
+ * month that is ahead, not loaded, or has a rest day scheduled.
+ */
+export function perfectMonth(s: Snapshot, userId: string, date: E.ISODate, today: E.ISODate): 'EARNED' | 'ON_TRACK' | null {
+  const ym = E.yearMonthOf(date)
+  if (ym > E.yearMonthOf(today) || (s.months && !s.months.includes(ym))) return null
+  const logs = new Map(s.logs.filter((l) => l.user_id === userId && E.yearMonthOf(l.log_date) === ym).map((l) => [l.log_date, l]))
+  if (ym < E.yearMonthOf(today)) return E.isPerfectMonth(date, (d) => E.isDoneOnTime(logs.get(d))) ? 'EARNED' : null
+  if (!stillIn(s, userId)) return null
+  const onTrack = E.isPerfectMonth(date, (d) => {
+    const log = logs.get(d)
+    return E.isDoneOnTime(log) || (d >= today && (!log || (log.status === 'PENDING' && !log.skip_planned)))
+  })
+  return onTrack ? 'ON_TRACK' : null
+}
+
 /** "1 expiring (Feb) + 2 reserved": what a scheduled rest day uses. */
 export function skipSpendText(x: E.ScheduledSkip): string {
   const month = E.MONTH_SHORT[E.parseISODate(x.date).monthIndex]
   return [x.fromExpiring > 0 && `${x.fromExpiring} expiring (${month})`, x.fromBanked > 0 && `${x.fromBanked} reserved`].filter(Boolean).join(' + ')
 }
+
+/** "1 expiring skip", "1 expiring + 1 reserved skips": what a day used. */
+export const skipsUsedText = (expiring: number, reserved: number): string =>
+  `${[expiring > 0 && `${expiring} expiring`, reserved > 0 && `${reserved} reserved`].filter(Boolean).join(' + ')} skip${expiring + reserved === 1 ? '' : 's'}`
+
+/** In the game, missed days to sort out or not. */
+export const stillIn = (s: Snapshot, userId: string) => s.profiles.some((p) => p.id === userId && !E.isOut(p.status))
+
+/** The missed days someone still has to sort out, oldest first. */
+export function owedDays(s: Snapshot, userId: string): E.ISODate[] {
+  const start = s.profiles.find((p) => p.id === userId)?.grace_start_date
+  if (!start) return []
+  const first = E.addDays(start, -1)
+  return s.logs
+    .filter((l) => l.user_id === userId && l.status === 'MISSED' && l.log_date >= first)
+    .map((l) => l.log_date)
+    .sort()
+}
+
+/**
+ * What happens to the days someone owes if nothing changes before their cutoff: the skips that would pay for them, or null
+ * when they would be out.
+ */
+export function cutoffPlan(s: Snapshot, p: Profile, today: E.ISODate): E.OwedCredit[] | null {
+  const at = p.grace_deadline_date
+  if (!at) return []
+  const wallets = s.wallets.filter((w) => w.user_id === p.id)
+  // The next month can begin before the cutoff: its reserved skip will be there by then.
+  const ym = E.yearMonthOf(at)
+  const toCome = E.isInChallenge(at) && ym > E.yearMonthOf(today) && !wallets.some((w) => w.year_month === ym) ? E.BANKED_SKIPS_PER_MONTH : 0
+  return E.planOwed({
+    owed: owedDays(s, p.id),
+    at,
+    reserved: E.bankedOn(at, p.banked_skips, wallets) + toCome,
+    expiringLeft: (month) => wallets.find((w) => w.year_month === month)?.expiring_skips_left ?? 0,
+    scheduled: heldSkips(plannedRests(s.logs, p.id), wallets, p.banked_skips, today, today),
+  })
+}
+
+/** Whether the one grace period of the month `date` is in has been used. */
+export const graceUsed = (s: Snapshot, userId: string, date: E.ISODate) =>
+  !!s.wallets.find((w) => w.user_id === userId && w.year_month === E.yearMonthOf(date))?.grace_used
+
+/** Missed days friends saved for someone in the month of `date`, over all their groups. */
+export const rescuesReceived = (s: Snapshot, userId: string, date: E.ISODate) =>
+  s.wallets.find((w) => w.user_id === userId && w.year_month === E.yearMonthOf(date))?.rescues_received ?? 0
+
+/** The missed day of a friend that can be saved today: yesterday's. */
+export function savableDay(s: Snapshot, p: Profile, today: E.ISODate): E.ISODate | null {
+  const day = E.addDays(today, -1)
+  return p.id !== s.meId && owedDays(s, p.id).includes(day) ? day : null
+}
+
+/** Why I can't save this friend's missed day right now, or null when I can: rescue_missed_day's checks, said before I try. */
+export function whyNotSave(s: Snapshot, p: Profile, day: E.ISODate, today: E.ISODate): string | null {
+  if (rescuesReceived(s, p.id, day) >= E.MAX_RESCUES_PER_MONTH) return `${E.MAX_RESCUES_PER_MONTH}/${E.MAX_RESCUES_PER_MONTH} monthly rescues used`
+  if (!stillIn(s, s.meId)) return "You're out of the game in this group."
+  if (E.isInChallenge(today) && !E.isWorkoutDone(findLogIn(s, s.meId, today)?.status)) return 'Finish your own workout of today first.'
+  return null
+}
+
+/** My settled days that have no group chat video yet, oldest first. Workouts from a time I was away from the group don't need one here. */
+export const daysWithoutVideo = (s: Snapshot, today: E.ISODate): E.ISODate[] =>
+  s.logs
+    .filter((l) => l.user_id === s.meId && l.log_date < today && lacksVideo(l))
+    .map((l) => l.log_date)
+    .sort()
+
+export const lacksVideo = (l: DailyLog) => E.isSettledStatus(l.status) && !l.video_posted && l.resolved_via !== 'elsewhere'
 
 /** The live (OPEN or COMPLETED) rescue for a target on a date. */
 export function rescueForTarget(s: Snapshot, userId: string, date: E.ISODate): RescueRequest | undefined {
@@ -227,18 +353,75 @@ export function rescuesOn(s: Snapshot, date: E.ISODate): RescueRequest[] {
 export const shareOf = (r: RescueRequest, userId: string) =>
   (r.savior_1_id === userId ? r.savior_1_share_units : 0) + (r.savior_2_id === userId ? r.savior_2_share_units : 0)
 
-/** OPEN rescues the user has claimed that day (load still to carry). */
-export function myOpenClaims(s: Snapshot, userId: string, date: E.ISODate): RescueRequest[] {
+/** Offered, and the friend hasn't said yes or no yet. */
+export const isWaiting = (r: RescueRequest) => r.status === 'OPEN' && !r.accepted_at
+
+export const helpersOf = (r: RescueRequest) => [r.savior_1_id, r.savior_2_id].filter((id) => id !== null)
+
+/** As many helpers as it takes: one, or two for a co-op. */
+export const hasAllHelpers = (r: RescueRequest) => !!r.savior_1_id && (r.mode === 'SOLO' || !!r.savior_2_id)
+
+/** What keeps someone from helping a friend that day: they do their own workout then too, the Regular one. Twin of he_why_not_free. */
+function busyOn(s: Snapshot, userId: string, date: E.ISODate): 'NO_WORKOUT' | 'RESTING' | 'SPECIAL' | 'GETTING_HELP' | null {
+  const log = findLogIn(s, userId, date)
+  if (log?.status === 'SKIPPED' || log?.status === 'SAVED' || log?.status === 'MISSED') return 'NO_WORKOUT'
+  if (log?.status === 'PENDING' && log.skip_planned) return 'RESTING'
+  if (log?.mode === 'SPECIAL_EVENT') return 'SPECIAL'
+  const help = rescueForTarget(s, userId, date)
+  return help?.status === 'OPEN' && help.accepted_at ? 'GETTING_HELP' : null
+}
+
+/** The helpers of a request who could do it as things stand. */
+export const freeHelpersOf = (s: Snapshot, r: RescueRequest) =>
+  helpersOf(r).filter((id) => stillIn(s, id) && !busyOn(s, id, r.request_date))
+
+/**
+ * Offers someone said no to and can still accept: the day isn't over or done, no other help is lined up
+ * for it, and at least one of the helpers is still free.
+ */
+export function declinedOffers(s: Snapshot, userId: string, today: E.ISODate): RescueRequest[] {
+  if (!stillIn(s, userId)) return []
   return s.rescues.filter(
-    (r) => r.request_date === date && r.status === 'OPEN' && (r.savior_1_id === userId || r.savior_2_id === userId),
+    (r) =>
+      r.declined_at &&
+      r.target_user_id === userId &&
+      r.request_date >= today &&
+      !E.isSettledStatus(findLogIn(s, userId, r.request_date)?.status) &&
+      !rescueForTarget(s, userId, r.request_date) &&
+      freeHelpersOf(s, r).length > 0,
   )
+}
+
+/** OPEN help the user gives that day, offers included: no rest day and no Special Event for them then. */
+export function helpingOn(s: Snapshot, userId: string, date: E.ISODate): RescueRequest[] {
+  return s.rescues.filter((r) => r.request_date === date && r.status === 'OPEN' && helpersOf(r).includes(userId))
+}
+
+/** The part of it that was accepted: load still to carry. */
+export const myOpenClaims = (s: Snapshot, userId: string, date: E.ISODate) => helpingOn(s, userId, date).filter((r) => r.accepted_at)
+
+/** A friend who said yes to help, or asked for it, still needs a helper that day, and I could be the one. */
+function needsMe(s: Snapshot, r: RescueRequest, today: E.ISODate): boolean {
+  const friend = s.profiles.find((p) => p.id === r.target_user_id)
+  return stillIn(s, s.meId) && !!friend && !!r.accepted_at && !hasAllHelpers(r) && !whyNotHelp(s, friend, r.request_date, today)
+}
+
+/**
+ * Help still to come on any day but this one, soonest first; with `userId`, only where they are helped or
+ * helping, and for me also where a friend still needs a helper: whoever steps out finds the way back there.
+ */
+export function upcomingHelp(s: Snapshot, today: E.ISODate, except: E.ISODate, userId?: string): RescueRequest[] {
+  return s.rescues
+    .filter((r) => r.status === 'OPEN' && r.request_date >= today && r.request_date !== except)
+    .filter((r) => !userId || isInvolved(r, userId) || (userId === s.meId && needsMe(s, r, today)))
+    .sort((a, b) => a.request_date.localeCompare(b.request_date))
 }
 
 export function reservedUnitsOf(s: Snapshot, userId: string, date: E.ISODate): number {
   return myOpenClaims(s, userId, date).reduce((sum, r) => sum + shareOf(r, userId), 0)
 }
 
-export type Badge = 'CLEARED' | 'SPECIAL' | 'RESTING' | 'SAVED' | 'SOS' | 'NOT_YET' | 'MISSED' | 'ELIMINATED' | 'READY'
+export type Badge = 'CLEARED' | 'SPECIAL' | 'RESTING' | 'SAVED' | 'SOS' | 'HELP' | 'NOT_YET' | 'MISSED' | 'ELIMINATED' | 'READY'
 
 export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISODate): Badge {
   if (p.status === 'ELIMINATED' && (!p.eliminated_date || p.eliminated_date <= date)) return 'ELIMINATED'
@@ -255,19 +438,49 @@ export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISOD
     case 'MISSED':
       return 'MISSED'
   }
-  if (!E.isInChallenge(date) || date > today) return 'READY'
-  const open = rescueForTarget(s, p.id, date)
-  if (open?.status === 'OPEN') return 'SOS'
+  const help = rescueForTarget(s, p.id, date)
+  const agreed = help?.status === 'OPEN' && help.accepted_at
+  if (!E.isInChallenge(date) || date > today) return agreed ? 'HELP' : 'READY'
   // No wallet at all: this month's skips are just about to be added (a group joined a moment ago).
   const wallet = walletOf(s, p.id, date)
   if (date === today && wallet.hasWallet && !E.canAffordSkip(date, wallet)) return 'SOS'
-  return 'NOT_YET'
+  return agreed ? 'HELP' : 'NOT_YET'
+}
+
+/** Help a Friend: anyone else whose day isn't done yet, skips left or not, while there is room for a helper. */
+export function canHelp(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISODate): boolean {
+  if (p.id === s.meId || !['SOS', 'HELP', 'NOT_YET', 'READY'].includes(badgeFor(s, p, date, today))) return false
+  const r = rescueForTarget(s, p.id, date)
+  return !r || !r.savior_2_id || isInvolved(r, s.meId)
+}
+
+/** Why I can't help this friend that day, or null when I can: offer_help's checks, said before I try. */
+export function whyNotHelp(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISODate): string | null {
+  const notThen = (why: string) => `${why} Pick another day above.`
+  switch (busyOn(s, s.meId, date)) {
+    case 'NO_WORKOUT':
+      return notThen('You have to do your own workout that day to help a friend.')
+    case 'RESTING':
+      return 'You have a rest day scheduled then. Cancel it first, or pick another day above.'
+    case 'SPECIAL':
+      return "You're on the Special Event that day, and helping needs the Regular workout. Switch back to it, or pick another day above."
+    case 'GETTING_HELP':
+      return notThen("You're getting help that day yourself.")
+  }
+  if (helpingOn(s, p.id, date).length > 0) return notThen(`${p.display_name} is helping a friend that day.`)
+  if (canHelp(s, p, date, today)) return null
+  const status = findLogIn(s, p.id, date)?.status
+  if (E.isWorkoutDone(status)) return notThen(`${p.display_name} already did this workout.`)
+  if (status === 'SKIPPED') return notThen(`${p.display_name} is resting that day.`)
+  if (status === 'SAVED') return notThen(`${p.display_name} already got help for that day.`)
+  if (p.status === 'ELIMINATED') return `${p.display_name} is out of the game.`
+  return notThen(`${p.display_name} already has two helpers that day.`)
 }
 
 export const isDoneBadge = (b: Badge) => b === 'CLEARED' || b === 'SPECIAL' || b === 'RESTING' || b === 'SAVED'
 
 export function doneCount(s: Snapshot, date: E.ISODate, today: E.ISODate) {
-  const members = s.profiles.filter((p) => p.status === 'ACTIVE' || (p.eliminated_date ?? '9999') > date)
+  const members = s.profiles.filter((p) => !E.isOut(p.status) || (p.eliminated_date ?? '9999') > date)
   return { done: members.filter((p) => isDoneBadge(badgeFor(s, p, date, today))).length, total: members.length }
 }
 

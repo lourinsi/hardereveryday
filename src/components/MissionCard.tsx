@@ -1,4 +1,4 @@
-import { Lock, Sparkles, Unlock } from 'lucide-react'
+import { Lock, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
@@ -177,11 +177,6 @@ export function MissionCard({
         {special && (
           <Badge tone="violet" icon={<Sparkles className="size-3.5" />}>
             Clearing it pays a flat +3 reserved skips
-          </Badge>
-        )}
-        {info.isUnlockDay && (
-          <Badge tone="amber" icon={<Unlock className="size-3.5" />}>
-            May 1 unlock: Save a Friend!
           </Badge>
         )}
         {info.isSeptGiftDay && <Badge tone="mint">🎁 Sept 1 gift: +3 reserved skips</Badge>}

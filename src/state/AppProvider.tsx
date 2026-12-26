@@ -4,14 +4,14 @@ import { Toasts } from '../components/Toasts'
 import { Splash } from '../components/Splash'
 import type { DemoBackend } from '../lib/demoBackend'
 import * as E from '../lib/harderEveryday'
-import { membersOf, myGroups, personalSpace, scopeToGroup, walletOf, withSkipEdits } from '../lib/selectors'
+import { membersOf, myGroups, personalSpace, scopeToGroup, stillIn, walletOf, withSkipEdits } from '../lib/selectors'
 import type { Backend, World } from '../lib/types'
 import {
   AppContext,
-  previewStorageKey,
   readStoredGroup,
   readStoredPreview,
   storeGroup,
+  storePreview,
   type AppState,
   type GroupSheetView,
   type TabId,
@@ -24,8 +24,8 @@ import { ME_PARAM, historyState, parseRoute, routeHash, type Route, type RouteHi
 let toastSeq = 0
 let loadSeq = 0
 let appliedSeq = 0
-/** Months the screen needs, for whichever reload comes next. */
-let neededMonths: readonly string[] = []
+/** What the screen needs, for whichever reload comes next: these months, and video streaks up to this day. */
+let needs: { months: readonly string[]; today: E.ISODate } = { months: [], today: E.CHALLENGE_START }
 let skipEditSeq = 0
 /** The last scheduled-skip write per group and day, so quick on/off taps reach the server in order. These never reject. */
 const skipWrites = new Map<string, Promise<void>>()
@@ -39,15 +39,23 @@ interface SkipEdit {
   settledBy?: number
 }
 
+/** The real time, and the app's: the demo runs on its own clock, which Preview Date moves. */
+const readClock = (demo: DemoBackend | null) => ({ real: Date.now(), now: demo ? demo.now() : Date.now() })
+
+/** After the day has changed while the app was open, how long until it asks the server again: the two clocks can differ a little. */
+const SECOND_SYNC_MS = 90_000
+
 export function AppProvider({ backend, demo, children }: { backend: Backend; demo: DemoBackend | null; children: ReactNode }) {
   const [loaded, setLoaded] = useState<World | null>(null)
   const [skipEdits, setSkipEdits] = useState<SkipEdit[]>([])
   const world = useMemo(() => loaded && withSkipEdits(loaded, skipEdits), [loaded, skipEdits])
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [nowMs, setNowMs] = useState(() => Date.now())
-  const [previewDate, setPreviewState] = useState<E.ISODate | null>(() => readStoredPreview(backend.mode))
-  const realToday = E.manilaToday(nowMs)
-  const today = previewDate ?? realToday
+  const [clock, setClock] = useState(() => readClock(demo))
+  const nowMs = clock.now
+  const realToday = E.getEffectiveToday(clock.real)
+  const [storedPreview, setStoredPreview] = useState<E.ISODate | null>(() => (demo ? null : readStoredPreview()))
+  const today = demo ? E.getEffectiveToday(nowMs) : (storedPreview ?? realToday)
+  const previewDate = demo ? (today === realToday ? null : today) : storedPreview
   const [selectedDate, setSelectedDate] = useState<E.ISODate>(() => E.clampToChallenge(today))
   const [hash, setHash] = useState(() => window.location.hash)
   const route = useMemo(() => parseRoute(hash), [hash])
@@ -60,7 +68,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const [busy, setBusy] = useState(false)
 
   // The group on screen. A Calendar link names its own; otherwise it's the last one used on this device.
-  const [groupPref, setGroupPref] = useState(() => parseRoute(window.location.hash).group ?? readStoredGroup(backend.mode))
+  const [groupPref, setGroupPref] = useState(() => parseRoute(window.location.hash).group ?? (demo ? null : readStoredGroup()))
   const [groupSheet, openGroupSheet] = useState<GroupSheetView | null>(null)
   const groups = useMemo(() => (world ? myGroups(world) : []), [world])
   const activeGroup = groups.find((g) => g.id === groupPref) ?? groups[0] ?? null
@@ -74,35 +82,38 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     [skipEdits, spaceId],
   )
   useEffect(() => {
-    if (activeGroupId) storeGroup(backend.mode, activeGroupId)
-  }, [backend, activeGroupId])
+    if (activeGroupId && !demo) storeGroup(activeGroupId)
+  }, [demo, activeGroupId])
   const groupsRef = useRef(groups)
   useEffect(() => {
     groupsRef.current = groups
   }, [groups])
 
-  // 1-second clock for countdowns (Manila midnight / launch).
+  // 1-second clock for countdowns (4:00 AM in Manila / launch).
   useEffect(() => {
-    const t = setInterval(() => setNowMs(Date.now()), 1000)
+    const t = setInterval(() => setClock(readClock(demo)), 1000)
     return () => clearInterval(t)
-  }, [])
+  }, [demo])
 
-  // The months the screen needs: around the day and its last two weeks, and around the Calendar's month
-  // (with its neighbours, so paging through it doesn't wait).
+  const [popupMonth, setPopupMonth] = useState<number | null>(null)
+  // The months the screen needs: around the day and its last two weeks, missed days that can still be sorted out, and
+  // around the Calendar's (or its popup's) month (with its neighbours, so paging through it doesn't wait).
   const viewMonth = tab === 'calendar' ? (route.month ?? E.parseISODate(dateView ?? selectedDate).monthIndex) : null
   const needed = useMemo(() => {
-    const days = [selectedDate, E.addDays(selectedDate, -13), today, E.addDays(today, -1), ...(dateView ? [dateView] : [])]
-    if (viewMonth !== null) days.push(...[-1, 0, 1].map((n) => E.toISODate(E.CHALLENGE_YEAR, Math.min(11, Math.max(0, viewMonth + n)), 1)))
+    const days = [selectedDate, E.addDays(selectedDate, -13), today, E.addDays(today, -E.GRACE_DAYS - 1), ...(dateView ? [dateView] : [])]
+    for (const m of [viewMonth, popupMonth]) {
+      if (m !== null) days.push(...[-1, 0, 1].map((n) => E.toISODate(E.CHALLENGE_YEAR, Math.min(11, Math.max(0, m + n)), 1)))
+    }
     return [...new Set(days.map((d) => E.yearMonthOf(E.clampToChallenge(d))))].sort()
-  }, [selectedDate, today, dateView, viewMonth])
+  }, [selectedDate, today, dateView, viewMonth, popupMonth])
   useEffect(() => {
-    neededMonths = needed
-  }, [needed])
+    needs = { months: needed, today }
+  }, [needed, today])
 
   // Answers arrive in order; one that was overtaken anyway must not replace fresher data.
   const reload = useCallback(() => {
     const seq = ++loadSeq
-    return backend.load(neededMonths).then(
+    return backend.load(needs.months, needs.today).then(
       (next) => {
         if (seq < appliedSeq) return
         appliedSeq = seq
@@ -118,8 +129,11 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
 
   useEffect(() => {
     void reload()
-    return backend.subscribe(() => void reload())
-  }, [backend, reload])
+    return backend.subscribe(() => {
+      if (demo) setClock(readClock(demo))
+      void reload()
+    })
+  }, [backend, demo, reload])
 
   const isLoaded = useCallback((date: E.ISODate) => !loaded?.months || loaded.months.includes(E.yearMonthOf(date)), [loaded])
   const missingMonths = loaded?.months ? needed.filter((m) => !loaded.months?.includes(m)).join() : ''
@@ -127,36 +141,34 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     if (missingMonths) void reload()
   }, [missingMonths, reload])
 
-  // When "today" changes (midnight or Preview Date), jump the view and sync rules.
+  // When "today" changes (4:00 AM or Preview Date), jump the view and sync rules.
   const [syncedToday, setSyncedToday] = useState(today)
   if (syncedToday !== today) {
     setSyncedToday(today)
     setSelectedDate(E.clampToChallenge(today))
   }
   useEffect(() => {
-    if (demo) {
-      demo.setToday(today)
-      return
-    }
-    void (async () => {
+    const sync = async () => {
       try {
         if (E.isInChallenge(today)) await backend.ensureWallets(E.yearMonthOf(today))
-        // Server-side closing follows the real Manila date (never the preview date).
+        // Server-side closing follows the real clock (never the preview date).
         if (realToday > E.CHALLENGE_START) await backend.closeOverdueDays()
         await reload()
       } catch (err) {
         console.warn('Daily sync failed', err)
       }
-    })()
+    }
+    void sync()
+    const justChanged = Date.now() - E.closesAt(E.addDays(realToday, -1)) < SECOND_SYNC_MS
+    if (demo || !justChanged) return
+    const again = setTimeout(() => void sync(), SECOND_SYNC_MS)
+    return () => clearTimeout(again)
   }, [backend, demo, today, realToday, reload])
 
   // A group I just created or joined (or "Just me", after leaving the last one) has no skips for this month yet.
   const meId = loaded?.meId ?? null
   const needsWallet =
-    !!snapshot &&
-    E.isInChallenge(today) &&
-    snapshot.profiles.some((p) => p.id === meId && p.status === 'ACTIVE') &&
-    !walletOf(snapshot, snapshot.meId, today).hasWallet
+    !!snapshot && E.isInChallenge(today) && stillIn(snapshot, snapshot.meId) && !walletOf(snapshot, snapshot.meId, today).hasWallet
   useEffect(() => {
     if (!needsWallet) return
     backend.ensureWallets(E.yearMonthOf(today)).then(reload, (err: unknown) => console.warn('Adding skips failed', err))
@@ -200,15 +212,14 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     setHash(window.location.hash)
   }, [])
 
-  const setPreviewDate = useCallback((d: E.ISODate | null) => {
-    try {
-      if (d) localStorage.setItem(previewStorageKey(backend.mode), d)
-      else localStorage.removeItem(previewStorageKey(backend.mode))
-    } catch {
-      /* ignore */
-    }
-    setPreviewState(d)
-  }, [backend])
+  const setPreviewDate = useCallback(
+    (d: E.ISODate | null) => {
+      if (demo) return demo.setToday(d)
+      storePreview(d)
+      setStoredPreview(d)
+    },
+    [demo],
+  )
 
   const notify = useCallback((text: string, tone: ToastTone = 'info') => {
     const id = ++toastSeq
@@ -299,6 +310,14 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     [go, calendarMonth, calendarPersonId, friendParam, activeGroupId],
   )
 
+  const openPersonCalendar = useCallback(
+    (personId: string, date: E.ISODate = selectedDate) => {
+      go({ tab: 'calendar', date: null, month: E.parseISODate(date).monthIndex, friend: friendParam(personId), group: activeGroupId }, 'push')
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    },
+    [go, selectedDate, friendParam, activeGroupId],
+  )
+
   const openDateView = useCallback(
     (date: E.ISODate) => {
       const grid: Route = { tab: 'calendar', date: null, month: calendarMonth, friend: friendParam(calendarPersonId), group: activeGroupId }
@@ -353,7 +372,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     [go, world, calendarPersonId, friendParam],
   )
 
-  // The server accepts the effective date when it is the real Manila date, or while its
+  // The server accepts today's date when it is the real challenge day, or while its
   // preview window is open (demo: always; Supabase: before launch or app_config.preview_mode).
   const serverAccepts = useCallback(
     (date: E.ISODate, allowLater: boolean) =>
@@ -361,11 +380,11 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     [snapshot, realToday],
   )
   const isLive = useCallback((date: E.ISODate) => E.isInChallenge(date) && date === today && serverAccepts(date, false), [today, serverAccepts])
-  const canLog = useCallback((date: E.ISODate) => me?.status === 'ACTIVE' && isLive(date), [me, isLive])
+  const inGame = !!me && !E.isOut(me.status)
+  const canLog = useCallback((date: E.ISODate) => inGame && isLive(date), [inGame, isLive])
   const canPlan = useCallback(
-    (date: E.ISODate) =>
-      !!snapshot && me?.status === 'ACTIVE' && E.isInChallenge(date) && date >= today && serverAccepts(date, true),
-    [snapshot, me, today, serverAccepts],
+    (date: E.ISODate) => inGame && E.isInChallenge(date) && date >= today && serverAccepts(date, true),
+    [inGame, today, serverAccepts],
   )
 
   const value = useMemo<AppState | null>(
@@ -395,6 +414,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             calendarMonth,
             calendarPersonId,
             setCalendarView,
+            setPopupMonth,
+            openPersonCalendar,
             dateView,
             openDateView,
             stepDateView,
@@ -435,6 +456,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       calendarMonth,
       calendarPersonId,
       setCalendarView,
+      setPopupMonth,
+      openPersonCalendar,
       dateView,
       openDateView,
       stepDateView,

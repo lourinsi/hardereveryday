@@ -4,14 +4,12 @@ import { AuthScreen } from './components/AuthScreen'
 import { Shell } from './components/Shell'
 import { Splash } from './components/Splash'
 import { DemoBackend } from './lib/demoBackend'
-import { manilaToday } from './lib/harderEveryday'
 import { isDemoSignedIn, supabase } from './lib/supabase'
 import { SupabaseBackend } from './lib/supabaseBackend'
 import { AppProvider } from './state/AppProvider'
-import { readStoredPreview } from './state/appContext'
 
 function DemoRoot() {
-  const [backend] = useState(() => new DemoBackend(readStoredPreview('demo') ?? manilaToday()))
+  const [backend] = useState(() => new DemoBackend())
   return (
     <AppProvider backend={backend} demo={backend}>
       <Shell />

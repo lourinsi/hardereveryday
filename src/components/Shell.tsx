@@ -20,7 +20,7 @@ function DemoBanner() {
     return (
       <div className="relative mx-auto -mt-2 mb-4 flex max-w-2xl justify-center px-4">
         <div className="inline-flex flex-wrap items-center justify-center gap-x-1.5 rounded-full border-2 border-violet-200 bg-violet-50 px-3 py-1 text-xs font-extrabold text-violet-700">
-          <span className="whitespace-nowrap">🧸 Demo Mode · sample data</span>
+          <span className="whitespace-nowrap">🧸 Demo Mode · resets on refresh</span>
           <button type="button" onClick={() => void backend.signOut()} className="whitespace-nowrap underline underline-offset-2">
             Sign out →
           </button>
@@ -35,15 +35,15 @@ function DemoBanner() {
         onClick={() => setOpen(true)}
         className="inline-flex flex-wrap items-center justify-center gap-x-1.5 rounded-full border-2 border-violet-200 bg-violet-50 px-3 py-1 text-xs font-extrabold text-violet-700"
       >
-        <span className="whitespace-nowrap">🧸 Demo Mode · saved on this device</span>
+        <span className="whitespace-nowrap">🧸 Demo Mode · resets on refresh</span>
         <span className="whitespace-nowrap underline underline-offset-2">Connect Supabase →</span>
       </button>
 
       <Sheet open={open} onClose={() => setOpen(false)} title="🧸 Demo Mode — Connect Supabase">
         <div className="space-y-4">
           <p className="text-sm font-semibold text-ink-soft">
-            Right now everything lives in this browser with 2 sample groups — Barkada (Leo &amp; Mark) and Gym Bros (Mark, Dave
-            &amp; Sam) — perfect for testing every rule with Preview Date. To play for real with your group, connect a free Supabase project:
+            This is a test with 2 sample groups that is never saved: refresh to start over — Barkada (Leo, Mark, Bea &amp; Kiko) and Gym Bros (Mark,
+            Dave &amp; Sam) — perfect for testing every rule with Preview Date. To play for real with your group, connect a free Supabase project:
           </p>
           <SupabaseSetupSteps />
           <details className="rounded-2xl border-2 border-dashed border-line-strong p-3">
@@ -61,7 +61,7 @@ function DemoBanner() {
                 tone="white"
                 size="sm"
                 onClick={() => {
-                  if (window.confirm('Reset Demo Data? Your logs, groups, the 4 sample friends and every skip start fresh.')) {
+                  if (window.confirm('Reset Demo Data? Your logs, groups, the 6 sample friends and every skip start fresh.')) {
                     demo.reset()
                     notify('Demo data reset ✨', 'success')
                     setOpen(false)

@@ -1,56 +1,90 @@
 import { Lock, Video } from 'lucide-react'
 import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, lacksSkipsFor, nameOf, rescueForTarget, scheduledSkips, skipSpendText, summaryOfLog, walletOf } from '../lib/selectors'
-import type { DailyLog, Profile } from '../lib/types'
+import { dayList, dayPhrase, namesOf } from '../lib/notifications'
+import {
+  findLogIn,
+  graceUsed,
+  hasAllHelpers,
+  helpersOf,
+  helpingOn,
+  isWaiting,
+  lacksSkipsFor,
+  lacksVideo,
+  nameOf,
+  owedDays,
+  perfectMonth,
+  rescueForTarget,
+  scheduledSkips,
+  skipSpendText,
+  skipsUsedText,
+  summaryOfLog,
+  walletOf,
+} from '../lib/selectors'
+import type { DailyLog, Profile, RescueRequest } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Mascot } from './Mascot'
 import { ChunkyButton, Notice, Sheet, Toggle } from './ui'
 
 /**
  * Banner for a settled / special day: mine, or a friend's (read-only, from the Calendar's Date View).
- * Only my own day, on the day itself, gets a live GC video toggle.
+ * My GC video can be ticked off on the day itself, and on any settled day after it.
  */
 export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLog | undefined; person: Profile }) {
-  const { snapshot, me, backend, run, canLog, activeGroup, otherGroups } = useApp()
+  const { snapshot, me, today, backend, run, isLive, activeGroup, otherGroups } = useApp()
   const isMe = person.id === me.id
-  const editable = isMe && canLog(date)
-  // A friend's days before they were knocked out still show what they did.
-  const out = person.status === 'ELIMINATED' && (isMe || !person.eliminated_date || person.eliminated_date <= date)
-  if (out) {
-    return isMe ? (
-      <Notice tone="sos" icon={<span className="text-2xl">🍕</span>} title="You're out — libre food time!">
-        {me.eliminated_reason ?? 'Eliminated.'} If this was a mistake, the group&apos;s owner can bring you back in Rules → Group admin.
-        {otherGroups.length > 0 && ` This only counts in ${activeGroup?.name ?? 'this group'}: your other group goes on.`}
-      </Notice>
-    ) : (
-      <Notice tone="slate" icon={<span className="text-2xl">🍕</span>} title={`${person.display_name} is out — owes the group libre food`}>
-        {person.eliminated_reason ?? 'Eliminated.'}
-      </Notice>
-    )
-  }
-  if (!log) return null
+  const settled = E.isSettledStatus(log?.status)
+  const canPost = isMe && (isLive(date) || (date < today && settled))
   // "Just me" has no group chat to send a video to.
-  const videoToggle = activeGroup && (
+  const videoToggle = activeGroup && log && (
     <Toggle
       checked={log.video_posted}
-      disabled={!editable}
+      disabled={!canPost}
       onChange={(next) => void run(() => backend.setVideoPosted(snapshot.groupId, date, next), next ? 'Video check-in ✓' : undefined)}
       label="Sent video to Group Chat!"
     />
   )
+  const noVideo = canPost && !!log && lacksVideo(log) && activeGroup && <p className="text-xs font-bold text-ink-soft">📹 No video yet. It keeps your verified streak going.</p>
+
+  // Days before someone was knocked out still show what they did.
+  if (E.isOut(person.status) && (!person.eliminated_date || person.eliminated_date <= date)) {
+    const forFun = E.isWorkoutDone(log?.status) && (
+      <Notice tone="mint" icon={<span className="text-2xl">💪</span>} title="Worked out anyway, just for fun">
+        {summaryOfLog(log)}
+      </Notice>
+    )
+    return (
+      <>
+        <Notice
+          tone={isMe ? 'sos' : 'slate'}
+          icon={<span className="text-2xl">🍕</span>}
+          title={isMe ? "Eliminated: you're out, libre food time!" : `${person.display_name} is eliminated and owes the group libre food`}
+        >
+          {person.eliminated_reason ?? 'Eliminated.'}
+          {isMe && ' You can keep logging workouts for fun. Only the group’s owner can bring you back, in Rules → Group admin.'}
+          {isMe && otherGroups.length > 0 && ` This only counts in ${activeGroup?.name ?? 'this group'}: your other group goes on.`}
+        </Notice>
+        {forFun}
+      </>
+    )
+  }
+  if (!log) return null
   if (log.status === 'SKIPPED') {
-    const used = log.expiring_skips_used + log.banked_skips_used
+    const used = log.expiring_skips_used + log.banked_skips_used > 0 ? skipsUsedText(log.expiring_skips_used, log.banked_skips_used) : null
+    const pulled = log.resolved_via === 'pulled_scheduled_skip'
+    const sources = snapshot.logs.filter((l) => l.user_id === person.id && l.pulled_for === date).map((l) => l.log_date)
+    const [title, text] = pulled
+      ? ['Missed, but covered 🪝', `${sources.length > 0 ? `The skip scheduled for ${dayList(sources.sort())}` : 'A skip scheduled for later'} paid for it`]
+      : log.resolved_via === 'auto_skip'
+        ? ['Auto-skipped ⏰', `Not done by ${E.CUTOFF}, so free skips paid for it`]
+        : ['Rest day 😴', null]
     return (
       <section className="card flex flex-col items-center gap-3 p-5 text-center">
         <Mascot mood="sleepy" className="size-24" />
-        <div className="font-display text-2xl font-semibold">Rest day 😴</div>
-        <p className="text-sm font-bold text-ink-soft">
-          Used {used} skip{used === 1 ? '' : 's'} ({log.expiring_skips_used} expiring{log.banked_skips_used ? ` + ${log.banked_skips_used} reserved` : ''})
-          {log.note ? ` · ${log.note}` : ''}
-        </p>
+        <div className="font-display text-2xl font-semibold">{title}</div>
+        <p className="text-sm font-bold text-ink-soft">{[text, used && `${used} used`, log.note].filter(Boolean).join(' · ')}</p>
         {videoToggle}
-        {activeGroup && !log.video_posted && editable && <p className="text-xs font-bold text-sos-ink">Rest days still need a GC video before midnight!</p>}
+        {noVideo}
       </section>
     )
   }
@@ -58,10 +92,12 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
     const r = rescueForTarget(snapshot, person.id, date)
     return (
       <section className="card flex flex-col items-center gap-3 p-5 text-center">
-        <div className="text-5xl">🤝</div>
-        <div className="font-display text-2xl font-semibold">{isMe ? 'You were saved!' : `${person.display_name} was saved!`}</div>
+        <div className="text-5xl">{r?.late ? '🛟' : '🤝'}</div>
+        <div className="font-display text-2xl font-semibold">
+          {r?.late ? (isMe ? 'A friend saved you!' : `${person.display_name} was saved!`) : isMe ? 'A friend helped you!' : `${person.display_name} got help!`}
+        </div>
         <p className="text-sm font-bold text-ink-soft">
-          {r ? `Carried by ${nameOf(snapshot, r.savior_1_id)}${r.savior_2_id ? ` + ${nameOf(snapshot, r.savior_2_id)}` : ''}.` : ''}
+          {r ? `${r.late ? 'Missed, and done the day after' : 'Carried'} by ${nameOf(snapshot, r.savior_1_id)}${r.savior_2_id ? ` + ${nameOf(snapshot, r.savior_2_id)}` : ''}.` : ''}
           {isMe && ' Pay the thank-you tax below and post your GC video.'}
         </p>
         {videoToggle}
@@ -69,30 +105,61 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
     )
   }
   if (log.status === 'MISSED') {
+    const until = owedDays(snapshot, person.id).includes(date) && person.grace_deadline_date
     return (
       <Notice tone="sos" icon={<span className="text-2xl">❌</span>} title="Missed day">
-        No workout, skip or rescue before midnight.
+        No workout, skip or help before {E.CUTOFF}.
+        {until && !isMe && ` ${person.display_name} has until ${E.formatCutoff(until)} to sort it out.`}
       </Notice>
     )
   }
   if (E.isWorkoutDone(log.status)) {
-    const look = {
-      CLEARED: { tone: 'mint', icon: '🎉', title: 'CLEARED! Day done.' },
-      SPECIAL_CLEARED: { tone: 'violet', icon: '🌟', title: `DAY ${E.dayOfYear(date)} SPECIAL EVENT CLEARED! +3 reserved skips` },
-    } as const
-    const l = look[log.status as keyof typeof look]
+    const special = log.status === 'SPECIAL_CLEARED'
+    const later = log.resolved_via === 'grace_self'
+    const title = special
+      ? `DAY ${E.dayOfYear(date)} SPECIAL EVENT CLEARED! +3 reserved skips`
+      : later
+        ? 'Cleared in the grace period'
+        : log.resolved_via === 'elsewhere'
+          ? 'Worked out in another group'
+          : 'CLEARED! Day done.'
     return (
-      <Notice tone={l.tone} icon={<span className="text-2xl">{l.icon}</span>} title={l.title}>
-        {summaryOfLog(log)}
-        {log.note ? ` · ${log.note}` : ''}
-        {activeGroup && !log.video_posted && editable && <span className="mt-1 block text-sos-ink">📹 Toggle “Sent video to Group Chat!” before midnight.</span>}
+      <Notice tone={special ? 'violet' : 'mint'} icon={<span className="text-2xl">{special ? '🌟' : later ? '⏳' : '🎉'}</span>} title={title}>
+        {[summaryOfLog(log), log.grace_note && `“${log.grace_note}”`, log.note].filter(Boolean).join(' · ')}
+        {canPost && lacksVideo(log) && activeGroup && <span className="mt-1 block">📹 No video yet: tick “Sent video to Group Chat!” once it&apos;s there.</span>}
       </Notice>
     )
   }
   return null
 }
 
-/** Use-a-skip / SOS card for a PENDING day. */
+/** A rest day was scheduled here, but its skip had to pay for a missed day: it's a workout day again. */
+export function PulledSkipNotice({ log, person }: { log: DailyLog; person: Profile }) {
+  const { me } = useApp()
+  if (!log.pulled_for || log.skip_planned) return null
+  const mine = person.id === me.id
+  return (
+    <Notice tone="amber" icon={<span className="text-2xl">🪝</span>} title={`${mine ? 'Your' : `${person.display_name}'s`} skip for this day is gone`}>
+      It went to the missed {E.formatShortDate(log.pulled_for)}, so {E.formatShortDate(log.log_date)} is an active workout day now.
+    </Notice>
+  )
+}
+
+/** Where the help I'm getting that day stands. The card itself is on the same page. */
+function MyHelpLine({ r }: { r: RescueRequest }) {
+  const { snapshot, activeGroup } = useApp()
+  const helpers = namesOf(snapshot, helpersOf(r))
+  const text = isWaiting(r)
+    ? `${helpers} offered to do this workout for you. Say yes or no above.`
+    : !r.savior_1_id
+      ? `You asked ${activeGroup?.name ?? 'your group'} for help. You get a 🔔 when someone takes it.`
+      : hasAllHelpers(r)
+        ? `${helpers} will do this workout for you.`
+        : `${helpers} is in, but this co-op still needs a second helper.`
+  return <p className="text-sm font-extrabold text-sky-ink">🤝 {text}</p>
+}
+
+/** Use-a-skip / ask-for-help card for a PENDING day. */
 export function SkipCard({ date }: { date: E.ISODate }) {
   const { snapshot, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet } = useApp()
   const [confirm, setConfirm] = useState(false)
@@ -101,6 +168,23 @@ export function SkipCard({ date }: { date: E.ISODate }) {
   const plan = E.planSkipSpend(info.skipCost, wallet)
   const sos = rescueForTarget(snapshot, me.id, date)
   const log = findLogIn(snapshot, me.id, date)
+  const day = dayPhrase(date, today)
+  const ask = () => {
+    if (activeGroup) void run(() => backend.requestRescue(date, activeGroup.id), `Asked ${activeGroup.name} for help ${day}. They each get a 🔔 🤝`)
+  }
+
+  const helping = helpingOn(snapshot, me.id, date)
+  if (helping.length > 0) {
+    return (
+      <section className="card p-4">
+        <div className="font-display text-lg font-semibold">🦸 No rest {day}</div>
+        <p className="text-sm font-bold text-ink-soft">
+          {helping.some((r) => r.accepted_at) ? "You're helping" : 'You offered to help'} {namesOf(snapshot, helping.map((r) => r.target_user_id))}, so your
+          own workout counts too. To rest after all, step out of helping below.
+        </p>
+      </section>
+    )
+  }
 
   if (date > today || !canLog(date) || log?.skip_planned) {
     // What this day uses alongside the other rest days I've scheduled (or would, if I tick it).
@@ -135,6 +219,16 @@ export function SkipCard({ date }: { date: E.ISODate }) {
             <p className="mt-1 text-sm font-extrabold text-sos-ink">
               ⚠️ {spend.short} skip{spend.short === 1 ? '' : 's'} short. Unless you earn more or cancel another rest day, you&apos;ll have to work out.
             </p>
+          )}
+          {sos && (
+            <div className="mt-1">
+              <MyHelpLine r={sos} />
+            </div>
+          )}
+          {activeGroup && !sos && !log?.skip_planned && (
+            <button type="button" disabled={busy} onClick={ask} className="mt-1 text-sm font-extrabold text-sky-ink underline underline-offset-2">
+              🤝 Or ask a friend to do this workout
+            </button>
           )}
         </div>
         <div className="relative">
@@ -171,10 +265,18 @@ export function SkipCard({ date }: { date: E.ISODate }) {
             {info.isSpecialEvent && ' · earns 0 (the Special Event earns +3)'} · you have {wallet.expiringLeft} expiring + {wallet.banked} reserved
             {held > 0 && ` · ${held} set aside for rest days you scheduled`}
           </p>
+          {sos && <MyHelpLine r={sos} />}
         </div>
-        <ChunkyButton tone="white" onClick={() => setConfirm(true)}>
-          {info.isBoss && <Lock className="size-4 text-amber-ink" />} Use {info.skipCost} skip{info.skipCost > 1 ? 's' : ''}
-        </ChunkyButton>
+        <div className="flex flex-wrap justify-center gap-2">
+          <ChunkyButton tone="white" onClick={() => setConfirm(true)}>
+            {info.isBoss && <Lock className="size-4 text-amber-ink" />} Use {info.skipCost} skip{info.skipCost > 1 ? 's' : ''}
+          </ChunkyButton>
+          {activeGroup && !sos && (
+            <ChunkyButton tone="white" onClick={ask}>
+              🤝 Ask for help
+            </ChunkyButton>
+          )}
+        </div>
         <Sheet open={confirm} onClose={() => setConfirm(false)} title="Take a rest day?">
           <div className="space-y-4">
             <p className="font-semibold">
@@ -184,9 +286,15 @@ export function SkipCard({ date }: { date: E.ISODate }) {
               {plan.fromExpiring > 0 && <li>⏳ {plan.fromExpiring} expiring skip{plan.fromExpiring > 1 ? 's' : ''} (burn first)</li>}
               {plan.fromBanked > 0 && <li>🪙 {plan.fromBanked} reserved skip{plan.fromBanked > 1 ? 's' : ''}</li>}
             </ul>
+            {perfectMonth(snapshot, me.id, date, today) === 'ON_TRACK' && (
+              <p className="text-sm font-extrabold text-amber-ink">
+                🏅 You haven&apos;t used a skip this month. Resting gives up the +{E.PERFECT_MONTH_BONUS} reserved skip for a perfect{' '}
+                {E.MONTH_NAMES[info.monthIndex]}.
+              </p>
+            )}
             {activeGroup && (
               <Notice tone="amber" icon={<Video className="size-5" />}>
-                This uses your {activeGroup.name} skips only. You still need to post your GC video today — every day status counts.
+                This uses your {activeGroup.name} skips only. Post your GC video on rest days too: it keeps your verified streak going.
               </Notice>
             )}
             <div className="flex gap-2">
@@ -206,68 +314,32 @@ export function SkipCard({ date }: { date: E.ISODate }) {
       </section>
     )
   }
+  const graceEnds = me.status === 'GRACE' ? me.grace_deadline_date : null
+  const ifMissed =
+    graceEnds && graceEnds > E.addDays(date, 1)
+      ? `it is one more day to clear before ${E.formatCutoff(graceEnds)}`
+      : graceUsed(snapshot, me.id, date)
+        ? "only a friend can still save it, tomorrow: this month's grace period is used up"
+        : `your ${E.GRACE_DAYS} grace days for this month start`
   return (
     <section className="card space-y-3 border-sos/60 bg-sos-wash/40 p-4">
       <div className="font-display text-lg font-semibold text-sos-ink">🆘 Not enough skips to rest today</div>
       <p className="text-sm font-bold text-ink">
         You have {wallet.expiringLeft} expiring + {wallet.banked} reserved{info.isBoss ? ` and this Boss Day costs ${E.BOSS_SKIP_COST}` : ''}.
-        {info.unlocksActive ? ' Clear the mission or ask a friend to carry you.' : ' Clear the mission today — Save a Friend unlocks May 1.'}
+        {' Clear the mission or ask a friend to carry you.'}
+        {activeGroup && ` If it closes unfinished at ${E.CUTOFF}, ${ifMissed}.`}
       </p>
-      {info.unlocksActive && !sos && activeGroup && (
-        <ChunkyButton tone="sos" onClick={() => void run(() => backend.requestRescue(me.id, date, activeGroup.id), `SOS posted in ${activeGroup.name}! Your friends can claim your rescue 🆘`)}>
-          Ask {activeGroup.emoji} {activeGroup.name} to SAVE ME
+      {!sos && activeGroup && (
+        <ChunkyButton tone="sos" onClick={ask}>
+          Ask {activeGroup.emoji} {activeGroup.name} for help
         </ChunkyButton>
       )}
-      {info.unlocksActive && !sos && !activeGroup && (
+      {!sos && !activeGroup && (
         <ChunkyButton tone="violet" onClick={() => openGroupSheet('join')}>
           Join a group to ask for help
         </ChunkyButton>
       )}
-      {sos && (
-        <p className="text-sm font-extrabold text-sos-ink">
-          Your SOS is live{activeGroup ? ` in ${activeGroup.emoji} ${activeGroup.name}` : ''} — see the rescue board below.
-        </p>
-      )}
-    </section>
-  )
-}
-
-/** Explain a forgotten GC video (allowed until the end of the next day). */
-export function VideoReasonCard({ log }: { log: DailyLog }) {
-  const { backend, run, today } = useApp()
-  const [text, setText] = useState(log.missed_video_reason ?? '')
-  const deadline = E.videoReasonDeadline(log.log_date)
-  const open = today >= log.log_date && today <= deadline
-  return (
-    <section className="card space-y-2 border-amber-pop/70 p-4">
-      <div className="font-display text-lg font-semibold">📹 No GC video for {E.formatShortDate(log.log_date)}</div>
-      <p className="text-sm font-bold text-ink-soft">
-        {log.missed_video_reason
-          ? `Reason on file: “${log.missed_video_reason}”`
-          : open
-            ? `Explain by end of ${E.formatShortDate(deadline)} or it counts as an elimination.`
-            : 'The window to explain has closed.'}
-      </p>
-      {open && (
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void run(() => backend.setMissedVideoReason(log.group_id, log.log_date, text), 'Reason saved — the group will understand 🙏')
-          }}
-        >
-          <input
-            value={text}
-            maxLength={280}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="e.g. Phone died, sent it this morning"
-            className="min-w-0 flex-1 rounded-xl border-2 border-line-strong bg-white px-3 py-2 text-sm font-semibold"
-          />
-          <ChunkyButton type="submit" tone="amber" size="sm" disabled={!text.trim()}>
-            Save
-          </ChunkyButton>
-        </form>
-      )}
+      {sos && <MyHelpLine r={sos} />}
     </section>
   )
 }

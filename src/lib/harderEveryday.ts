@@ -1,10 +1,10 @@
 /**
  * Harder Everyday — pure, deterministic 2027 rule engine + 3-checkbox auto-balancer.
  *
- * Zero React / Supabase imports. Every calendar date is an Asia/Manila (UTC+8,
- * no DST) calendar date expressed as a 'YYYY-MM-DD' string, so browser
- * timezones can never shift a day. Targets are computed from the date — the
- * 365 days are never stored. All scoring is integer-safe:
+ * Zero React / Supabase imports. Every date is an Asia/Manila (UTC+8, no DST) date
+ * expressed as a 'YYYY-MM-DD' string, so browser timezones can never shift a day.
+ * A challenge day runs until 4:00 AM the next morning (getEffectiveToday). Targets
+ * are computed from the date — the 365 days are never stored. All scoring is integer-safe:
  *
  *   STRENGTH  strengthUnits = pullups*12 + pushups*3 + squats          (points × 3)
  *             (a squat is exactly 1/3 pt — 3 squats = 1 pt; shown rounded as 0.33)
@@ -37,8 +37,6 @@ export const TIMEZONE = 'Asia/Manila'
 export const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000
 export const CHALLENGE_START = '2027-01-01'
 export const CHALLENGE_END = '2027-12-31'
-/** Save a Friend (rescues) unlocks on this date. */
-export const UNLOCK_DATE = '2027-05-01'
 export const SEPT_GIFT_DATE = '2027-09-01'
 export const SEPT_GIFT_SKIPS = 3
 export const EXPIRING_SKIPS_PER_MONTH = 4
@@ -47,13 +45,26 @@ export const BANKED_SKIPS_PER_MONTH = 1
 /** The only days that can earn the flat +3 reserved-skip bonus. */
 export const SPECIAL_EVENT_DAYS = [100, 200, 300] as const
 export const SPECIAL_EVENT_BONUS = 3
-/** Resting on a Month-End Boss Day (the last 2 days of each month) costs this many skips. */
-export const BOSS_SKIP_COST = 3
+/** Resting on a Month-End Boss Day (the last 2 days of each month) costs this many skips. Twin of he_skip_cost. */
+export const BOSS_SKIP_COST = 2
 export const RESCUE_BONUS = 1
+/** A missed day can be saved by friends this many times a month, over all of someone's groups. Twin of he_max_rescues. */
+export const MAX_RESCUES_PER_MONTH = 2
+/** Full challenge days after a missed one to sort it out, once a month. */
+export const GRACE_DAYS = 3
+/** Shortest note that clears a missed day by itself. */
+export const GRACE_NOTE_MIN = 3
+/** Reserved skips for a perfect month: every day of it worked out, no skips used. */
+export const PERFECT_MONTH_BONUS = 1
 /** Strength scores in thirds of a point so a squat (1/3 pt) stays integer-exact: push-up 3, pull-up 12, squat 1. */
 export const STRENGTH_UNITS_PER_POINT = 3
 /** Instant of Jan 1, 2027 00:00 in Manila (= Dec 31, 2026 16:00 UTC). */
 export const LAUNCH_INSTANT_MS = Date.UTC(2027, 0, 1) - MANILA_OFFSET_MS
+const DAY_MS = 86_400_000
+/** Challenge days end at 4:00 AM the next morning, so a late-night workout still counts for the day before. */
+const ROLLOVER_MS = 4 * 60 * 60 * 1000
+/** The cutoff in words. */
+export const CUTOFF = '4:00 AM'
 
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -72,7 +83,10 @@ export type DayType = 'STRENGTH' | 'CARDIO_CORE'
 export type DayMode = 'REGULAR' | 'SPECIAL_EVENT'
 export type LogStatus = 'PENDING' | 'CLEARED' | 'SPECIAL_CLEARED' | 'SKIPPED' | 'SAVED' | 'MISSED'
 export type SkipBucket = 'EXPIRING' | 'BANKED'
-export type MemberStatus = 'ACTIVE' | 'ELIMINATED'
+/** GRACE and LAST_CHANCE: still in the game, but with a missed day to sort out before a cutoff. */
+export type MemberStatus = 'ACTIVE' | 'GRACE' | 'LAST_CHANCE' | 'ELIMINATED'
+/** How a day got settled. 'elsewhere': worked out in another group while they were away from this one. */
+export type ResolvedVia = 'normal' | 'skip' | 'auto_skip' | 'pulled_scheduled_skip' | 'rescue' | 'grace_self' | 'elsewhere'
 export type RescueMode = 'SOLO' | 'COOP'
 export type RescueStatus = 'OPEN' | 'COMPLETED' | 'CANCELLED'
 
@@ -114,7 +128,7 @@ export interface DayInfo {
   weekday: number
   /** True day-of-year parity: odd = STRENGTH, even = CARDIO_CORE. Skips never shift it. */
   dayType: DayType
-  /** Last 2 days of every month: target = the month's final day-of-year; resting costs BOSS_SKIP_COST (3) skips. */
+  /** Last 2 days of every month: target = the month's final day-of-year; resting costs BOSS_SKIP_COST skips. */
   isBoss: boolean
   /** Day-of-year of the month's last day (Jan = 31 … Dec = 365). */
   doyOfMonthEnd: number
@@ -125,8 +139,6 @@ export interface DayInfo {
   /** 1× requirement of the REGULAR mission in scaled integer units. */
   requiredUnits: number
   skipCost: 1 | typeof BOSS_SKIP_COST
-  unlocksActive: boolean
-  isUnlockDay: boolean
   /** Only true while ENABLE_SEPT_GIFT is on. */
   isSeptGiftDay: boolean
   /** Days 100 / 200 / 300 — the only days that can earn +3 reserved skips. */
@@ -213,12 +225,12 @@ function fromUtcMs(ms: number): ISODate {
 }
 
 export function addDays(iso: ISODate, days: number): ISODate {
-  return fromUtcMs(utcMs(iso) + days * 86_400_000)
+  return fromUtcMs(utcMs(iso) + days * DAY_MS)
 }
 
 /** Whole days from `a` to `b` (b - a). */
 export function diffDays(a: ISODate, b: ISODate): number {
-  return Math.round((utcMs(b) - utcMs(a)) / 86_400_000)
+  return Math.round((utcMs(b) - utcMs(a)) / DAY_MS)
 }
 
 export const compareDates = (a: ISODate, b: ISODate) => (a < b ? -1 : a > b ? 1 : 0)
@@ -239,15 +251,27 @@ export const yearMonthOf = (iso: ISODate) => iso.slice(0, 7)
 export const isInChallenge = (iso: ISODate) => iso >= CHALLENGE_START && iso <= CHALLENGE_END
 export const clampToChallenge = (iso: ISODate) => minDate(maxDate(iso, CHALLENGE_START), CHALLENGE_END)
 
-/** Today's calendar date in Manila for a given instant. */
-export function manilaToday(nowMs: number = Date.now()): ISODate {
-  return fromUtcMs(Math.floor((nowMs + MANILA_OFFSET_MS) / 86_400_000) * 86_400_000)
+/** The date on a calendar in Manila at a given instant: only to say when something happened. Rules go by getEffectiveToday. */
+export function manilaDate(nowMs: number = Date.now()): ISODate {
+  return fromUtcMs(Math.floor((nowMs + MANILA_OFFSET_MS) / DAY_MS) * DAY_MS)
 }
 
-export function msUntilManilaMidnight(nowMs: number = Date.now()): number {
-  const local = nowMs + MANILA_OFFSET_MS
-  return 86_400_000 - (((local % 86_400_000) + 86_400_000) % 86_400_000)
+/**
+ * The challenge day it is: the Manila date 4 hours ago, so until 4:00 AM it is still the day before. Only Day 1 opens
+ * at midnight sharp, which makes it 28 hours long. Twin of he_effective_today in supabase/schema.sql.
+ */
+export function getEffectiveToday(nowMs: number = Date.now()): ISODate {
+  const day = manilaDate(nowMs - ROLLOVER_MS)
+  return nowMs >= LAUNCH_INSTANT_MS ? maxDate(day, CHALLENGE_START) : day
 }
+
+/** The instant a challenge day closes: 4:00 AM in Manila the next morning. */
+export const closesAt = (iso: ISODate): number => utcMs(iso) + DAY_MS + ROLLOVER_MS - MANILA_OFFSET_MS
+
+export const msUntilRollover = (nowMs: number = Date.now()) => closesAt(getEffectiveToday(nowMs)) - nowMs
+
+/** Between midnight and 4:00 AM: the calendar has moved on, the challenge day hasn't. */
+export const isLateNight = (nowMs: number = Date.now()) => manilaDate(nowMs) > getEffectiveToday(nowMs)
 
 export const msUntilLaunch = (nowMs: number = Date.now()) => Math.max(0, LAUNCH_INSTANT_MS - nowMs)
 
@@ -278,6 +302,9 @@ export function formatShortDate(iso: ISODate): string {
 }
 
 export const formatWeekdayDate = (iso: ISODate) => `${WEEKDAY_SHORT[weekdayOf(iso)]}, ${formatShortDate(iso)}`
+
+/** A cutoff: "Apr 15 · 4:00 AM". */
+export const formatCutoff = (iso: ISODate) => `${formatShortDate(iso)} · ${CUTOFF}`
 
 // ---------------------------------------------------------------------------
 // Daily targets
@@ -312,9 +339,8 @@ export function regularTarget(iso: ISODate): number {
 
 export const isSpecialEventDay = (iso: ISODate) => (SPECIAL_EVENT_DAYS as readonly number[]).includes(dayOfYear(iso))
 
-/** Boss days cost 3 skips; Days 100/200/300 (never month-end in 2027) and every other day cost 1. */
+/** Boss days cost BOSS_SKIP_COST; Days 100/200/300 (never month-end in 2027) and every other day cost 1. */
 export const skipCostOf = (iso: ISODate): 1 | typeof BOSS_SKIP_COST => (isSpecialEventDay(iso) ? 1 : isBossDay(iso) ? BOSS_SKIP_COST : 1)
-export const unlocksActive = (iso: ISODate) => iso >= UNLOCK_DATE
 export const isSeptGiftDay = (iso: ISODate) => ENABLE_SEPT_GIFT && iso === SEPT_GIFT_DATE
 
 export const unitsForTarget = (family: DayType, target: number) => (family === 'STRENGTH' ? target * STRENGTH_UNITS_PER_POINT : target * 180)
@@ -339,8 +365,6 @@ export function getDayInfo(iso: ISODate): DayInfo {
     targetTenths: dayType === 'CARDIO_CORE' ? target : 0,
     requiredUnits: unitsForTarget(dayType, target),
     skipCost: skipCostOf(iso),
-    unlocksActive: unlocksActive(iso),
-    isUnlockDay: iso === UNLOCK_DATE,
     isSeptGiftDay: isSeptGiftDay(iso),
     isSpecialEvent: special,
     specialPushups: special ? doy : 0,
@@ -658,7 +682,17 @@ export function missionEquivalents(mission: Mission, multiplier = 1): string[] {
 
 export const totalSkips = (w: WalletState) => w.expiringLeft + w.banked
 
-/** Expiring skips always burn first; reserved covers the rest (mixing allowed on 3-skip Boss Days). */
+/**
+ * Reserved skips someone can use on a day. A month's skip counts from its 1st: one that is already there for a
+ * later month doesn't yet. That happens when a month's last day is closed after the next one has begun, and
+ * while testing jumps around in time.
+ */
+export function bankedOn(iso: ISODate, banked: number, wallets: readonly { year_month: string; banked_granted: boolean }[]): number {
+  const later = wallets.filter((w) => w.banked_granted && w.year_month > yearMonthOf(iso)).length
+  return Math.max(0, banked - later * BANKED_SKIPS_PER_MONTH)
+}
+
+/** Expiring skips always burn first; reserved covers the rest (mixing allowed on Boss Days). */
 export function planSkipSpend(cost: number, wallet: WalletState) {
   const fromExpiring = Math.min(cost, Math.max(0, wallet.expiringLeft))
   const fromBanked = cost - fromExpiring
@@ -702,8 +736,92 @@ export function forecastSkips(
 
 export const canAffordSkip = (iso: ISODate, wallet: WalletState) => planSkipSpend(skipCostOf(iso), wallet).affordable
 
-/** A friend may be saved when they can't afford today's skip (0 normal / <3 boss) and it's May 1+. */
-export const rescueEligible = (iso: ISODate, wallet: WalletState) => unlocksActive(iso) && !canAffordSkip(iso, wallet)
+// ---------------------------------------------------------------------------
+// Missed days: grace, last chance and the skips that can still pay for them
+// ---------------------------------------------------------------------------
+
+export const isOut = (s: MemberStatus | null | undefined) => s === 'ELIMINATED'
+/** In the game, with a missed day to sort out. */
+export const owesDays = (s: MemberStatus | null | undefined) => s === 'GRACE' || s === 'LAST_CHANCE'
+
+/**
+ * The time there is to sort out a missed day: 3 full days of grace once a month (that of the missed day), else one last
+ * day on which a friend can still save it. `deadline` is the day whose 4:00 AM ends it. Twin of he_miss_day.
+ */
+export function missedWindow(missed: ISODate, graceUsed: boolean): { status: 'GRACE' | 'LAST_CHANCE'; start: ISODate; deadline: ISODate } {
+  const days = graceUsed ? 1 : GRACE_DAYS
+  return { status: graceUsed ? 'LAST_CHANCE' : 'GRACE', start: addDays(missed, 1), deadline: addDays(missed, days + 1) }
+}
+
+/** Which grace day it is, 1 to 3. */
+export const graceDay = (today: ISODate, start: ISODate) => Math.min(GRACE_DAYS, Math.max(1, diffDays(start, today) + 1))
+
+/** One skip that pays for (part of) a missed day. */
+export interface OwedCredit {
+  missed: ISODate
+  bucket: SkipBucket
+  /** The scheduled rest day that gave it up, or null for a skip that was free. */
+  source: ISODate | null
+}
+
+/**
+ * How the days someone still owes are paid at the cutoff, 4:00 AM on `at`: one credit per skip, or null when it isn't
+ * enough for all of them, and then nothing is touched. Oldest day first. Each takes the free expiring skips of its own month,
+ * then free reserved ones; after that, rest days scheduled from `at` on give theirs up: same-month expiring before
+ * reserved, the soonest day first. A rest on `at` itself, which has just begun, only goes when nothing else is left.
+ * What a pulled Boss Day has too much is simply free again. Twin of he_plan_owed in supabase/schema.sql.
+ */
+export function planOwed(args: {
+  owed: readonly ISODate[]
+  at: ISODate
+  /** Reserved skips in hand at the cutoff. */
+  reserved: number
+  /** Expiring skips left in a month ("2027-04"). */
+  expiringLeft: (yearMonth: string) => number
+  /** What scheduled rest days have set aside (forecastSkips), soonest first. */
+  scheduled: readonly ScheduledSkip[]
+}): OwedCredit[] | null {
+  const { at } = args
+  // Scheduled days can count on reserved skips that later months will add. Only the ones in hand can pay now.
+  let inHand = args.reserved
+  const held = args.scheduled
+    .filter((x) => x.affordable)
+    .map((x) => {
+      const fromBanked = Math.min(x.fromBanked, inHand)
+      inHand -= fromBanked
+      return { date: x.date, month: yearMonthOf(x.date), fromExpiring: x.fromExpiring, fromBanked }
+    })
+  const pools: { bucket: SkipBucket; month: string | null; source: ISODate | null; left: number; free: boolean }[] = []
+  for (const month of new Set(args.owed.map(yearMonthOf))) {
+    const setAside = held.reduce((n, h) => n + (h.month === month ? h.fromExpiring : 0), 0)
+    pools.push({ bucket: 'EXPIRING', month, source: null, left: args.expiringLeft(month) - setAside, free: true })
+  }
+  pools.push({ bucket: 'BANKED', month: null, source: null, left: inHand, free: true })
+  for (const h of held) {
+    if (h.date < at) continue
+    pools.push({ bucket: 'EXPIRING', month: h.month, source: h.date, left: h.fromExpiring, free: false })
+    pools.push({ bucket: 'BANKED', month: null, source: h.date, left: h.fromBanked, free: false })
+  }
+  const rank = (p: (typeof pools)[number]) =>
+    [p.free ? 0 : 1, !p.free && p.source === at ? 1 : 0, p.bucket === 'EXPIRING' ? 0 : 1, p.source ?? ''].join('|')
+  const credits: OwedCredit[] = []
+  for (const missed of [...args.owed].sort()) {
+    for (let i = 0; i < skipCostOf(missed); i++) {
+      const [best] = pools
+        .filter((p) => p.left > 0 && (p.bucket === 'BANKED' || p.month === yearMonthOf(missed)))
+        .sort((a, b) => (rank(a) < rank(b) ? -1 : 1))
+      if (!best) return null
+      best.left--
+      if (best.source) for (const p of pools) if (p.source === best.source) p.free = true
+      credits.push({ missed, bucket: best.bucket, source: best.source })
+    }
+  }
+  return credits
+}
+
+/** The rest days a plan calls off, soonest first. */
+export const pulledDays = (credits: readonly OwedCredit[]): ISODate[] =>
+  [...new Set(credits.map((c) => c.source).filter((d) => d !== null))].sort()
 
 /** Co-op saviors split the target's REGULAR 1× load: [savior1, savior2]. */
 export function coopShares(requiredUnits: number): [number, number] {
@@ -723,25 +841,29 @@ export function finishNeed(mission: Mission, carryUnits: number): number {
 
 export const isWorkoutDone = (s: LogStatus | undefined | null) =>
   s === 'CLEARED' || s === 'SPECIAL_CLEARED'
+/** Worked out on the day itself, in this group's game: what a perfect month is made of. */
+export const isDoneOnTime = (l: { status: LogStatus; resolved_via: ResolvedVia | null } | undefined) =>
+  isWorkoutDone(l?.status) && (l?.resolved_via ?? 'normal') === 'normal'
+/** A perfect month: all of its days worked out on time. A rest, a day a friend covered, one you cleared later or one before you joined breaks it. */
+export const isPerfectMonth = (iso: ISODate, onTime: (date: ISODate) => boolean) => monthDates(iso).every(onTime)
 export const isSettledStatus = (s: LogStatus | undefined | null) =>
   isWorkoutDone(s) || s === 'SKIPPED' || s === 'SAVED'
 
-/** A forgotten GC video can be explained until the end of the following day. */
-export const videoReasonDeadline = (iso: ISODate) => addDays(iso, 1)
+export interface VideoStats {
+  /** Settled days with their video. */
+  verified: number
+  /** How many of them in a row, up to now. */
+  streak: number
+}
 
-export function videoNeedsReason(args: {
-  date: ISODate
-  today: ISODate
-  status: LogStatus | null | undefined
-  videoPosted: boolean
-  reason: string | null | undefined
-}): boolean {
-  return (
-    args.today > args.date &&
-    isSettledStatus(args.status) &&
-    !args.videoPosted &&
-    !(args.reason ?? '').trim()
-  )
+/**
+ * Verified videos over someone's settled days. The first one without a video starts the streak over, but `today`
+ * can't break it yet: its video can still come. Missed days don't count either way. Twin of video_stats in supabase/schema.sql.
+ */
+export function videoStats(days: readonly { date: ISODate; posted: boolean }[], today: ISODate): VideoStats {
+  const gap = days.reduce((last, d) => (!d.posted && d.date < today && d.date > last ? d.date : last), '')
+  const posted = days.filter((d) => d.posted)
+  return { verified: posted.length, streak: posted.filter((d) => d.date > gap).length }
 }
 
 // ---------------------------------------------------------------------------
@@ -757,6 +879,12 @@ export function monthGrid(monthIndex: number, year = CHALLENGE_YEAR): (ISODate |
   const weeks: (ISODate | null)[][] = []
   for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7))
   return weeks
+}
+
+/** Every date of the month `iso` is in. */
+export function monthDates(iso: ISODate): ISODate[] {
+  const { year, monthIndex } = parseISODate(iso)
+  return Array.from({ length: daysInMonth(year, monthIndex) }, (_, i) => toISODate(year, monthIndex, i + 1))
 }
 
 export function challengeDates(): ISODate[] {
@@ -799,10 +927,9 @@ export const PREVIEW_PRESETS: readonly { date: ISODate; tag: string }[] = [
   { date: '2027-01-02', tag: 'Day 2' },
   { date: '2027-01-30', tag: 'Jan Boss 🔒' },
   { date: '2027-01-31', tag: 'Jan Boss 🔒' },
-  { date: '2027-02-01', tag: 'Parity flip' },
+  { date: '2027-02-01', tag: 'New month 🏅' },
   { date: '2027-02-02', tag: 'Parity flip' },
   { date: '2027-04-10', tag: 'Day 100 ⭐' },
-  { date: '2027-05-01', tag: 'Unlocks 🔓' },
   { date: '2027-07-19', tag: 'Day 200 ⭐' },
   { date: '2027-10-27', tag: 'Day 300 ⭐' },
   { date: '2027-12-30', tag: 'Final Boss 🔒' },

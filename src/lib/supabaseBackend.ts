@@ -10,8 +10,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import * as E from './harderEveryday'
 import {
   BackendError,
+  NOTIFICATION_ROWS,
   type Account,
   type ActionResult,
+  type AppNotification,
   type Backend,
   type DailyLog,
   type Group,
@@ -19,6 +21,7 @@ import {
   type GroupPlayer,
   type LogWorkoutInput,
   type MonthlyWallet,
+  type PlayerVideos,
   type ProfilePatch,
   type RescueRequest,
   type SkipTransaction,
@@ -58,6 +61,8 @@ export class SupabaseBackend implements Backend {
   private cache: Cache | null = null
   /** Every month asked for so far. */
   private wanted = new Set<string>()
+  /** The day video streaks count up to. */
+  private today: E.ISODate = E.getEffectiveToday()
   private running: Promise<World> | null = null
   private waiting: Promise<World> | null = null
 
@@ -95,8 +100,9 @@ export class SupabaseBackend implements Backend {
    * one is running shares a single follow-up, which starts after it and so includes every change
    * made up to now.
    */
-  load(months: readonly string[]): Promise<World> {
+  load(months: readonly string[], today: E.ISODate): Promise<World> {
     for (const m of months) this.wanted.add(m)
+    this.today = today
     if (this.waiting) return this.waiting
     if (!this.running) return this.start()
     const next = () => {
@@ -122,15 +128,18 @@ export class SupabaseBackend implements Backend {
       this.fetchAll<GroupPlayer>('group_players', ['group_id', 'user_id']),
       this.fetchAll<Account>('profiles', ['id']),
       this.fetchAll<MonthlyWallet>('monthly_wallets', ['group_id', 'user_id', 'year_month']),
-      // Rescues are few and have no change date: refetch the span on screen.
-      months.length > 0
-        ? this.fetchAll<RescueRequest>('rescue_requests', ['created_at', 'id'], (q) =>
-            q.gte('request_date', `${months[0]}-01`).lte('request_date', monthEnd(months[months.length - 1])),
-          )
-        : Promise.resolve([]),
+      // Rescues are few and have no change date: refetch the span on screen, and all from today on. Those can be
+      // months ahead, and one I said no to is still mine to accept.
+      this.fetchAll<RescueRequest>('rescue_requests', ['created_at', 'id'], (q) => {
+        const ahead = `status.eq.OPEN,request_date.gte.${E.getEffectiveToday()}`
+        return q.or(months.length > 0 ? `${ahead},and(request_date.gte.${months[0]}-01,request_date.lte.${monthEnd(months[months.length - 1])})` : ahead)
+      }),
       this.client.from('app_config').select('preview_mode').maybeSingle(),
+      this.client.from('notifications').select('*').order('id', { ascending: false }).limit(NOTIFICATION_ROWS),
+      this.rpc<PlayerVideos[]>('video_stats', { p_today: this.today }),
     ])
-    const [groupMembers, players, accounts, wallets, rescues, config] = small
+    const [groupMembers, players, accounts, wallets, rescues, config, bell, videos] = small
+    if (bell.error) throw fail('notifications: ', bell.error)
     const cache = await this.refresh(groups.map((g) => g.id).sort().join(), months)
     const previewMode = Boolean((config.data as { preview_mode?: boolean } | null)?.preview_mode)
     return {
@@ -143,7 +152,9 @@ export class SupabaseBackend implements Backend {
       logs: [...cache.logs.values()],
       rescues,
       transactions: [...cache.ledger.values()],
-      previewWindowOpen: previewMode || E.manilaToday() < E.CHALLENGE_START,
+      notifications: (bell.data ?? []) as AppNotification[],
+      videos,
+      previewWindowOpen: previewMode || E.getEffectiveToday() < E.CHALLENGE_START,
       months: [...cache.months],
     }
   }
@@ -157,8 +168,15 @@ export class SupabaseBackend implements Backend {
     const mine = this.client.from('skip_transactions').select('*').eq('user_id', this.userId)
     const [ledger, changed, ...fresh] = await Promise.all([
       lastId > 0 ? mine.gt('id', lastId).order('id', { ascending: true }) : mine.order('id', { ascending: false }).limit(LEDGER_ROWS),
-      // The first time: rest days scheduled in any month, because every one of them sets skips aside.
-      this.fetchLogs((q) => (since ? q.gte('updated_at', since) : q.eq('skip_planned', true).eq('status', 'PENDING'))),
+      // The first time, from any month: rest days that are scheduled, because every one of them sets skips aside, and
+      // my own days that still need a video.
+      this.fetchLogs((q) =>
+        since
+          ? q.gte('updated_at', since)
+          : q.or(
+              `and(skip_planned.eq.true,status.eq.PENDING),and(user_id.eq.${this.userId},video_posted.eq.false,status.in.(CLEARED,SPECIAL_CLEARED,SKIPPED,SAVED))`,
+            ),
+      ),
       ...missing.map((m) => this.fetchLogs((q) => q.gte('log_date', `${m}-01`).lte('log_date', monthEnd(m)))),
     ])
     if (ledger.error) throw fail('skip_transactions: ', ledger.error)
@@ -181,7 +199,7 @@ export class SupabaseBackend implements Backend {
   }
 
   async exportAll(): Promise<unknown> {
-    const world = await this.load([])
+    const world = await this.load([], this.today)
     const [logs, rescues, transactions] = await Promise.all([
       this.fetchLogs(),
       this.fetchAll<RescueRequest>('rescue_requests', ['created_at', 'id']),
@@ -197,7 +215,7 @@ export class SupabaseBackend implements Backend {
       timer = setTimeout(onChange, 250)
     }
     const channel = this.client.channel('harder-everyday-sync')
-    for (const table of ['daily_logs', 'profiles', 'monthly_wallets', 'rescue_requests', 'groups', 'group_members', 'group_players']) {
+    for (const table of ['daily_logs', 'profiles', 'monthly_wallets', 'rescue_requests', 'groups', 'group_members', 'group_players', 'notifications']) {
       channel.on('postgres_changes', { event: '*', schema: 'public', table }, bump)
     }
     channel.subscribe()
@@ -253,16 +271,24 @@ export class SupabaseBackend implements Backend {
     await this.rpc('set_video_posted', { p_group_id: groupId, p_date: date, p_posted: posted })
   }
 
-  async setMissedVideoReason(groupId: string, date: E.ISODate, reason: string) {
-    await this.rpc('set_missed_video_reason', { p_group_id: groupId, p_date: date, p_reason: reason })
+  async selfClearGraceDay(groupId: string, date: E.ISODate, note: string, proofPosted: boolean) {
+    await this.rpc('self_clear_grace_day', { p_group_id: groupId, p_date: date, p_note: note, p_proof_posted: proofPosted })
   }
 
-  async requestRescue(targetUserId: string, date: E.ISODate, groupId: string) {
-    return this.rpc<string>('request_rescue', { p_target_user_id: targetUserId, p_date: date, p_group_id: groupId })
+  async setDayComment(groupId: string, date: E.ISODate, text: string) {
+    await this.rpc('set_day_comment', { p_group_id: groupId, p_date: date, p_comment: text })
   }
 
-  async claimRescue(requestId: string, mode: E.RescueMode) {
-    await this.rpc('claim_rescue', { p_request_id: requestId, p_mode: mode })
+  async requestRescue(date: E.ISODate, groupId: string) {
+    return this.rpc<string>('request_rescue', { p_date: date, p_group_id: groupId })
+  }
+
+  async offerHelp(targetUserId: string, date: E.ISODate, groupId: string, mode: E.RescueMode) {
+    return this.rpc<RescueRequest>('offer_help', { p_target_user_id: targetUserId, p_date: date, p_group_id: groupId, p_mode: mode })
+  }
+
+  async answerHelp(requestId: string, accept: boolean) {
+    await this.rpc('answer_help', { p_request_id: requestId, p_accept: accept })
   }
 
   async cancelRescue(requestId: string) {
@@ -271,12 +297,16 @@ export class SupabaseBackend implements Backend {
 
   async completeRescueSolo(requestId: string): Promise<ActionResult> {
     await this.rpc('complete_rescue_solo', { p_request_id: requestId })
-    return { message: 'Rescue complete! +1 reserved skip' }
+    return { message: 'You helped a friend! +1 reserved skip' }
   }
 
   async completeRescueCoop(requestId: string): Promise<ActionResult> {
     await this.rpc('complete_rescue_coop', { p_request_id: requestId })
-    return { message: 'Co-op rescue complete! The saved friend picks who gets the +1 skip' }
+    return { message: 'Co-op complete! The helped friend picks who gets the +1 skip' }
+  }
+
+  async rescueMissedDay(groupId: string, targetUserId: string, date: E.ISODate, mode: E.RescueMode) {
+    return this.rpc<RescueRequest>('rescue_missed_day', { p_group_id: groupId, p_target_user_id: targetUserId, p_date: date, p_mode: mode })
   }
 
   async awardCoopSkip(requestId: string, recipientId: string) {
@@ -287,6 +317,10 @@ export class SupabaseBackend implements Backend {
     await this.rpc('confirm_thank_you', { p_request_id: requestId, p_fb: fb, p_ig: ig })
   }
 
+  async markNotificationsRead(upToId: number) {
+    await this.rpc('mark_notifications_read', { p_up_to: upToId })
+  }
+
   async updateProfile(patch: ProfilePatch) {
     await this.rpc('update_profile', {
       p_display_name: patch.display_name ?? null,
@@ -295,8 +329,12 @@ export class SupabaseBackend implements Backend {
     })
   }
 
-  async adminSetStatus(groupId: string, userId: string, status: E.MemberStatus) {
-    await this.rpc('admin_set_member_status', { p_group_id: groupId, p_user_id: userId, p_status: status })
+  async eliminateMember(groupId: string, userId: string) {
+    await this.rpc('admin_set_member_status', { p_group_id: groupId, p_user_id: userId, p_status: 'ELIMINATED' })
+  }
+
+  async reinstateMember(groupId: string, userId: string) {
+    await this.rpc('reinstate_member', { p_group_id: groupId, p_target_user_id: userId })
   }
 
   async createGroup(name: string, emoji: string) {

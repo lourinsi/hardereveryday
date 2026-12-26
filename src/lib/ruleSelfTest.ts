@@ -180,11 +180,11 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('km rounding matches SQL round(km*10)', E.kmToTenths(3.1), 31)
 
   // --- Skip economy ------------------------------------------------------------
-  eq('Boss Days cost 3 skips', E.BOSS_SKIP_COST, 3)
-  eq('every Boss Day costs 3', E.challengeDates().filter((d) => E.isBossDay(d) && E.skipCostOf(d) !== 3).length, 0)
+  eq('Boss Days cost 2 skips', E.BOSS_SKIP_COST, 2)
+  eq('every Boss Day costs 2', E.challengeDates().filter((d) => E.isBossDay(d) && E.skipCostOf(d) !== 2).length, 0)
   eq('every other day costs 1', E.challengeDates().filter((d) => !E.isBossDay(d) && E.skipCostOf(d) !== 1).length, 0)
   const spend = E.planSkipSpend(E.BOSS_SKIP_COST, { expiringLeft: 1, banked: 3 })
-  eq('boss skip burns expiring first', `${spend.fromExpiring}+${spend.fromBanked}`, '1+2')
+  eq('boss skip burns expiring first', `${spend.fromExpiring}+${spend.fromBanked}`, '1+1')
   const forecast = (dates: E.ISODate[], reserved: number, jan = 4) =>
     E.forecastSkips(
       dates,
@@ -195,21 +195,100 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
       .join(' ')
   eq('scheduled skips burn expiring, then reserved', forecast(['2027-01-05', '2027-01-04', '2027-01-06', '2027-01-07', '2027-01-08'], 1), '1+0 1+0 1+0 1+0 0+1')
   eq('scheduled skips use their own month', forecast(['2027-01-05', '2027-02-05'], 0, 1), '1+0 1+0')
-  eq('a scheduled Boss Day mixes both', forecast(['2027-01-30'], 1, 2), '2+1')
-  eq('an unaffordable scheduled day spends nothing', forecast(['2027-01-30', '2027-01-31'], 1, 3), '3+0 short 2')
+  eq('a scheduled Boss Day mixes both', forecast(['2027-01-30'], 1, 1), '1+1')
+  eq('an unaffordable scheduled day spends nothing', forecast(['2027-01-30', '2027-01-31'], 1, 2), '2+0 short 1')
   eq('reserved skips still to come pay for later months', forecast(['2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05'], 0), '1+0 1+0 1+0 1+0 0+1')
-  ok('boss day with 2 skips total is not affordable', !E.canAffordSkip('2027-01-30', { expiringLeft: 2, banked: 0 }))
-  ok('boss day with 2 expiring + 1 reserved is affordable', E.canAffordSkip('2027-01-31', { expiringLeft: 2, banked: 1 }))
+  ok('boss day with 1 skip total is not affordable', !E.canAffordSkip('2027-01-30', { expiringLeft: 1, banked: 0 }))
+  ok('boss day with 1 expiring + 1 reserved is affordable', E.canAffordSkip('2027-01-31', { expiringLeft: 1, banked: 1 }))
   ok('normal day with 1 skip is affordable', E.canAffordSkip('2027-01-29', { expiringLeft: 0, banked: 1 }))
-  ok('no rescues before May 1', !E.rescueEligible('2027-04-30', { expiringLeft: 0, banked: 0 }))
-  ok('rescue on May 1 at 0 skips', E.rescueEligible('2027-05-01', { expiringLeft: 0, banked: 0 }))
-  ok('rescue on a boss day at 2 skips', E.rescueEligible('2027-05-30', { expiringLeft: 2, banked: 0 }))
-  ok('no rescue on a boss day at 3 skips', !E.rescueEligible('2027-05-30', { expiringLeft: 2, banked: 1 }))
+  const handedOut = (...months: string[]) => months.map((m) => ({ year_month: `2027-${m}`, banked_granted: true }))
+  const onDays = ['2027-01-31', '2027-02-01', '2027-02-28', '2027-03-01'].map((d) => E.bankedOn(d, 3, handedOut('01', '02', '03')))
+  eq('a reserved skip counts from the 1st of its month', onDays.join(' '), '1 2 2 3')
+  eq('a month not handed out yet takes nothing away', E.bankedOn('2027-01-31', 1, [...handedOut('01'), { year_month: '2027-02', banked_granted: false }]), 1)
+  eq('earned reserved skips count at once', E.bankedOn('2027-01-10', 4, handedOut('01')), 4)
+  eq('reserved skips never go below 0', E.bankedOn('2027-01-31', 1, handedOut('01', '02', '03')), 0)
+  eq('no day of the year is free to rest at 0 skips', E.challengeDates().filter((d) => E.canAffordSkip(d, { expiringLeft: 0, banked: 0 })).length, 0)
 
-  // --- Asia/Manila clock ---------------------------------------------------------
-  eq('15:59:59Z Dec 31 is still Dec 31 in Manila', E.manilaToday(Date.UTC(2026, 11, 31, 15, 59, 59)), '2026-12-31')
-  eq('16:00Z Dec 31 is Jan 1 in Manila', E.manilaToday(Date.UTC(2026, 11, 31, 16, 0, 0)), '2027-01-01')
+  // --- Perfect month (+1 reserved) -------------------------------------------------
+  const month = (odd?: { status: E.LogStatus; resolved_via: E.ResolvedVia | null }) => (d: E.ISODate) =>
+    E.isDoneOnTime(d === '2027-04-20' ? odd : { status: d === '2027-04-10' ? 'SPECIAL_CLEARED' : 'CLEARED', resolved_via: d < '2027-04-05' ? null : 'normal' })
+  ok('a month of workouts is perfect', E.isPerfectMonth('2027-04-30', month({ status: 'CLEARED', resolved_via: 'normal' })))
+  for (const status of ['SKIPPED', 'SAVED', 'MISSED', 'PENDING', undefined] as const) {
+    ok(`one ${status ?? 'missing'} day breaks a perfect month`, !E.isPerfectMonth('2027-04-30', month(status && { status, resolved_via: null })))
+  }
+  for (const resolved_via of ['grace_self', 'elsewhere'] as const) {
+    ok(`one day cleared by ${resolved_via} breaks a perfect month`, !E.isPerfectMonth('2027-04-30', month({ status: 'CLEARED', resolved_via })))
+  }
+  eq('February has 28 dates', E.monthDates('2027-02-10').length, 28)
+
+  // --- The 4:00 AM Asia/Manila clock ------------------------------------------------
+  /** An instant by the clock on a wall in Manila. */
+  const at = (date: E.ISODate, time: string) => Date.parse(`${date}T${time}+08:00`)
+  for (const [date, time, day, late] of [
+    ['2026-12-31', '23:59:59', '2026-12-31', false], // the launch is at midnight sharp, not at 4:00 AM
+    ['2027-01-01', '00:00:00', '2027-01-01', false],
+    ['2027-01-01', '03:59:59', '2027-01-01', false],
+    ['2027-01-01', '04:00:00', '2027-01-01', false],
+    ['2027-01-02', '00:00:00', '2027-01-01', true],
+    ['2027-01-02', '03:59:59', '2027-01-01', true],
+    ['2027-01-02', '04:00:00', '2027-01-02', false],
+    ['2027-02-01', '03:59:59', '2027-01-31', true],
+    ['2027-02-01', '04:00:00', '2027-02-01', false],
+    ['2027-04-12', '02:00:00', '2027-04-11', true],
+    ['2027-04-12', '04:05:00', '2027-04-12', false],
+    ['2028-01-01', '02:00:00', '2027-12-31', true],
+    ['2028-01-01', '04:00:00', '2028-01-01', false],
+  ] as const) {
+    eq(`${date} ${time} counts for`, E.getEffectiveToday(at(date, time)), day)
+    eq(`${date} ${time} is in the late-night window`, E.isLateNight(at(date, time)), late)
+  }
+  eq('16:00Z Dec 31 is Jan 1 on a Manila calendar', E.manilaDate(Date.UTC(2026, 11, 31, 16, 0, 0)), '2027-01-01')
   eq('launch instant', E.msUntilLaunch(Date.UTC(2026, 11, 31, 16, 0, 0)), 0)
+  eq('Day 1 closes Jan 2 at 4:00 AM', E.closesAt('2027-01-01'), at('2027-01-02', '04:00:00'))
+  eq('Day 1 lasts 28 hours', E.formatClock(E.msUntilRollover(at('2027-01-01', '00:00:00'))), '28:00:00')
+  eq('every other day lasts 24', E.formatClock(E.msUntilRollover(at('2027-01-02', '04:00:00'))), '24:00:00')
+  eq('2 hours left at 2:00 AM', E.formatClock(E.msUntilRollover(at('2027-04-12', '02:00:00'))), '02:00:00')
+
+  // --- Missed days --------------------------------------------------------------
+  const window = (missed: E.ISODate, used: boolean) => Object.values(E.missedWindow(missed, used)).join(' ')
+  eq('Apr 11 missed: 3 full grace days, then the cutoff', window('2027-04-11', false), 'GRACE 2027-04-12 2027-04-15')
+  eq('Jan 31 missed: grace runs into February', window('2027-01-31', false), 'GRACE 2027-02-01 2027-02-04')
+  eq('no grace left: one day for a friend to save it', window('2027-04-11', true), 'LAST_CHANCE 2027-04-12 2027-04-13')
+  eq('grace days count 1, 2, 3', ['2027-04-12', '2027-04-13', '2027-04-14'].map((d) => E.graceDay(d, '2027-04-12')).join(), '1,2,3')
+  eq('the cutoff in words', E.formatCutoff('2027-04-15'), 'Apr 15 · 4:00 AM')
+
+  /** `left`: April's expiring skips; March and May have none. Rest days take what forecastSkips says. */
+  const pay = (owed: E.ISODate[], atDay: E.ISODate, left: number, reserved: number, rests: E.ISODate[] = [], mar = 0) => {
+    const expiringLeft = (ym: string) => (ym === '2027-04' ? left : ym === '2027-03' ? mar : 0)
+    const months = Array.from({ length: 12 }, (_, m) => ({ expiringLeft: expiringLeft(`2027-${String(m + 1).padStart(2, '0')}`), reservedToCome: m > 3 ? 1 : 0 }))
+    const plan = E.planOwed({ owed, at: atDay, reserved, expiringLeft, scheduled: E.forecastSkips(rests, reserved, months) })
+    return plan ? plan.map((c) => `${c.missed.slice(5)}:${c.bucket[0]}${c.source ? '<' + c.source.slice(5) : ''}`).join(' ') : 'out'
+  }
+  eq('nothing at all: out', pay(['2027-04-11'], '2027-04-15', 0, 0), 'out')
+  eq('free expiring before free reserved', pay(['2027-04-11'], '2027-04-15', 1, 1), '04-11:E')
+  eq('the closest rest day gives its skip up', pay(['2027-04-11'], '2027-04-15', 2, 0, ['2027-04-25', '2027-04-20']), '04-11:E<04-20')
+  eq('a free skip goes before a scheduled one', pay(['2027-04-11'], '2027-04-15', 1, 1, ['2027-04-20']), '04-11:B')
+  eq('same-month expiring before reserved', pay(['2027-04-11'], '2027-04-15', 1, 1, ['2027-04-20', '2027-05-02']), '04-11:E<04-20')
+  eq('April skips never pay for March', pay(['2027-03-29'], '2027-04-02', 4, 0, ['2027-04-20']), 'out')
+  eq('reserved ones do', pay(['2027-03-29'], '2027-04-02', 1, 1, ['2027-04-20', '2027-04-25']), '03-29:B<04-25')
+  eq('a Boss Day takes 1 expiring + 1 reserved', pay(['2027-04-29'], '2027-05-03', 1, 1), '04-29:E 04-29:B')
+  eq('a partial skip is combined with a pulled one', pay(['2027-04-29'], '2027-05-03', 0, 2, ['2027-05-20']), '04-29:B 04-29:B<05-20')
+  eq('a pulled Boss Day pays twice', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 2, 0, ['2027-04-29']), '04-11:E<04-29 04-12:E<04-29')
+  eq('enough for one of two: none is touched', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 1, 0, ['2027-04-20']), 'out')
+  eq('a rest day the day before the cutoff keeps its skip', pay(['2027-04-11'], '2027-04-15', 1, 0, ['2027-04-14']), 'out')
+  eq('one on the cutoff day goes last', pay(['2027-04-11'], '2027-04-15', 2, 0, ['2027-04-15', '2027-04-20']), '04-11:E<04-20')
+  eq('but it goes', pay(['2027-04-11'], '2027-04-15', 1, 0, ['2027-04-15']), '04-11:E<04-15')
+  eq('skips a later month will add can not pay now', pay(['2027-04-11'], '2027-04-15', 0, 0, ['2027-05-20']), 'out')
+
+  // --- Verified videos ------------------------------------------------------------
+  const videos = (days: string, today: E.ISODate) => {
+    const v = E.videoStats([...days].map((c, i) => ({ date: E.addDays('2027-04-01', i), posted: c === '1' })), today)
+    return `${v.verified}/${v.streak}`
+  }
+  eq('every video sent', videos('111', '2027-04-04'), '3/3')
+  eq('a day without one starts over', videos('11011', '2027-04-06'), '4/2')
+  eq('the last closed day without one: 0', videos('110', '2027-04-04'), '2/0')
+  eq('today can still get its video', videos('110', '2027-04-03'), '2/2')
 
   // --- Auto-balancer: every day × every checkbox combo × 1× / 2× (a Solo rescue load) ---
   for (const iso of E.challengeDates()) {

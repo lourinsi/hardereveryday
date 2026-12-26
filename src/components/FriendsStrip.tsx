@@ -12,7 +12,7 @@ import { SectionTitle } from './ui'
 /** The active group's day at a glance (the group switcher sits at the top of the page). Today leaves me out. */
 export function FriendsStrip({ date, includeMe = false, title = 'Friends progress' }: { date: ISODate; includeMe?: boolean; title?: string }) {
   const { snapshot, today, activeGroup } = useApp()
-  const [saving, setSaving] = useState<Profile | null>(null)
+  const [helping, setHelping] = useState<Profile | null>(null)
   const { done, total } = doneCount(snapshot, date, today)
   const people = snapshot.profiles.filter((p) => includeMe || p.id !== snapshot.meId)
   if (!activeGroup) return <NoGroupCard />
@@ -24,10 +24,10 @@ export function FriendsStrip({ date, includeMe = false, title = 'Friends progres
       {snapshot.profiles.length === 1 && <InviteNudge />}
       <div className={cx('grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-4', includeMe && snapshot.profiles.length === 1 && 'mt-6')}>
         {people.map((p) => (
-          <FriendCard key={p.id} profile={p} date={date} onSave={setSaving} />
+          <FriendCard key={p.id} profile={p} date={date} onHelp={setHelping} />
         ))}
       </div>
-      {saving && <RescueSheet target={saving} date={date} onClose={() => setSaving(null)} />}
+      {helping && <RescueSheet friend={helping} date={date} onClose={() => setHelping(null)} />}
     </section>
   )
 }

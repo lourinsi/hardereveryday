@@ -269,12 +269,15 @@ export function Popover({
   label,
   children,
   width = 288,
+  align = 'left',
 }: {
   anchor: RefObject<HTMLElement | null>
   onClose: () => void
   label: string
   children: ReactNode
   width?: number
+  /** The edge it shares with the button. */
+  align?: 'left' | 'right'
 }) {
   const panel = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
@@ -293,7 +296,7 @@ export function Popover({
       const above = a.bottom + 8 + h > window.innerHeight - navHeight && a.top - 8 - h > 0
       setPos({
         top: window.scrollY + (above ? a.top - 8 - h : a.bottom + 8),
-        left: Math.max(margin, Math.min(a.left, document.documentElement.clientWidth - w - margin)),
+        left: Math.max(margin, Math.min(align === 'left' ? a.left : a.right - w, document.documentElement.clientWidth - w - margin)),
       })
     }
     place()
@@ -308,7 +311,7 @@ export function Popover({
       window.removeEventListener('keydown', onKey)
       button?.focus({ preventScroll: true })
     }
-  }, [anchor])
+  }, [anchor, align])
   return createPortal(
     <>
       <button type="button" aria-label="Close" tabIndex={-1} className="fixed inset-0 z-[45] cursor-default" onClick={onClose} />

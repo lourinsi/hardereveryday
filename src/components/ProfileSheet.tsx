@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { cx } from '../lib/cx'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
+import { RescuesUsed, StatusPills, VideoStreak } from './PlayerBadges'
 import { ChunkyButton, Sheet } from './ui'
 
 const EMOJIS = ['🐶', '🦁', '🦊', '🐼', '🐨', '🐯', '🐸', '🐵', '🐰', '🐻', '🐧', '🦄', '🐙', '🐢', '🦖', '🐱']
@@ -10,6 +11,24 @@ const COLORS = ['#FFE27A', '#FFD8A8', '#FFC9A8', '#FECACA', '#FBCFE8', '#E9D5FF'
 
 /** An avatar set elsewhere stays pickable even if it isn't one of the presets. */
 const withCurrent = (options: string[], current: string) => (options.includes(current) ? options : [current, ...options])
+
+/** Where I stand in the group on screen. */
+function MyGame() {
+  const { me, today, activeGroup } = useApp()
+  if (!activeGroup) return null
+  return (
+    <section aria-label={`You in ${activeGroup.name}`} className="mb-4 space-y-2 rounded-2xl bg-cream p-3">
+      <div className="text-xs font-extrabold text-ink-soft">
+        You in {activeGroup.emoji} {activeGroup.name}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <StatusPills person={me} />
+        <VideoStreak person={me} />
+        <RescuesUsed person={me} date={today} />
+      </div>
+    </section>
+  )
+}
 
 function ProfileEditor({ onDone }: { onDone: () => void }) {
   const { me, backend, run, busy } = useApp()
@@ -100,6 +119,7 @@ export function ProfileButton() {
         <Avatar profile={me} size="sm" />
       </button>
       <Sheet open={open} onClose={close} title="🙂 My profile">
+        <MyGame />
         <ProfileEditor onDone={close} />
       </Sheet>
     </>

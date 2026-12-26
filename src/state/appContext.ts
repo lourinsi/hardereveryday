@@ -34,14 +34,15 @@ export interface AppState {
   openGroupSheet: (view: GroupSheetView | null) => void
   /** Me, with my status and skips in the group on screen. */
   me: Profile
-  /** Real calendar date in Asia/Manila. */
+  /** The real challenge day: it changes at 4:00 AM in Manila, not at midnight. */
   realToday: ISODate
-  /** Preview Date if set, else realToday. Drives every rule in the UI. */
+  /** The challenge day the app acts on: the Preview Date if set, else realToday. Drives every rule in the UI. */
   today: ISODate
   previewDate: ISODate | null
   setPreviewDate: (d: ISODate | null) => void
   selectedDate: ISODate
   setSelectedDate: (d: ISODate) => void
+  /** The time, moving every second. The demo has its own clock. */
   nowMs: number
   tab: TabId
   setTab: (t: TabId) => void
@@ -50,6 +51,10 @@ export interface AppState {
   calendarPersonId: string
   /** Change the grid's month or friend pill in place (replaces the history entry). */
   setCalendarView: (view: { month?: number; personId?: string }) => void
+  /** Open someone's Calendar grid from another tab, on the month of the selected date. */
+  openPersonCalendar: (personId: string, date?: ISODate) => void
+  /** The month (0–11) a popup is on (the day bar's calendar, Help a friend), so its days get loaded; null once closed. */
+  setPopupMonth: (month: number | null) => void
   /** The day open in the Calendar's full-page Date View (`#calendar?date=…`), else null. */
   dateView: ISODate | null
   /** Open a day from the grid: pushes a history entry, so Back returns to the grid. */
@@ -88,31 +93,58 @@ export function useApp(): AppState {
   return ctx
 }
 
-/** Demo Mode keeps its own Preview date, so one picked there never follows you into your real account. */
-export const previewStorageKey = (mode: Backend['mode']) => (mode === 'demo' ? 'he.previewDate.demo' : 'he.previewDate')
+// Remembered on this device for real accounts only: Demo Mode saves nothing.
+const PREVIEW_KEY = 'he.previewDate'
+const ACTIVE_GROUP_KEY = 'he.activeGroup.supabase'
 
-/** Kept apart per mode: demo group ids mean nothing on Supabase and vice versa. */
-const activeGroupKey = (mode: Backend['mode']) => `he.activeGroup.${mode}`
-
-export function readStoredGroup(mode: Backend['mode']): string | null {
+export function readStoredGroup(): string | null {
   try {
-    return localStorage.getItem(activeGroupKey(mode))
+    return localStorage.getItem(ACTIVE_GROUP_KEY)
   } catch {
     return null
   }
 }
 
-export function storeGroup(mode: Backend['mode'], id: string) {
+export function storeGroup(id: string) {
   try {
-    localStorage.setItem(activeGroupKey(mode), id)
+    localStorage.setItem(ACTIVE_GROUP_KEY, id)
   } catch {
     /* ignore */
   }
 }
 
-export function readStoredPreview(mode: Backend['mode']): ISODate | null {
+const bellKey = (userId: string) => `he.bellSeen.${userId}`
+
+/** Reminders in the bell I have already looked at. News is marked as read on the server instead. */
+export function readSeenReminders(userId: string): string[] {
   try {
-    const v = localStorage.getItem(previewStorageKey(mode))
+    const keys: unknown = JSON.parse(localStorage.getItem(bellKey(userId)) ?? '[]')
+    return Array.isArray(keys) ? keys.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+export function storeSeenReminders(userId: string, keys: readonly string[]) {
+  try {
+    localStorage.setItem(bellKey(userId), JSON.stringify(keys))
+  } catch {
+    /* ignore */
+  }
+}
+
+export function storePreview(date: ISODate | null) {
+  try {
+    if (date) localStorage.setItem(PREVIEW_KEY, date)
+    else localStorage.removeItem(PREVIEW_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+export function readStoredPreview(): ISODate | null {
+  try {
+    const v = localStorage.getItem(PREVIEW_KEY)
     return v && /^2027-\d{2}-\d{2}$/.test(v) ? v : null
   } catch {
     return null

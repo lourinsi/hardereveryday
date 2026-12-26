@@ -27,16 +27,18 @@ const REASONS: Record<string, string> = {
   MONTHLY_BANKED: 'Monthly reserved skip',
   SEPT_MIDWAY_GIFT: 'Sept 1 midway gift',
   SPECIAL_EVENT_BONUS: 'Special Event cleared ⭐',
+  PERFECT_MONTH: 'Perfect month 🏅 no skips used',
   FARMED_2X: '2× Double Load (retired rule)',
-  RESCUE_SOLO: 'Solo rescue reward',
-  RESCUE_COOP: 'Co-op rescue reward',
+  RESCUE_SOLO: 'Helped a friend (solo)',
+  RESCUE_COOP: 'Helped a friend (co-op)',
   SKIP_DAY: 'Rest day',
   SKIP_BOSS_DAY: 'Rest day (Boss Day)',
-  SKIP_DAY_AUTO: 'Auto-skip at midnight',
-  SKIP_BOSS_DAY_AUTO: 'Auto-skip at midnight (Boss Day)',
+  SKIP_DAY_AUTO: `Auto-skip at ${E.CUTOFF}`,
+  SKIP_BOSS_DAY_AUTO: `Auto-skip at ${E.CUTOFF} (Boss Day)`,
+  SKIP_PULLED: 'Scheduled skip pulled for a missed day',
   // Ledger rows written by the earlier rule set.
   SKIP_LOCKED_DAY: 'Rest day (month-end)',
-  SKIP_LOCKED_DAY_AUTO: 'Auto-skip at midnight (month-end)',
+  SKIP_LOCKED_DAY_AUTO: 'Auto-skip (month-end)',
   DEMO_DRAIN: 'Demo: drained',
 }
 
@@ -73,9 +75,13 @@ function SpecialEventDays() {
 }
 
 export function RulesTab() {
-  const { snapshot, activeGroup, groups } = useApp()
+  const { snapshot, activeGroup, groups, today } = useApp()
   const { regular, withSpecials } = E.yearTotals()
-  const ledger = [...snapshot.transactions].sort((a, b) => b.id - a.id).slice(0, 80)
+  // A later month's skips aren't mine yet, even if testing has already handed them out.
+  const ledger = snapshot.transactions
+    .filter((t) => !t.reason.startsWith('MONTHLY_') || !t.log_date || t.log_date <= today)
+    .sort((a, b) => b.id - a.id)
+    .slice(0, 80)
   const day1 = E.missionFor(E.CHALLENGE_START)
   const finalBoss = E.getDayInfo(E.CHALLENGE_END)
   return (
@@ -139,6 +145,14 @@ export function RulesTab() {
           </table>
         </RuleCard>
 
+        <RuleCard emoji="⏰" title={`A day ends at ${E.CUTOFF}`} tone="bg-cream-deep" className="sm:col-span-2">
+          <p>
+            Every challenge day closes at <b>{E.CUTOFF}</b> (Asia/Manila) the next morning, so a workout at 1 AM still counts for the day before. Only Day 1 opens at
+            midnight sharp, on January 1.
+          </p>
+          <p>Months go by the challenge day too: until Feb 1, {E.CUTOFF} it is still Jan 31, with January&apos;s skips.</p>
+        </RuleCard>
+
         <RuleCard emoji="🔒" title="Month-End Boss Days" tone="bg-amber-wash">
           <p>The last 2 days of every month keep the odd/even calendar, but the target jumps to the month&apos;s final day number.</p>
           <p>
@@ -158,26 +172,71 @@ export function RulesTab() {
             push-ups for a flat +{E.SPECIAL_EVENT_BONUS} reserved skips. Push-ups only: it can&apos;t be split into pull-ups or squats.
           </p>
           <SpecialEventDays />
-          <p className="pt-1 text-xs">A friend saved on one of these days never earns the +{E.SPECIAL_EVENT_BONUS}.</p>
+          <p className="pt-1 text-xs">A friend helped on one of these days never earns the +{E.SPECIAL_EVENT_BONUS}.</p>
         </RuleCard>
 
         <RuleCard emoji="🎟️" title="Skip economy" tone="bg-amber-wash">
           <p>
-            Every month: {E.EXPIRING_SKIPS_PER_MONTH} ⏳ expiring (gone at month-end, back-to-back OK) + {E.BANKED_SKIPS_PER_MONTH} 🪙 reserved
+            On the 1st of every month: {E.EXPIRING_SKIPS_PER_MONTH} ⏳ expiring (gone at month-end, back-to-back OK) + {E.BANKED_SKIPS_PER_MONTH} 🪙 reserved
             (stacks forever).
           </p>
           <p>Expiring skips always burn first; reserved covers the rest (mixing allowed on {E.BOSS_SKIP_COST}-skip Boss Days). Scheduled rest days set theirs aside in the same order.</p>
+          <p>
+            <b>Auto-skip:</b> a day you leave unfinished uses up free skips by itself when it closes. Expiring ones first, and only those of its own month.
+          </p>
           <p className="font-extrabold">
-            The only ways to earn more: +{E.SPECIAL_EVENT_BONUS} reserved per Special Event, +{E.RESCUE_BONUS} per friend you save.
+            The only ways to earn more: +{E.SPECIAL_EVENT_BONUS} reserved per Special Event, +{E.RESCUE_BONUS} per friend you help, +{E.PERFECT_MONTH_BONUS} per
+            perfect month.
+          </p>
+          <p>
+            🏅 Perfect month = you worked out every day of it, yourself, from the 1st to the last, without using a skip. The +{E.PERFECT_MONTH_BONUS} reserved
+            lands when the month ends.
           </p>
         </RuleCard>
 
-        <RuleCard emoji="🔓" title="May 1 unlock: Save a Friend" tone="bg-sky-soft/60">
+        <RuleCard emoji="⏳" title="Missed a day?" tone="bg-sos-wash">
+          <p>Only a day your free skips can&apos;t pay for counts as missed. Then:</p>
           <p>
-            🤝 Save a Friend who can&apos;t afford a skip (0 skips, or fewer than {E.BOSS_SKIP_COST} on a Boss Day): <b>Solo</b> = your 1× + their 1× → you get +1.{' '}
-            <b>Co-op</b> = 2 saviors each do their 1× and split the friend&apos;s 1× → +1 total, the friend picks who gets it.
+            <b>Grace period</b>, once a month: {E.GRACE_DAYS} full days to do it late and clear it, with a short note or with your proof posted in the group chat. Days you
+            miss in between are added, but the deadline stays. Miss Apr 11, and you have Apr 12, 13 and 14: it ends Apr 15, {E.CUTOFF}.
           </p>
-          <p>Rescues pay strictly +{E.RESCUE_BONUS}, even on Boss Days.</p>
+          <p>
+            <b>Last chance</b>, when that month&apos;s grace is used up: you can&apos;t clear it yourself any more. Only a friend can save it, the day after.
+          </p>
+          <p>
+            <b>At the deadline</b> your closest scheduled skips pay for what is left, and those days are workout days again. If they can&apos;t cover all of it they stay
+            untouched, and you&apos;re <b>eliminated</b>: libre food for the group 🍕
+          </p>
+        </RuleCard>
+
+        <RuleCard emoji="🛟" title="Save a missed day" tone="bg-rose-50">
+          <p>
+            The day after a friend misses one you can still save it: do your own workout of today, plus the one they missed. All of it, or half with a second friend.
+          </p>
+          <p>It settles that day only: they still have to do today themselves.</p>
+          <p>
+            The reward is the same +{E.RESCUE_BONUS} reserved skip, even for a Boss Day. In a co-op they pick who gets it.
+          </p>
+          <p className="font-extrabold">
+            From January 1 on, up to {E.MAX_RESCUES_PER_MONTH} days a month for each person, over all their groups. Once someone is eliminated it&apos;s too late.
+          </p>
+        </RuleCard>
+
+        <RuleCard emoji="🤝" title="Help a Friend (any day)" tone="bg-sky-soft/60">
+          <p>
+            Do a friend&apos;s workout for them on any day, even if they still have skips. Tap <b>Help a friend</b> on Today or Friends, then pick who and which
+            day. They get a 🔔 and accept it or not. If they asked for help themselves, that&apos;s already a yes.
+          </p>
+          <p>
+            You can both change your mind, before the day and on the day itself, until it&apos;s marked as helped: they can turn a yes into a no or a no into a
+            yes, and you can step out or come back.
+          </p>
+          <p>
+            <b>Solo</b> = your 1× + their 1× → you get +1. <b>Co-op</b> = 2 helpers each do their 1× and split the friend&apos;s 1× → +1 total, the friend
+            picks who gets it.
+          </p>
+          <p>Helping pays strictly +{E.RESCUE_BONUS}, even on Boss Days. The friend you help keeps their skips, and their day counts as done.</p>
+          <p>The day you help is a Regular workout day for you too: no resting and no Special Event.</p>
         </RuleCard>
 
         {E.ENABLE_SEPT_GIFT && (
@@ -188,17 +247,36 @@ export function RulesTab() {
 
         <RuleCard emoji="👥" title="Two groups, two games" tone="bg-violet-50">
           <p>
-            Each group keeps its own workouts, skips, rescues and eliminations. You can be in up to {MAX_GROUPS} groups.
+            Each group keeps its own workouts, skips, helping and eliminations. You can be in up to {MAX_GROUPS} groups.
           </p>
-          <p>Work out once: when you finish, “Also count this for…” marks your other group done too. Skips are never shared, and each group chat needs its own video.</p>
-          <p>Joining a group starts a fresh game there. Leaving and coming back continues the old one.</p>
+          <p>
+            Work out once: it counts in your other group too, right away with “Also count this for…” or by itself at {E.CUTOFF}. Skips are never shared, and each group
+            chat gets its own video.
+          </p>
+          <p>
+            Joining a group starts a fresh game there, from that day on. <b>Leaving doesn&apos;t stop the clock:</b> come back and you go on where you left off, days in
+            between included. Workouts you did elsewhere cover them, the others cost skips or can put you out. Months you were away for bring no skips.
+          </p>
         </RuleCard>
 
-        <RuleCard emoji="📹" title="Accountability" tone="bg-rose-50">
-          <p>Toggle “Sent video to Group Chat!” before midnight (Asia/Manila) — workouts, skips and rescues alike.</p>
-          <p>Forgot? Add a reason by the end of the next day.</p>
-          <p>Saved friends pay the thank-you tax: a public Story on Facebook and Instagram.</p>
-          <p className="font-extrabold">No video + no reason, or out of skips and not saved → ELIMINATED. Libre food for the group 🍕</p>
+        <RuleCard emoji="📹" title="Video proof" tone="bg-rose-50">
+          <p>Toggle “Sent video to Group Chat!” for every day: workouts, skips and helped days alike.</p>
+          <p>
+            <b>A missing video never puts you out.</b> The day says “No video” and your 🔔 reminds you until you tick it off, however late.
+          </p>
+          <p>
+            <b>Verified streak</b> 📹 = days in a row with their video. The first one without it starts the count over.
+          </p>
+          <p>Helped friends pay the thank-you tax: a public Story on Facebook and Instagram.</p>
+        </RuleCard>
+
+        <RuleCard emoji="💪" title="Eliminated, and back in" tone="bg-mint-wash">
+          <p>Whoever is out can go on logging workouts, just for fun.</p>
+          <p>
+            Only the group&apos;s owner can bring someone back, on Friends or in Group admin below. They get a <b>Revived</b> badge for good and are listed apart from the{' '}
+            <b>Undefeated</b>, so the libre dinner bet stays fair.
+          </p>
+          <p>They go on with the skips they had left, without a refill, and that month&apos;s grace period counts as used.</p>
         </RuleCard>
 
         <RuleCard emoji="🏁" title="The whole year" tone="bg-violet-50">
@@ -235,7 +313,7 @@ export function RulesTab() {
               <li key={t.id} className="flex items-center gap-3 py-2 text-sm font-bold">
                 <span className="w-14 shrink-0 text-xs text-ink-soft">{t.log_date ? E.formatShortDate(t.log_date) : '—'}</span>
                 <span className="min-w-0 flex-1 truncate">
-                  {t.bucket === 'BANKED' ? '🪙' : '⏳'} {REASONS[t.reason] ?? t.reason}
+                  {t.bucket === 'BANKED' ? '🪙' : '⏳'} {t.source_date ? `Skip of ${E.formatShortDate(t.source_date)}, pulled for this missed day` : (REASONS[t.reason] ?? t.reason)}
                 </span>
                 <span className={cx('font-display text-base tabular-nums', t.delta > 0 ? 'text-mint-deep' : 'text-sos-ink')}>
                   {t.delta > 0 ? `+${t.delta}` : t.delta}

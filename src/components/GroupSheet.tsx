@@ -171,7 +171,7 @@ function ManageGroup({ group }: { group: Group }) {
     body:
       members.length === 1
         ? 'You are the last member, so this group will be deleted with everything in it: workouts, skips and history. This can\'t be undone.'
-        : `You won't see its members any more, and they won't see you. Your workouts and skips here are kept in case you join again; they don't move to your other group.${isOwner ? ' The longest-standing member becomes the owner.' : ''}`,
+        : `You won't see its members any more, and they won't see you. Leaving doesn't stop the clock: if you ever join again you go on where you left off, and the days in between count like any other. Workouts you did in another group or on your own cover them; the rest cost skips, or can put you out. Your skips here don't move to your other group.${isOwner ? ' The longest-standing member becomes the owner.' : ''}`,
     label: members.length === 1 ? 'Delete group' : 'Leave group',
     action: async () => {
       const ok = await run(() => backend.leaveGroup(group.id).then(() => true), `You left ${group.name}`)
@@ -227,7 +227,7 @@ function ManageGroup({ group }: { group: Group }) {
                     onClick={() =>
                       setConfirm({
                         title: `Remove ${p.display_name}?`,
-                        body: `${p.display_name} loses access to ${group.name}. Someone who still has the invite code can rejoin, so make a new code afterwards to keep them out.`,
+                        body: `${p.display_name} loses access to ${group.name}. Someone who still has the invite code can rejoin and goes on where they left off, days in between included. Make a new code afterwards to keep them out.`,
                         label: 'Remove',
                         action: () => run(() => backend.removeGroupMember(group.id, p.id), `${p.display_name} was removed`),
                       })

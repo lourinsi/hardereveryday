@@ -6,12 +6,20 @@ import type {
   MemberStatus,
   RescueMode,
   RescueStatus,
+  ResolvedVia,
   SkipBucket,
+  VideoStats,
   WorkoutValues,
 } from './harderEveryday'
 
 /** How many friend groups one person can be in. Twin of he_max_groups() in supabase/schema.sql. */
 export const MAX_GROUPS = 2
+
+/** Longest comment on a day. Twin of set_day_comment in supabase/schema.sql. */
+export const COMMENT_MAX = 2000
+
+/** How far back the bell goes. */
+export const NOTIFICATION_ROWS = 50
 
 /** Row shapes mirror supabase/schema.sql exactly (snake_case). Reserved skips are stored as "banked". */
 export interface Account {
@@ -23,19 +31,38 @@ export interface Account {
   created_at: string
 }
 
-/** One person's game in one group. Kept when they leave, so joining again brings back the same skips and status. */
+/** One person's game in one group. Kept when they leave: joining again goes on where they left, days in between included. */
 export interface GroupPlayer {
   group_id: string
   user_id: string
   status: MemberStatus
+  /** While there are missed days to sort out: the day after the first one. */
+  grace_start_date: ISODate | null
+  /** The day whose 4:00 AM is the cutoff for them. */
+  grace_deadline_date: ISODate | null
+  /** Whose grace period it is ("2027-04"); null on a last chance. */
+  grace_month: string | null
   eliminated_date: ISODate | null
+  eliminated_at: string | null
   eliminated_reason: string | null
+  /** How often the group's owner brought them back. */
+  revived_count: number
+  last_revived_at: string | null
   banked_skips: number
+  /** Every day up to this one is closed for them. */
+  settled_through: ISODate
+  /** When they first joined. */
   joined_at: string
 }
 
+/** Verified group chat videos of one person in one group, up to today. */
+export interface PlayerVideos extends VideoStats {
+  group_id: string
+  user_id: string
+}
+
 /** A person as the group on screen sees them: their account plus their game in that group. */
-export type Profile = Account & Omit<GroupPlayer, 'group_id' | 'user_id'>
+export type Profile = Account & Omit<GroupPlayer, 'group_id' | 'user_id'> & { videos: VideoStats }
 
 export interface MonthlyWallet {
   group_id: string
@@ -43,6 +70,10 @@ export interface MonthlyWallet {
   year_month: string
   expiring_skips_left: number
   banked_granted: boolean
+  /** One grace period a month. */
+  grace_used: boolean
+  /** Missed days friends saved this month, over all their groups. */
+  rescues_received: number
   created_at: string
 }
 
@@ -66,11 +97,19 @@ export interface DailyLog {
   plank_seconds: number
   jumps: number
   video_posted: boolean
+  /** Written by the app. */
   note: string | null
-  missed_video_reason: string | null
+  /** Whatever the player wants to say about the day. */
+  comment: string | null
+  /** How the day got settled; null while it isn't. */
+  resolved_via: ResolvedVia | null
+  /** What they wrote to clear a missed day themselves. */
+  grace_note: string | null
+  /** A rest day was scheduled here, but its skip went to this missed day. */
+  pulled_for: ISODate | null
   expiring_skips_used: number
   banked_skips_used: number
-  /** Load already committed to carrying friends (Save a Friend). */
+  /** Load already committed to carrying friends (Help a Friend). */
   rescue_carry_units: number
   finished_at: string | null
   updated_at: string
@@ -97,7 +136,7 @@ export interface GroupMember {
 
 export interface RescueRequest {
   id: string
-  /** The group the SOS was posted in. It only settles the day there. */
+  /** The group the request was made in. It only settles the day there. */
   group_id: string
   request_date: ISODate
   target_user_id: string
@@ -111,7 +150,63 @@ export interface RescueRequest {
   fb_story_posted: boolean
   ig_story_posted: boolean
   created_at: string
+  /** When the helped friend said yes: at once if they asked for help, else once they accept the offer. */
+  accepted_at: string | null
+  /** When they said no. It is CANCELLED then, but they can still make it a yes. */
+  declined_at: string | null
+  /** A missed day being saved on the day after it, not help planned for the day itself. */
+  late: boolean
   completed_at: string | null
+}
+
+/** Twin of notifications_kind_check in supabase/schema.sql, which says who gets told about each. */
+export type NotificationKind =
+  | 'HELP_OFFER'
+  | 'HELP_ACCEPTED'
+  | 'HELP_DECLINED'
+  | 'HELP_ASKED'
+  | 'HELP_JOINED'
+  | 'HELP_LEFT'
+  | 'HELP_CANCELLED'
+  | 'HELP_DONE'
+  | 'HELP_SKIP'
+  | 'THANK_YOU'
+  | 'SPECIAL_CLEARED'
+  | 'PERFECT_MONTH'
+  | 'AUTO_SKIP'
+  | 'GRACE_STARTED'
+  | 'LAST_CHANCE'
+  | 'SKIP_PULLED'
+  | 'RESCUED'
+  | 'ELIMINATED'
+  | 'REINSTATED'
+  | 'MEMBER_JOINED'
+
+/** What a notification has to say besides who and when. */
+export interface NotificationDetail {
+  /** Skips used, by kind. */
+  expiring?: number
+  reserved?: number
+  /** The scheduled rest days they came from. */
+  sources?: ISODate[]
+  /** The day whose 4:00 AM is the cutoff. */
+  deadline?: ISODate
+}
+
+/** Something that happened, for one person's bell. */
+export interface AppNotification {
+  id: number
+  /** Who is told. */
+  user_id: string
+  group_id: string
+  kind: NotificationKind
+  /** Who it is about. */
+  actor_id: string | null
+  request_id: string | null
+  log_date: ISODate | null
+  detail: NotificationDetail | null
+  created_at: string
+  read_at: string | null
 }
 
 export interface SkipTransaction {
@@ -122,6 +217,8 @@ export interface SkipTransaction {
   bucket: SkipBucket
   delta: number
   reason: string
+  /** The rest day a pulled skip was scheduled for; log_date is the missed day it paid for. */
+  source_date: ISODate | null
   ref_id: string | null
   created_at: string
 }
@@ -140,6 +237,10 @@ export interface World {
   rescues: RescueRequest[]
   /** My own skip history. */
   transactions: SkipTransaction[]
+  /** The latest in my bell, newest first. */
+  notifications: AppNotification[]
+  /** Everyone's verified videos. Someone without any has no row. */
+  videos: PlayerVideos[]
   /** Server allows logging any 2027 date (always true pre-launch). */
   previewWindowOpen: boolean
   /** Months ("2027-06") whose logs and rescues are loaded; null = the whole year. */
@@ -188,31 +289,46 @@ export type ProfilePatch = Partial<Pick<Account, 'display_name' | 'avatar_emoji'
 /** Everything the UI can ask of a data source. Demo + Supabase both implement it. */
 export interface Backend {
   readonly mode: 'demo' | 'supabase'
-  /** Loads at least these months ("2027-06") of logs and rescues, plus anything new since the last call. */
-  load(months: readonly string[]): Promise<World>
+  /** Loads at least these months ("2027-06") of logs and rescues, plus anything new since the last call. Video streaks count up to `today`. */
+  load(months: readonly string[], today: ISODate): Promise<World>
   /** The whole year in every group, for a backup file. */
   exportAll(): Promise<unknown>
   subscribe(onChange: () => void): () => void
   ensureWallets(yearMonth: string): Promise<void>
-  /** Close every past challenge day that isn't fully closed yet (idempotent). */
+  /** Close every challenge day that is over (idempotent). */
   closeOverdueDays(): Promise<void>
   logWorkout(input: LogWorkoutInput): Promise<ActionResult>
   /** Count a workout I finished in one group in another one too. */
   copyWorkout(date: ISODate, fromGroupId: string, toGroupId: string): Promise<void>
   spendSkip(groupId: string, date: ISODate): Promise<ActionResult>
   setSkipPlanned(groupId: string, date: ISODate, planned: boolean): Promise<void>
+  /** Today's video, or a late one of any settled day. */
   setVideoPosted(groupId: string, date: ISODate, posted: boolean): Promise<void>
-  setMissedVideoReason(groupId: string, date: ISODate, reason: string): Promise<void>
-  requestRescue(targetUserId: string, date: ISODate, groupId: string): Promise<string>
-  claimRescue(requestId: string, mode: RescueMode): Promise<void>
+  /** Clear a missed day myself during my grace period: with a note, or with my proof posted. */
+  selfClearGraceDay(groupId: string, date: ISODate, note: string, proofPosted: boolean): Promise<void>
+  /** My comment on any day; empty removes it. */
+  setDayComment(groupId: string, date: ISODate, text: string): Promise<void>
+  /** Ask my group for help with my own day, today or later. */
+  requestRescue(date: ISODate, groupId: string): Promise<string>
+  /** Offer to do a friend's workout on a day I pick, or join in on it. Until `accepted_at` is set they still have to say yes. */
+  offerHelp(targetUserId: string, date: ISODate, groupId: string, mode: RescueMode): Promise<RescueRequest>
+  /** My yes or no to an offer. I can change it either way until the workout is done or the day is over. */
+  answerHelp(requestId: string, accept: boolean): Promise<void>
+  /** Say no to the help I'm getting after all, or step out of helping. */
   cancelRescue(requestId: string): Promise<void>
   completeRescueSolo(requestId: string): Promise<ActionResult>
   completeRescueCoop(requestId: string): Promise<ActionResult>
+  /** I did a friend's missed day (SOLO), or half of it (COOP), on top of my own workout of today: the day after it. */
+  rescueMissedDay(groupId: string, targetUserId: string, date: ISODate, mode: RescueMode): Promise<RescueRequest>
   awardCoopSkip(requestId: string, recipientId: string): Promise<void>
   confirmThankYou(requestId: string, fb: boolean, ig: boolean): Promise<void>
+  /** I have seen my bell, up to and including this notification. */
+  markNotificationsRead(upToId: number): Promise<void>
   updateProfile(patch: ProfilePatch): Promise<void>
-  /** Group owner (or an app admin in the group) only. */
-  adminSetStatus(groupId: string, userId: string, status: MemberStatus): Promise<void>
+  /** By group vote. Group owner (or an app admin in the group) only. */
+  eliminateMember(groupId: string, userId: string): Promise<void>
+  /** Bring someone back who is out, with the Revived badge. Group owner only. */
+  reinstateMember(groupId: string, userId: string): Promise<void>
   createGroup(name: string, emoji: string): Promise<Group>
   /** Fine to call for a group you're already in. */
   joinGroup(inviteCode: string): Promise<Group>

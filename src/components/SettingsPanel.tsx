@@ -1,34 +1,47 @@
 import { Cloud, Download, LogOut, RotateCcw, ShieldCheck, Smartphone } from 'lucide-react'
 import { clearDeviceSupabaseConfig, supabaseConfig } from '../lib/supabase'
-import { membersOf } from '../lib/selectors'
+import * as E from '../lib/harderEveryday'
+import { isOwner } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
+import { ReinstateButton, StatusPills } from './PlayerBadges'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
 import { ChunkyButton, Notice, SectionTitle } from './ui'
 
 function GroupAdmin() {
   const { snapshot, world, me, backend, run, activeGroup } = useApp()
-  const owner = membersOf(world, snapshot.groupId).some((m) => m.user_id === me.id && m.role === 'owner')
+  const owner = isOwner(world, snapshot.groupId, me.id)
   if (!activeGroup || !(owner || me.role === 'admin')) return null
   return (
     <section className="card space-y-3 p-4">
       <SectionTitle icon={<ShieldCheck className="size-5" />}>Group admin</SectionTitle>
-      <p className="text-sm font-semibold text-ink-soft">Fix mistakes: reinstate someone eliminated by a glitch, or eliminate by group vote.
+      <p className="text-sm font-semibold text-ink-soft">
+        Bring back someone who is out (they get a permanent Revived badge), or eliminate someone by group vote.
+        {!owner && " Only the group's owner can bring someone back."}
         {` This only counts in ${activeGroup.emoji} ${activeGroup.name}.`}
       </p>
       {snapshot.profiles.map((p) => (
         <div key={p.id} className="flex items-center gap-2.5">
           <Avatar profile={p} size="sm" />
-          <span className="min-w-0 flex-1 truncate font-bold">{p.display_name}</span>
-          {p.status === 'ACTIVE' ? (
-            <ChunkyButton tone="white" size="sm" onClick={() => window.confirm(`Eliminate ${p.display_name}? (libre food!)`) && void run(() => backend.adminSetStatus(activeGroup.id, p.id, 'ELIMINATED'), `${p.display_name} eliminated 🍕`)}>
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-bold">{p.display_name}</div>
+            <div className="flex flex-wrap gap-1">
+              <StatusPills person={p} />
+            </div>
+          </div>
+          {!E.isOut(p.status) && (
+            <ChunkyButton
+              tone="white"
+              size="sm"
+              onClick={() =>
+                window.confirm(`Eliminate ${p.display_name}? (libre food!)`) &&
+                void run(() => backend.eliminateMember(activeGroup.id, p.id), `${p.display_name} eliminated 🍕`)
+              }
+            >
               Eliminate
             </ChunkyButton>
-          ) : (
-            <ChunkyButton tone="mint" size="sm" onClick={() => void run(() => backend.adminSetStatus(activeGroup.id, p.id, 'ACTIVE'), `${p.display_name} is back in!`)}>
-              Reinstate
-            </ChunkyButton>
           )}
+          <ReinstateButton person={p} />
         </div>
       ))}
     </section>
@@ -39,7 +52,7 @@ export function SettingsPanel() {
   const { backend, demo, today, realToday, notify } = useApp()
   const resetDemo = () => {
     if (!demo) return
-    if (!window.confirm('Reset Demo Data? Your logs, groups, the 4 sample friends (Leo, Mark, Dave, Sam) and every skip start fresh.')) return
+    if (!window.confirm('Reset Demo Data? Your logs, groups, the 6 sample friends (Leo, Mark, Bea, Kiko, Dave, Sam) and every skip start fresh.')) return
     demo.reset()
     notify('Demo data reset ✨ Fresh groups, fresh skips.', 'success')
   }
@@ -52,11 +65,11 @@ export function SettingsPanel() {
     }
     const payload = {
       app: 'harder-everyday',
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       mode: backend.mode,
-      manilaToday: realToday,
-      effectiveToday: today,
+      challengeDay: realToday,
+      previewDay: today === realToday ? null : today,
       data,
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
@@ -75,8 +88,8 @@ export function SettingsPanel() {
         <SectionTitle icon="⚙️">Data &amp; mode</SectionTitle>
         {backend.mode === 'demo' ? (
           <Notice tone="violet" icon={<Smartphone className="size-5" />} title="Local Demo Mode">
-            Everything lives in this browser (localStorage) with 2 sample groups — Barkada (Leo &amp; Mark) and Gym Bros (Mark, Dave &amp; Sam). Each group is its own game. To play for
-            real, sign out and use your own account.
+            Just a test: nothing is saved or sent to the database. Refreshing starts over with the same sample data, and closing the tab ends the demo. There are 2 sample groups — Barkada (Leo, Mark, Bea &amp; Kiko) and Gym Bros (Mark, Dave &amp; Sam) — and each is its own game. To
+            play for real, sign out and use your own account.
           </Notice>
         ) : (
           <Notice tone="sky" icon={<Cloud className="size-5" />} title="Live · Supabase">

@@ -1,28 +1,29 @@
 import * as E from '../lib/harderEveryday'
-import { findLogIn, myOpenClaims, nameOf, reservedUnitsOf } from '../lib/selectors'
+import { findLogIn, helpingOn, myOpenClaims, nameOf, reservedUnitsOf } from '../lib/selectors'
 import { useApp } from '../state/appContext'
-import { DayBanner, SkipCard, VideoReasonCard } from './DayStatus'
+import { DayBanner, PulledSkipNotice, SkipCard } from './DayStatus'
 import { WorkoutLogger } from './WorkoutLogger'
 
 /**
  * One person's day as the Today tab shows it: status banner, the mission + exercise logger (plan
  * mode before the day, finishing on the day, read-only after) and the rest-day card. A friend's day
  * (`userId` not mine) renders the same cards strictly read-only, so their boxes can never be changed.
+ * Whoever is out of the game can go on logging today's workout, for fun.
  */
 export function DayPlanner({ date, userId }: { date: E.ISODate; userId?: string }) {
-  const { snapshot, me, today, canLog, canPlan, activeGroup } = useApp()
+  const { snapshot, me, today, isLive, canPlan } = useApp()
   const person = snapshot.profiles.find((p) => p.id === userId) ?? me
   const isMe = person.id === me.id
   const log = findLogIn(snapshot, person.id, date)
-  const editable = isMe && canPlan(date)
-  const canFinish = isMe && canLog(date)
-  const showLogger = !log || log.status === 'PENDING' || E.isWorkoutDone(log.status)
-  const pastNoVideo = !!activeGroup && isMe && !!log && date < today && E.isSettledStatus(log.status) && !log.video_posted
+  const canFinish = isMe && isLive(date)
+  const editable = canFinish || (isMe && canPlan(date))
+  const pending = !log || log.status === 'PENDING'
+  const showLogger = pending || E.isWorkoutDone(log.status)
 
   return (
     <>
       <DayBanner date={date} log={log} person={person} />
-      {pastNoVideo && log && <VideoReasonCard log={log} />}
+      {log && pending && <PulledSkipNotice log={log} person={person} />}
 
       {showLogger && (
         <WorkoutLogger
@@ -31,13 +32,16 @@ export function DayPlanner({ date, userId }: { date: E.ISODate; userId?: string 
           log={log}
           reservedUnits={reservedUnitsOf(snapshot, person.id, date)}
           carryNames={myOpenClaims(snapshot, person.id, date).map((r) => nameOf(snapshot, r.target_user_id))}
+          helping={helpingOn(snapshot, person.id, date).length > 0}
           editable={editable}
           canFinish={canFinish}
+          canPostVideo={canFinish || (isMe && date < today && E.isSettledStatus(log?.status))}
+          forFun={isMe && E.isOut(person.status)}
           ownerName={isMe ? undefined : person.display_name}
         />
       )}
 
-      {editable && (!log || log.status === 'PENDING') && <SkipCard date={date} />}
+      {isMe && pending && canPlan(date) && <SkipCard date={date} />}
     </>
   )
 }

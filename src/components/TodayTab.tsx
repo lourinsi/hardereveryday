@@ -5,6 +5,9 @@ import { DayView } from './DayView'
 import { FriendsStrip } from './FriendsStrip'
 import { GroupSwitcher } from './GroupSwitcher'
 import { Mascot } from './Mascot'
+import { VideoStreak } from './PlayerBadges'
+import { UpcomingHelp } from './RescueBoard'
+import { HelpFriendButton } from './RescueSheet'
 import { ChunkyButton } from './ui'
 
 function LaunchHero() {
@@ -53,10 +56,15 @@ export function TodayTab() {
   const { me, today, previewDate, selectedDate, snapshot } = useApp()
   return (
     <div className="space-y-6">
-      <GroupSwitcher />
+      <div className="flex items-center justify-between gap-2">
+        <GroupSwitcher />
+        <VideoStreak person={me} mini className="py-1.5!" />
+      </div>
       {today < E.CHALLENGE_START && !previewDate && <LaunchHero />}
       <DayView key={snapshot.groupId} dateStr={selectedDate} selectedUserId={me.id} liveBanner={false} />
       <FriendsStrip date={selectedDate} />
+      <HelpFriendButton date={selectedDate} />
+      <UpcomingHelp date={selectedDate} involving={me.id} />
     </div>
   )
 }

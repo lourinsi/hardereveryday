@@ -2,16 +2,19 @@ import { Bot, Check, HeartHandshake, LogOut } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, isInvolved, nameOf, reservedUnitsOf, rescuesOn, unitsOfLog } from '../lib/selectors'
-import type { Profile, RescueRequest } from '../lib/types'
+import { dayPhrase, namesOf } from '../lib/notifications'
+import { declinedOffers, findLogIn, hasAllHelpers, helpersOf, isInvolved, isWaiting, nameOf, reservedUnitsOf, rescuesOn, unitsOfLog, upcomingHelp } from '../lib/selectors'
+import type { RescueRequest } from '../lib/types'
 import { useApp } from '../state/appContext'
+import { AnswerOffer } from './AnswerOffer'
 import { Avatar } from './Avatar'
 import { RescueSheet } from './RescueSheet'
+import { SaveDayButton } from './SaveDay'
 import { Checkbox, ChunkyButton, Pill } from './ui'
 
-/** Rescue loads always ride on the day's Regular mission (never the Special Event). */
+/** The helper's load always rides on the day's Regular mission (never the Special Event). A missed day is done on the day after it. */
 function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string | null; share: number }) {
-  const { snapshot } = useApp()
+  const { snapshot, today } = useApp()
   const mission = E.missionFor(r.request_date)
   const fmt = (u: number) => E.formatUnits(mission.family, u)
   if (!saviorId) {
@@ -25,16 +28,14 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
   const p = snapshot.profiles.find((x) => x.id === saviorId)
   const log = findLogIn(snapshot, saviorId, r.request_date)
   const onSpecial = log?.mode === 'SPECIAL_EVENT'
-  const units = log && !onSpecial ? unitsOfLog(log) : 0
-  const capacity =
-    r.status === 'OPEN'
-      ? E.carryCapacity({
-          units,
-          requiredUnits: mission.requiredUnits,
-          carryUnits: log?.rescue_carry_units ?? 0,
-          reservedUnits: reservedUnitsOf(snapshot, saviorId, r.request_date) - share,
-        })
-      : share
+  /** Once it's agreed, and the day is here. */
+  const underway = r.status === 'OPEN' && !r.late && !!r.accepted_at && r.request_date === today
+  const capacity = E.carryCapacity({
+    units: log && !onSpecial ? unitsOfLog(log) : 0,
+    requiredUnits: mission.requiredUnits,
+    carryUnits: log?.rescue_carry_units ?? 0,
+    reservedUnits: reservedUnitsOf(snapshot, saviorId, r.request_date) - share,
+  })
   const ready = capacity >= share
   return (
     <li className="flex items-center gap-2.5 rounded-2xl border-2 border-line bg-white px-3 py-2">
@@ -42,10 +43,10 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
       <div className="min-w-0 flex-1">
         <div className="truncate font-display font-semibold">{nameOf(snapshot, saviorId)}</div>
         <div className="text-xs font-bold text-ink-soft">
-          Own {fmt(mission.requiredUnits)} + carry {fmt(share)}
+          {r.late ? `Did ${fmt(share)} on top of their own workout` : `Own ${fmt(mission.requiredUnits)} + carry ${fmt(share)}`}
         </div>
       </div>
-      {r.status === 'OPEN' && (
+      {underway && (
         <span className={cx('rounded-xl px-2 py-1 text-xs font-extrabold', ready ? 'bg-mint-wash text-mint-deep' : 'bg-amber-wash text-amber-ink')}>
           {onSpecial ? 'On the Special Event' : ready ? 'Load ready ✓' : `${fmt(share - capacity)} to go`}
         </span>
@@ -55,36 +56,52 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
   )
 }
 
-function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (p: Profile) => void }) {
-  const { snapshot, me, backend, demo, run, canLog, celebrate } = useApp()
+/** Where a request stands, in a word or two. */
+function stateOf(r: RescueRequest, today: E.ISODate) {
+  if (r.status !== 'OPEN') return r.late ? 'saved' : r.status.toLowerCase()
+  if (r.late) return 'needs the other half'
+  if (isWaiting(r)) return 'waiting for a yes'
+  if (!r.savior_1_id) return 'needs a helper'
+  if (!hasAllHelpers(r)) return 'needs a 2nd helper'
+  return r.request_date > today ? 'planned' : 'in progress'
+}
+
+function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest) => void }) {
+  const { snapshot, me, today, backend, demo, run, canLog, canPlan, celebrate } = useApp()
   const target = snapshot.profiles.find((p) => p.id === r.target_user_id)
   if (!target) return null
-  const live = canLog(r.request_date)
   const isTarget = r.target_user_id === me.id
-  const isSavior = r.savior_1_id === me.id || r.savior_2_id === me.id
+  const isSavior = helpersOf(r).includes(me.id)
   const simulatedTarget = !!demo && !isTarget
-  const full = r.mode === 'SOLO' ? !!r.savior_1_id : !!r.savior_1_id && !!r.savior_2_id
-  const tone = r.status === 'COMPLETED' ? 'mint' : r.status === 'OPEN' ? 'sos' : 'slate'
+  const whose = isTarget ? 'your' : `${target.display_name}'s`
+  const full = hasAllHelpers(r)
+  const waiting = isWaiting(r)
+  const tone = r.status === 'COMPLETED' ? 'mint' : r.status === 'OPEN' ? 'amber' : 'slate'
 
   const complete = () =>
     run(
       () => (r.mode === 'SOLO' ? backend.completeRescueSolo(r.id) : backend.completeRescueCoop(r.id)),
       (res) => {
         celebrate()
-        return res.message
+        if (!isTarget) return res.message
+        return r.mode === 'SOLO' ? `${nameOf(snapshot, r.savior_1_id)} helped you and gets +1 reserved skip` : 'Two friends helped you! Pick who gets the +1 skip'
       },
     )
 
   return (
-    <article className={cx('card space-y-3 p-4', r.status === 'OPEN' && 'border-sos/50')}>
+    <article className={cx('card space-y-3 p-4', r.status === 'OPEN' && 'border-amber-pop/60')}>
       <header className="flex items-center gap-3">
         <Avatar profile={target} />
         <div className="min-w-0 flex-1">
           <div className="truncate font-display text-lg font-semibold">
-            {isTarget ? 'Your rescue' : `Rescue for ${target.display_name}`} · {E.formatShortDate(r.request_date)}
+            {r.late ? `🛟 Saving ${whose} missed day` : isTarget ? 'Help for you' : `Help for ${target.display_name}`}
           </div>
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            <Pill tone={tone}>{r.status === 'OPEN' ? 'SOS open' : r.status.toLowerCase()}</Pill>
+          <div className="text-xs font-extrabold text-ink-soft">
+            {r.request_date === today && 'Today · '}
+            {E.formatWeekdayDate(r.request_date)}
+          </div>
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            <Pill tone={tone}>{stateOf(r, today)}</Pill>
             <Pill tone="sky">{r.mode === 'SOLO' ? 'Solo carry' : 'Co-op'}</Pill>
           </div>
         </div>
@@ -95,39 +112,66 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (p: Profile) => v
         {r.mode === 'COOP' && <SaviorRow r={r} saviorId={r.savior_2_id} share={r.savior_2_share_units} />}
       </ul>
 
-      {live && r.status === 'OPEN' && (
+      {r.late && r.status === 'OPEN' && (
         <div className="flex flex-wrap gap-2">
-          {(isSavior || isTarget) && full && (
+          <SaveDayButton person={target} />
+          {demo && (isTarget || isSavior) && r.request_date === E.addDays(today, -1) && (
+            <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.simulateSaviors(r.id, 'COOP'), 'A second friend did the other half (demo)')}>
+              <Bot className="size-4" /> Ask a friend for the other half
+            </ChunkyButton>
+          )}
+        </div>
+      )}
+      {waiting && isTarget && canPlan(r.request_date) && <AnswerOffer r={r} />}
+      {r.status === 'OPEN' && !(waiting && isTarget) && canPlan(r.request_date) && (
+        <div className="flex flex-wrap gap-2">
+          {(isSavior || isTarget) && full && !waiting && canLog(r.request_date) && (
             <ChunkyButton tone="mint" size="md" onClick={() => void complete()}>
-              <Check className="size-5" /> Complete rescue
+              <Check className="size-5" /> Mark as helped
             </ChunkyButton>
           )}
           {!isTarget && !isSavior && !full && (
-            <ChunkyButton tone="coral" size="md" onClick={() => onJoin(target)}>
-              <HeartHandshake className="size-5" /> {r.savior_1_id ? 'Join co-op' : `Save ${target.display_name}`}
+            <ChunkyButton tone="coral" size="md" onClick={() => onJoin(r)}>
+              <HeartHandshake className="size-5" /> {r.savior_1_id ? 'Join co-op' : `Help ${target.display_name}`}
             </ChunkyButton>
+          )}
+          {demo && waiting && simulatedTarget && (
+            <>
+              <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.answerFor(r.id, true), `${target.display_name} accepted 🎉 (demo)`)}>
+                <Bot className="size-4" /> {target.display_name} accepts
+              </ChunkyButton>
+              <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.answerFor(r.id, false), `${target.display_name} said no thanks (demo)`)}>
+                <Bot className="size-4" /> {target.display_name} says no
+              </ChunkyButton>
+            </>
           )}
           {demo && (isTarget || (isSavior && !full)) && (
             <>
               {!r.savior_1_id && (
-                <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.simulateSaviors(r.id, 'SOLO'), 'A friend claimed your rescue (demo)')}>
+                <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.simulateSaviors(r.id, 'SOLO'), 'A friend is helping you (demo)')}>
                   <Bot className="size-4" /> Ask a friend (solo)
                 </ChunkyButton>
               )}
               {(!r.savior_1_id || (r.mode === 'COOP' && !r.savior_2_id)) && (
-                <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.simulateSaviors(r.id, 'COOP'), 'Co-op saviors are in (demo)')}>
+                <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.simulateSaviors(r.id, 'COOP'), 'Two friends are helping you (demo)')}>
                   <Bot className="size-4" /> {r.savior_1_id ? 'Ask a friend to join' : 'Ask 2 friends (co-op)'}
                 </ChunkyButton>
               )}
             </>
           )}
-          {(isSavior || isTarget) && (
+          {isTarget && r.savior_1_id && <AnswerOffer r={r} />}
+          {(isSavior || (isTarget && !r.savior_1_id)) && (
             <ChunkyButton
               tone="white"
               size="sm"
-              onClick={() => void run(() => backend.cancelRescue(r.id), isTarget ? 'SOS cancelled' : 'You left the rescue')}
+              onClick={() =>
+                void run(
+                  () => backend.cancelRescue(r.id),
+                  isTarget ? 'Help cancelled' : waiting ? 'Offer taken back. You can offer again any time' : `You stepped out. You can still come back to help ${target.display_name}`,
+                )
+              }
             >
-              <LogOut className="size-4" /> {isTarget ? 'Cancel SOS' : 'Leave'}
+              <LogOut className="size-4" /> {isTarget ? 'Cancel' : waiting ? 'Take it back' : 'Step out'}
             </ChunkyButton>
           )}
         </div>
@@ -181,20 +225,59 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (p: Profile) => v
   )
 }
 
-/** The group's rescues that day; with `involving`, only those where that person is the target or a savior. */
-export function RescueBoard({ date, involving, emptyText }: { date: E.ISODate; involving?: string; emptyText?: string }) {
+/** An offer I said no to, for as long as I can still change my mind. */
+function DeclinedOffer({ r }: { r: RescueRequest }) {
+  const { snapshot, today } = useApp()
+  return (
+    <article className="card flex flex-wrap items-center justify-between gap-3 p-4">
+      <p className="text-sm font-bold">
+        🙅 You said no thanks to {namesOf(snapshot, helpersOf(r))}&apos;s help {dayPhrase(r.request_date, today)}.
+      </p>
+      <AnswerOffer r={r} />
+    </article>
+  )
+}
+
+function RescueList({ items }: { items: RescueRequest[] }) {
   const { snapshot } = useApp()
-  const [joining, setJoining] = useState<Profile | null>(null)
+  const [joining, setJoining] = useState<RescueRequest | null>(null)
+  return (
+    <div className="space-y-3">
+      {items.map((r) => (r.declined_at ? <DeclinedOffer key={r.id} r={r} /> : <RescueItem key={r.id} r={r} onJoin={setJoining} />))}
+      {joining && (
+        <RescueSheet friend={snapshot.profiles.find((p) => p.id === joining.target_user_id)} date={joining.request_date} onClose={() => setJoining(null)} />
+      )}
+    </div>
+  )
+}
+
+/**
+ * Who is getting help in the group that day; with `involving`, only where that person is helped or helping,
+ * and for me also what I said no to.
+ */
+export function RescueBoard({ date, involving, emptyText }: { date: E.ISODate; involving?: string; emptyText?: string }) {
+  const { snapshot, me, today } = useApp()
   const items = rescuesOn(snapshot, date).filter((r) => !involving || isInvolved(r, involving))
+  if (involving === me.id) items.push(...declinedOffers(snapshot, me.id, today).filter((r) => r.request_date === date))
   if (items.length === 0) {
     return emptyText ? <p className="rounded-2xl border-2 border-dashed border-line-strong p-4 text-center text-sm font-bold text-ink-soft">{emptyText}</p> : null
   }
+  return <RescueList items={items} />
+}
+
+/**
+ * Help still to come on other days than the one on screen: the whole group's, or only where that person is
+ * helped or helping, and for me also friends who still need a helper, and what I said no to.
+ */
+export function UpcomingHelp({ date, involving }: { date: E.ISODate; involving?: string }) {
+  const { snapshot, me, today } = useApp()
+  const items = upcomingHelp(snapshot, today, date, involving)
+  const declined = involving === me.id ? declinedOffers(snapshot, me.id, today).filter((r) => r.request_date !== date) : []
+  if (items.length + declined.length === 0) return null
   return (
-    <div className="space-y-3">
-      {items.map((r) => (
-        <RescueItem key={r.id} r={r} onJoin={setJoining} />
-      ))}
-      {joining && <RescueSheet target={joining} date={date} onClose={() => setJoining(null)} />}
-    </div>
+    <section className="space-y-3">
+      {items.length > 0 && <h3 className="font-display text-base font-semibold">🗓️ Help coming up</h3>}
+      <RescueList items={[...items, ...declined]} />
+    </section>
   )
 }

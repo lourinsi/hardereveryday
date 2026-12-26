@@ -1,101 +1,184 @@
+import { HeartHandshake } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, rescueForTarget, walletOf } from '../lib/selectors'
+import { dayPhrase, namesOf } from '../lib/notifications'
+import { badgeFor, findLogIn, friendsOf, helpersOf, isWaiting, rescueForTarget, whyNotHelp } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
-import { Avatar } from './Avatar'
+import { Avatar, PersonPill } from './Avatar'
+import { DayBar } from './DayBar'
+import { DayLoading } from './DayLoading'
 import { ChunkyButton, Notice, Sheet } from './ui'
 
-/** “SAVE <NAME>”: choose a Solo carry or a Co-op split, then claim the rescue. */
-export function RescueSheet({ target, date, onClose }: { target: Profile | null; date: E.ISODate; onClose: () => void }) {
-  const { snapshot, backend, run, me, setTab, setSelectedDate, activeGroup } = useApp()
-  if (!target || !activeGroup) return null
+export function ModeButton({
+  tone,
+  title,
+  children,
+  onClick,
+  disabled = false,
+}: {
+  tone: 'coral' | 'sky'
+  title: ReactNode
+  children: ReactNode
+  onClick: () => void
+  disabled?: boolean
+}) {
+  const { busy } = useApp()
+  return (
+    <button
+      type="button"
+      disabled={busy || disabled}
+      onClick={onClick}
+      className={cx(
+        'btn-press block w-full rounded-3xl border-[3px] border-white bg-gradient-to-b p-4 text-left text-white disabled:opacity-50',
+        tone === 'coral' ? 'from-coral to-tangerine shadow-[0_5px_0_0_#e05a4a]' : 'from-sky-pop to-blue-500 shadow-[0_5px_0_0_#1d4ed8]',
+      )}
+    >
+      <div className="font-display text-xl font-semibold">{title}</div>
+      <div className="mt-1 text-sm font-bold text-white/95">{children}</div>
+    </button>
+  )
+}
+
+/** Solo or co-op for one friend on one day, or why it can't be that day. */
+function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODate; onClose: () => void }) {
+  const { snapshot, backend, run, me, today, setTab, setSelectedDate } = useApp()
+  const name = friend.display_name
+  const day = dayPhrase(date, today)
   const info = E.getDayInfo(date)
-  // Rescues always carry the day's Regular 1× (never the Special Event).
+  // Help always covers the day's Regular 1× (never the Special Event).
   const mission = E.missionFor(date)
   const req = mission.requiredUnits
-  const [s1, s2] = E.coopShares(req)
-  const existing = rescueForTarget(snapshot, target.id, date)
-  const wallet = walletOf(snapshot, target.id, date)
-  const myLog = findLogIn(snapshot, me.id, date)
+  const [share1, share2] = E.coopShares(req)
   const fmt = (u: number) => E.formatUnits(mission.family, u)
-  const iAmIn = existing && (existing.savior_1_id === me.id || existing.savior_2_id === me.id)
-  const slotOpen = !existing || existing.status === 'OPEN'
-  const canJoinCoop = existing?.status === 'OPEN' && !!existing.savior_1_id && !existing.savior_2_id && existing.savior_1_id !== me.id
-  const solo = !existing?.savior_1_id || existing.savior_1_id === me.id
 
-  const claim = (mode: E.RescueMode) =>
-    run(async () => {
-      const id = existing?.id ?? (await backend.requestRescue(target.id, date, activeGroup.id))
-      await backend.claimRescue(id, mode)
-      return true
-    }, mode === 'SOLO' ? `You're carrying ${target.display_name}! Log your 2× load on Today 💪` : `Co-op claimed! Log your share for ${target.display_name} 🤝`).then((ok) => {
-      if (!ok) return
+  const why = whyNotHelp(snapshot, friend, date, today)
+  if (why) return <Notice tone="amber" icon={<span className="text-xl">🙅</span>} title={`You can't help ${name} ${day}`}>{why}</Notice>
+
+  const r = rescueForTarget(snapshot, friend.id, date)
+  const helping = !!r && helpersOf(r).includes(me.id)
+  const partner = r && !helping ? r.savior_1_id : null
+  const open = !r?.savior_2_id
+  const saidYes = !!r?.accepted_at
+  const saidNo = !r && snapshot.rescues.some((x) => x.declined_at && x.target_user_id === friend.id && x.request_date === date && helpersOf(x).includes(me.id))
+  const resting = findLogIn(snapshot, friend.id, date)?.skip_planned
+  const short = badgeFor(snapshot, friend, date, today) === 'SOS'
+
+  const offer = (mode: E.RescueMode) =>
+    void run(
+      () => backend.offerHelp(friend.id, date, snapshot.groupId, mode),
+      (x) => (x.accepted_at ? `You're helping ${name} ${day} 💪` : `Offer sent! ${name} can accept it in their 🔔`),
+    ).then((x) => {
+      if (!x) return
       onClose()
+      if (!x.accepted_at || date !== today) return
       setSelectedDate(date)
       setTab('today')
     })
 
   return (
-    <Sheet open onClose={onClose} title={<>🆘 Save {target.display_name}</>}>
-      <div className="space-y-4">
-        <div className="flex items-center gap-3 rounded-2xl border-2 border-sos/40 bg-sos-wash/60 p-3">
-          <Avatar profile={target} />
-          <p className="text-sm font-bold text-ink">
-            {target.display_name} has {wallet.expiringLeft} expiring + {wallet.banked} reserved skip{wallet.banked === 1 ? '' : 's'}
-            {info.isBoss ? ` — a Month-End Boss Day costs ${E.BOSS_SKIP_COST}.` : ' — not enough to rest today.'} Without a rescue they&apos;re out (libre food 🍕).
-          </p>
-        </div>
-        {myLog && (myLog.status === 'SKIPPED' || myLog.status === 'SAVED') && (
-          <Notice tone="sos" title="You can't carry today">You need to do your own workout today to carry a friend.</Notice>
-        )}
-        {myLog?.mode === 'SPECIAL_EVENT' && (
-          <Notice tone="violet" title="You're on the Special Event today">
-            Rescues ride on the Regular workout ({E.targetText(mission.family, mission.target)}), so a Special Event log can&apos;t carry a
-            friend. Switch back to Regular before you finish to help.
-          </Notice>
-        )}
-        {iAmIn && <Notice tone="mint" title="You're already on this rescue">Head to Today to log your load, or switch modes below.</Notice>}
-
-        {slotOpen && solo && (
-          <button
-            type="button"
-            onClick={() => void claim('SOLO')}
-            className="btn-press block w-full rounded-3xl border-[3px] border-white bg-gradient-to-b from-coral to-tangerine p-4 text-left text-white shadow-[0_5px_0_0_#e05a4a]"
-          >
-            <div className="font-display text-xl font-semibold">🦸 Solo carry</div>
-            <div className="mt-1 text-sm font-bold text-white/95">
-              Do your own {fmt(req)} + {target.display_name}&apos;s {fmt(req)} = <b>{fmt(req * 2)}</b> today ({E.missionEquivalents(mission, 2)[0]}).
-              <br />
-              Reward: strictly <b>+1 reserved skip</b> for you (even on a Boss Day).
-            </div>
-          </button>
-        )}
-        {slotOpen && (solo || canJoinCoop) && (
-          <button
-            type="button"
-            onClick={() => void claim('COOP')}
-            className="btn-press block w-full rounded-3xl border-[3px] border-white bg-gradient-to-b from-sky-pop to-blue-500 p-4 text-left text-white shadow-[0_5px_0_0_#1d4ed8]"
-          >
-            <div className="font-display text-xl font-semibold">🤝 {canJoinCoop ? 'Join the co-op' : 'Co-op rescue (2 saviors)'}</div>
-            <div className="mt-1 text-sm font-bold text-white/95">
-              Each savior does their own {fmt(req)} and splits {target.display_name}&apos;s load: {fmt(s1)} + {fmt(s2)}.
-              <br />
-              Reward: strictly <b>+1 reserved skip total</b> — {target.display_name} picks who gets it.
-            </div>
-          </button>
-        )}
-        {existing && !slotOpen && <Notice tone="slate" title="Rescue closed">This rescue is already {existing.status.toLowerCase()}.</Notice>}
-        {existing?.status === 'OPEN' && existing.savior_1_id && existing.savior_2_id && !iAmIn && (
-          <Notice tone="amber" title="Already two saviors">This rescue is fully claimed — cheer them on in the GC!</Notice>
-        )}
-        <p className="text-xs font-semibold text-ink-soft">
-          Saved friends still owe their GC video, plus a public thank-you Story on both Facebook and Instagram. A saved day never earns the
-          +3 Special Event bonus. Rescues must be completed before midnight (Asia/Manila).
+    <>
+      <div className={cx('flex items-center gap-3 rounded-2xl border-2 p-3', short ? 'border-sos/40 bg-sos-wash/60' : 'border-sky-pop/40 bg-sky-wash')}>
+        <Avatar profile={friend} />
+        <p className="text-sm font-bold text-ink">
+          {saidYes && !r.savior_1_id && `${name} still needs a helper ${day}. `}
+          {saidNo && `${name} said no thanks to your offer. They can still change their mind, or you can offer again. `}
+          {partner && `${namesOf(snapshot, [partner])} ${saidYes ? 'is already helping' : 'has already offered'}. `}
+          {short
+            ? `${name} doesn't have the skips to rest today${info.isBoss ? ` (a Boss Day costs ${E.BOSS_SKIP_COST})` : ''}. Without a workout or your help it becomes a missed day at ${E.CUTOFF}.`
+            : resting
+              ? `${name} has a rest day scheduled ${day}. With your help they keep ${info.skipCost === 1 ? 'that skip' : `those ${info.skipCost} skips`}.`
+              : `With your help ${name}'s day counts as done, and they keep their skips.`}
         </p>
+      </div>
+
+      {helping && (
+        <Notice tone="mint" title={isWaiting(r) ? `Waiting for ${name}'s answer` : "You're already helping"}>
+          {open ? 'You can still switch how you do it:' : 'You both do your own workout and half of theirs.'}
+        </Notice>
+      )}
+      {open && !partner && !(helping && r.mode === 'SOLO') && (
+        <ModeButton tone="coral" title="🦸 Solo carry" onClick={() => offer('SOLO')}>
+          Do your own {fmt(req)} + {name}&apos;s {fmt(req)} = <b>{fmt(req * 2)}</b> {day} ({E.missionEquivalents(mission, 2)[0]}).
+          <br />
+          Reward: strictly <b>+1 reserved skip</b> for you (even on a Boss Day).
+        </ModeButton>
+      )}
+      {open && !(helping && r.mode === 'COOP') && (
+        <ModeButton tone="sky" title={partner ? '🤝 Join as the second helper' : '🤝 Co-op (2 helpers)'} onClick={() => offer('COOP')}>
+          Each helper does their own {fmt(req)} and splits {name}&apos;s load: {fmt(share1)} + {fmt(share2)}.
+          <br />
+          Reward: strictly <b>+1 reserved skip total</b> — {name} picks who gets it.
+        </ModeButton>
+      )}
+      <p className="text-xs font-semibold text-ink-soft">
+        {!saidYes && <b className="text-ink">🔔 {name} gets a notification and has to accept first. </b>}
+        Then do your load and tap “Mark as helped” before that day closes at {E.CUTOFF} (Asia/Manila). Until then you can both change your mind. They still owe their GC video, plus a public
+        thank-you Story on both Facebook and Instagram. A helped day never earns the +3 Special Event bonus.
+      </p>
+    </>
+  )
+}
+
+const Question = ({ children }: { children: ReactNode }) => <h4 className="mb-1.5 font-display text-base font-semibold">{children}</h4>
+
+/** Help a friend: who, the day you pick, and solo or co-op. They have to accept it, unless they asked for help themselves. */
+export function RescueSheet({ friend: preset, date: startDate, onClose }: { friend?: Profile; date: E.ISODate; onClose: () => void }) {
+  const { snapshot, today, isLoaded, setPopupMonth } = useApp()
+  const friends = friendsOf(snapshot).filter((p) => !E.isOut(p.status))
+  const [friendId, setFriendId] = useState(preset?.id ?? (friends.length === 1 ? friends[0].id : null))
+  const pickFrom = E.clampToChallenge(today)
+  const [date, setDate] = useState(E.maxDate(startDate, pickFrom))
+  const friend = snapshot.profiles.find((p) => p.id === friendId)
+  const month = E.parseISODate(date).monthIndex
+  useEffect(() => {
+    setPopupMonth(month)
+    return () => setPopupMonth(null)
+  }, [month, setPopupMonth])
+  return (
+    <Sheet open onClose={onClose} title={`🤝 Help ${friend?.display_name ?? 'a friend'}`}>
+      <div className="space-y-4">
+        {!preset && friends.length > 1 && (
+          <div role="group" aria-label="Who do you want to help?">
+            <Question>Who?</Question>
+            <div className="flex flex-wrap gap-2">
+              {friends.map((p) => (
+                <PersonPill key={p.id} person={p} active={p.id === friendId} onClick={() => setFriendId(p.id)} />
+              ))}
+            </div>
+          </div>
+        )}
+        {friend && (
+          <>
+            <div role="group" aria-label="Which day do you want to help?">
+              <Question>Which day?</Question>
+              <DayBar date={date} person={friend} onChange={setDate} pickFrom={pickFrom}>
+                {E.formatWeekdayDate(date)} ·
+              </DayBar>
+            </div>
+            {isLoaded(date) ? <HelpOptions friend={friend} date={date} onClose={onClose} /> : <DayLoading />}
+          </>
+        )}
         <ChunkyButton tone="white" size="sm" onClick={onClose} className="w-full">
           Not now
         </ChunkyButton>
       </div>
     </Sheet>
+  )
+}
+
+/** Help a friend, on Today and Friends. Starts on the day on screen, or today when that one is over. */
+export function HelpFriendButton({ date }: { date: E.ISODate }) {
+  const { snapshot, today, canPlan } = useApp()
+  const [open, setOpen] = useState(false)
+  if (!canPlan(E.maxDate(date, E.clampToChallenge(today))) || !friendsOf(snapshot).some((p) => !E.isOut(p.status))) return null
+  return (
+    <>
+      <ChunkyButton tone="sky" className="w-full" onClick={() => setOpen(true)}>
+        <HeartHandshake className="size-5" /> Help a friend
+      </ChunkyButton>
+      {open && <RescueSheet date={date} onClose={() => setOpen(false)} />}
+    </>
   )
 }

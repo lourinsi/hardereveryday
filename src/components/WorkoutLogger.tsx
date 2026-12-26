@@ -23,22 +23,31 @@ const inputModeOf = (key: E.ExerciseKey) => (key === 'distanceTenths' ? 'decimal
  * device, time-travel autopilot), so video toggles or partial saves never wipe
  * edits. `checked` spans both families so switching paths on Days 100/200/300
  * keeps each family's boxes. With `ownerName` it shows a friend's log, read-only (no Finish button).
+ * `forFun`: I'm out of the game, so finishing only counts for me.
  */
 export function WorkoutLogger({
   info,
   log,
   reservedUnits,
   carryNames,
+  helping,
   editable,
   canFinish,
+  canPostVideo,
+  forFun = false,
   ownerName,
 }: {
   info: E.DayInfo
   log: DailyLog | undefined
   reservedUnits: number
   carryNames: string[]
+  /** Helping a friend that day, or offering to: that takes the Regular workout. */
+  helping: boolean
   editable: boolean
   canFinish: boolean
+  /** The video can still be ticked off after the day itself. */
+  canPostVideo: boolean
+  forFun?: boolean
   /** Whose log this is, when it isn't yours: shown read-only. */
   ownerName?: string
 }) {
@@ -142,14 +151,15 @@ export function WorkoutLogger({
         }),
       (res) => {
         if (!markFinished) {
-          return planning ? `Plan saved 💾 — finish it on ${E.formatWeekdayDate(info.date)}` : 'Progress saved 💾 — finish anytime before midnight'
+          return planning ? `Plan saved 💾 — finish it on ${E.formatWeekdayDate(info.date)}` : `Progress saved 💾 — finish any time before ${E.CUTOFF}`
         }
         celebrate()
         const also = otherGroups.filter((g) => res.also?.includes(g.id))
         const there = also.length ? ` Counted in ${also.map(named).join(' and ')} too — send your video there as well 📹` : ''
         if (res.specialBonus) return `SPECIAL EVENT CLEARED! +${res.specialBonus} reserved skips ⭐⭐⭐${there}`
         if (res.status === 'SPECIAL_CLEARED') return 'Special Event log updated ⭐'
-        return finished ? 'Log updated ✅' : `CLEARED! Great work 🎉${there}`
+        if (finished) return 'Log updated ✅'
+        return forFun ? `Logged, just for fun 💪${there}` : `CLEARED! Great work 🎉${there}`
       },
     )
 
@@ -159,7 +169,15 @@ export function WorkoutLogger({
       path={path}
       onChange={choosePath}
       disabled={!editable || finished}
-      specialBlocked={carry > 0 && !special ? "You're carrying a friend today — rescues use the Regular workout, so the Special Event is off." : undefined}
+      specialBlocked={
+        special
+          ? undefined
+          : forFun
+            ? "You're out of the game, so the Special Event and its +3 skips are off."
+            : carry > 0 || helping
+              ? 'Helping a friend uses the Regular workout, so the Special Event is off.'
+              : undefined
+      }
       note={
         finished
           ? `Locked in: ${ownerName ?? 'you'} finished the ${special ? 'Special Event' : 'Regular workout'}${ownerName ? '' : ' today'}.`
@@ -260,10 +278,10 @@ export function WorkoutLogger({
               {resting
                 ? on
                   ? 'This replaces the skip you scheduled there today, so you keep it.'
-                  : 'You scheduled a skip there today. Switch on to use this workout instead.'
+                  : `You scheduled a skip there today. At ${E.CUTOFF} this workout counts instead, so you keep it either way.`
                 : on
                   ? 'One workout, done in both groups when you finish.'
-                  : `You'll still need to finish today in ${group.name}.`}
+                  : `Today stays open in ${group.name}. At ${E.CUTOFF} this workout counts there by itself.`}
             </p>
           </div>
         ))}
@@ -279,14 +297,14 @@ export function WorkoutLogger({
             >
               <span className="shine pointer-events-none absolute inset-0" />
               <span aria-hidden="true">{special ? '🌟' : '🎉'}</span>
-              {finished ? 'UPDATE MY LOG' : special ? 'FINISHED! CLAIM +3 SKIPS' : 'FINISHED! MARK AS DONE'}
+              {finished ? 'UPDATE MY LOG' : special ? 'FINISHED! CLAIM +3 SKIPS' : forFun ? 'FINISHED! (JUST FOR FUN)' : 'FINISHED! MARK AS DONE'}
             </ChunkyButton>
           )}
           {activeGroup && (
           <div className={cx('flex justify-center', !ownerName && 'sm:justify-start')}>
             <Toggle
               checked={!!log?.video_posted}
-              disabled={!canFinish || !editable || log?.status === 'MISSED'}
+              disabled={!canPostVideo}
               onChange={(next) =>
                 void run(() => backend.setVideoPosted(snapshot.groupId, info.date, next), next ? 'Video check-in ✓ — thanks for the proof!' : undefined)
               }
