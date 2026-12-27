@@ -7,15 +7,19 @@ A mobile-first PWA checklist for a small friend group (3–5 people) doing a 365
 | | |
 |---|---|
 | Calendar | Odd day-of-year = 💪 Strength, even = 🏃 Cardio / Core. Skips never shift it. Every date is Asia/Manila time. |
+| ⏰ When a day ends | At **4:00 AM** the next morning, so a workout at 1 AM still counts for the day before. Months go by the challenge day too: until Feb 1, 4:00 AM it is still Jan 31, with January's skips. Only Day 1 opens at midnight sharp, on Jan 1. |
 | Normal days | Strength = month × 10 + day push-ups. Cardio = month × 10 + (day − 1) tenths of a km (Jan = 0 … Dec = 11). |
 | Strength mix | 1 pull-up = 4 push-ups = 12 squats (push-up 1 pt, pull-up 4 pts, squat ⅓ pt — shown as 0.33; 3 squats = 1 pt). |
 | Cardio mix | 0.1 km run/walk = 9 s plank = 20 jumps (skip rope or jumping jacks). |
-| 🔒 Month-End Boss Days | The last 2 days of each month: target = the month's final day number (Jan 30 = 3.1 km, Jan 31 = 31 push-ups … Dec 30 = 36.5 km, Dec 31 = 365 push-ups). Resting costs 3 skips. |
+| 🔒 Month-End Boss Days | The last 2 days of each month: target = the month's final day number (Jan 30 = 3.1 km, Jan 31 = 31 push-ups … Dec 30 = 36.5 km, Dec 31 = 365 push-ups). Resting costs 2 skips. |
 | ⭐ Special Event Days | Day 100 (Sat, Apr 10), Day 200 (Mon, Jul 19), Day 300 (Wed, Oct 27): do the regular cardio (split any way you like), rest for 1 skip, or do the day number in push-ups for a flat **+3 reserved skips**. The Special Event is push-ups only: it can't be split into pull-ups or squats. |
-| Skips | On the 1st of every month: 4 ⏳ expiring + 1 🪙 reserved (stacks). Joining a group later, or coming back to one, gives you that month's right away, never those of earlier months. Expiring burn first, and the two can be mixed. Doing more than the target earns nothing: the only extra skips are a Special Event (+3 reserved), Help a Friend (+1 reserved) and a perfect month (+1 reserved). |
+| Skips | On the 1st of every month: 4 ⏳ expiring + 1 🪙 reserved (stacks). Joining a group later, or coming back to one, gives you that month's right away, never those of earlier months. Expiring burn first, and the two can be mixed. A day left unfinished uses up free skips by itself when it closes (**auto-skip**), in that same order. Doing more than the target earns nothing: the only extra skips are a Special Event (+3 reserved), Help a Friend (+1 reserved) and a perfect month (+1 reserved). |
 | 🏅 Perfect month | Work out every day of a month yourself, from the 1st to the last, without using a skip: +1 reserved skip when the month ends. A rest day, a day a friend did for you, or joining the group after the 1st means no bonus that month. |
-| 🤝 Help a Friend | Do a friend's workout for them on any day, even if they still have skips: Solo or Co-op, strictly +1 reserved skip. The helper picks the friend and the day (today or later); the friend gets a notification and accepts or says no. Asking for help yourself already counts as a yes. Both can change their mind, before the day and on the day itself, until it's marked as helped: the friend can turn a yes into a no and a no into a yes (as long as the helper is still free), and the helper can step out and come back. A friend who still needs a helper on a coming day shows under *Help coming up* on Today. Helpers do their own Regular workout that day too, so no rest day and no Special Event for them. The helped friend keeps their skips. Finishing or resting on their own closes the request, and so does midnight if nobody tapped *Mark as helped*. |
-| Accountability | Toggle "Sent video to Group Chat!" before midnight. Forgot? Give a reason by the end of the next day. Out of skips and not helped, or no video and no reason → eliminated (libre food 🍕). |
+| 🤝 Help a Friend | Do a friend's workout for them on any day, even if they still have skips: Solo or Co-op, strictly +1 reserved skip. The helper picks the friend and the day (today or later); the friend gets a notification and accepts or says no. Asking for help yourself already counts as a yes. Both can change their mind, before the day and on the day itself, until it's marked as helped: the friend can turn a yes into a no and a no into a yes (as long as the helper is still free), and the helper can step out and come back. A friend who still needs a helper on a coming day shows under *Help coming up* on Today. Helpers do their own Regular workout that day too, so no rest day and no Special Event for them. The helped friend keeps their skips. Finishing or resting on their own closes the request, and so does the end of the day (4:00 AM) if nobody tapped *Mark as helped*. |
+| ⏳ Missed a day | Only a day that free skips can't pay for is missed. Once a month that starts a **grace period**: 3 full days to do it late and clear it yourself, with a short note or your proof in the group chat. Days missed meanwhile are added, but the deadline stays (miss Apr 11 and it ends Apr 15, 4:00 AM). Once that month's grace is used up it is a **last chance**: only a friend can still save it, the next day. At the deadline your closest scheduled skips pay for what is left, and those days are workout days again. If they can't cover all of it they stay untouched, and you're **eliminated** (libre food 🍕). |
+| 🛟 Save a missed day | The day after a friend missed one: your own workout of today plus the one they missed, all of it or half with a second friend. Strictly +1 reserved skip, even for a Boss Day. It settles that day only. From Jan 1 on, at most 2 days a month for each person, over all their groups. |
+| 📹 Video proof | Toggle "Sent video to Group Chat!" for workouts, skips and helped days alike, however late. A missing video never puts anyone out: the day says *No video* and the 🔔 keeps reminding you. The **verified streak** counts the days in a row that have theirs. |
+| 💪 Back in | Whoever is out can go on logging for fun. Only the group's owner can bring them back: with the skips they had left, that month's grace counted as used, and a **Revived** badge for good that keeps them apart from the **Undefeated**. |
 
 Year totals at 1×: 14,337 push-ups over 183 strength days and 1,408.9 km over 182 cardio days (14,937 push-ups and 1,385.6 km if all three Special Events are done as push-ups).
 
@@ -27,8 +31,9 @@ Year totals at 1×: 14,337 push-ups over 183 strength days and 1,408.9 km over 1
 - In no group, you play in a private **Just me** space: no video check and no eliminations. It rests while you're in a group.
 - The switcher on Today, Calendar and Friends picks the group on screen, and shows what each one still needs from you today.
 - Invite friends with an 8-character code or a link (`https://your-app/?join=CODE`). The code is remembered through sign-in, then the app asks before joining.
-- The owner can rename the group, make a new invite code and remove members. If the owner leaves, the longest-standing member takes over; when the last member leaves, the group is deleted with its whole history. Anyone else who leaves keeps their game: rejoining brings back the same skips and status (someone who was eliminated is still out), so leaving can't be used as a reset.
-- Helping belongs to one group: only that group sees it, and it only covers the day there. The group's owner can eliminate or reinstate someone in Rules → Group admin, the only way back in after an elimination.
+- The owner can rename the group, make a new invite code and remove members. If the owner leaves, the longest-standing member takes over; when the last member leaves, the group is deleted with its whole history (*Just me* only remembers which days you worked out there).
+- **Leaving doesn't stop the clock.** Whoever comes back goes on where they left off, and the days in between are caught up on by the usual rules. Days worked out anywhere else cost nothing; the others use up skips, or can put you out. Months away bring no skips, and someone who was eliminated is still out.
+- Helping belongs to one group: only that group sees it, and it only covers the day there. The group's owner can eliminate someone in Rules → Group admin, and reinstate them there or on Friends: the only way back in.
 
 ## Notifications
 
@@ -36,9 +41,9 @@ The 🔔 in the header covers all your groups, on every tab. Tapping a notificat
 
 | Section | What's in it | On the badge |
 |---|---|---|
-| Needs you | An offer to help you (*Accept* / *No thanks*), help you promised for today, a co-op still missing its second helper, a GC video or thank-you Story you owe, a co-op's +1 to give away, no skips left today | Until it's done |
-| Coming up | Special Events (from 3 days before), Boss Days (2 days), help planned for tomorrow, the last 5 days of a month (a perfect month in reach, or skips about to expire), the start of the challenge | Until you've seen it |
-| Latest | Answers to your offers, your own answers (with a button to change your mind), friends asking for help, joining in or stepping out, thank-you Stories, Special Events and perfect months, auto-skips, eliminations, comebacks, new members | Until you've seen it |
+| Needs you | Missed days to sort out and until when, an offer to help you (*Accept* / *No thanks*), help you promised for today, a co-op still missing its second helper, a GC video or thank-you Story you owe, a co-op's +1 to give away, no skips left today | Until it's done |
+| Coming up | A friend's missed day you can save today, Special Events (from 3 days before), Boss Days (2 days), help planned for tomorrow, the last 5 days of a month (a perfect month in reach, or skips about to expire), the start of the challenge | Until you've seen it |
+| Latest | Answers to your offers, your own answers (with a button to change your mind), friends asking for help, joining in or stepping out, thank-you Stories, Special Events and perfect months, auto-skips, a grace period or last chance that started, a scheduled skip pulled for a missed day, a friend saving yours, eliminations, comebacks, new members | Until you've seen it |
 
 It lives in the app: nothing is sent to your phone while the app is closed.
 
@@ -49,9 +54,16 @@ npm install
 npm run dev
 ```
 
-The app opens on the live sign-in screen. To try it on sample data instead, sign in with username `demo` and password `demopassword` (this also works with no Supabase keys at all; it isn't a secret, it only opens sample data). **Demo Mode** is a throwaway test: it runs in memory, never touches the database and saves nothing. Refreshing starts over with the same sample data, and closing the tab ends the demo. There are two sample groups: **Barkada** (You, Leo, Mark; you own it, code `BARKADA2`) and **Gym Bros** (You, Mark, Dave, Sam; Mark owns it, code `GYMBUDS7`). Mark is in both. *Sign out* in *My profile* or the Demo Mode pill goes back to the sign-in screen.
+The app opens on the live sign-in screen. To try it on sample data instead, sign in with username `demo` and password `demopassword` (this also works with no Supabase keys at all; it isn't a secret, it only opens sample data). **Demo Mode** is a throwaway test: it runs in memory, never touches the database and saves nothing. Refreshing starts over with the same sample data, and closing the tab ends the demo. There are two sample groups: **Barkada** (You, Leo, Mark, Bea, Kiko; you own it, code `BARKADA2`) and **Gym Bros** (You, Mark, Dave, Sam; Mark owns it, code `GYMBUDS7`). Mark is in both. *Sign out* in *My profile* or the Demo Mode pill goes back to the sign-in screen.
 
-The demo always opens on a preview of Feb 10, 2027 so there is something to look at: January is finished, and Dave (in Gym Bros) is out of skips and needs help. *Preview date* moves it to any other day until the next refresh.
+The demo always opens on a preview of Feb 10, 2027 so there is something to look at: January is finished, and four friends are in the middle of something. *Preview date* moves it to any other day until the next refresh.
+
+| Friend | Where they are |
+|---|---|
+| Bea (Barkada) | Grace day 2/3 for Feb 8, with a rest day scheduled for Feb 15. The cutoff on Feb 12, 4:00 AM pulls that skip if the day isn't cleared by then |
+| Kiko (Barkada) | Eliminated. You own the group, so you can reinstate Kiko |
+| Dave (Gym Bros) | Last chance: you can save Dave's Feb 9, today only, once your own workout is done |
+| Sam (Gym Bros) | Last chance with 2/2 rescues used, so friends can't save Feb 9: at the cutoff a scheduled skip pays for it |
 
 - **Help a friend:** tap *Help a friend* on Today or Friends, then pick who, which day, and Solo or Co-op. The 🤖 buttons on your offer let the sample friend accept it or say no. On the day itself, log the load on Today, then *Mark as helped*. To have someone to help today, use the violet demo box on the Friends tab: it undoes any sample friend's day and has them ask for help.
 - **Get helped:** Mark's offer for Feb 13 is waiting in the 🔔. Say yes or no, then change your mind there or on Today. Or tap *Ask for help* on the Today tab (it works for later days too); sample friends can answer.
@@ -67,16 +79,17 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 |---|---|
 | Jan 1 · Day 1 | 1 push-up (or 1 pull-up, or 3 squats) |
 | Jan 2 · Day 2 | 0.1 km = 0:09 plank = 20 jumps. Tick all three boxes and the split still adds up to 100% |
-| Jan 30 / Jan 31 · Jan Boss 🔒 | 3.1 km, then 31 push-ups (Push-ups + Pull-ups splits into 19 + 3). Resting costs 3 skips |
+| Jan 30 / Jan 31 · Jan Boss 🔒 | 3.1 km, then 31 push-ups (Push-ups + Pull-ups splits into 19 + 3). Resting costs 2 skips |
 | Feb 1 · New month 🏅 | Day 32 is cardio (1.0 km). If you used no skips in January, your ledger shows +1 for the perfect month |
 | Feb 2 · Parity flip | Day 33 is strength (12 push-ups) |
 | Apr 10 · Day 100 ⭐ | Mode switch at the top of the mission card: Regular Cardio (3.9 km) or 100 push-ups for +3 reserved skips |
 | Jul 19 · Day 200 ⭐ / Oct 27 · Day 300 ⭐ | 7.8 km or 200 push-ups; 11.6 km or 300 push-ups |
 | Dec 30 / Dec 31 · Final Boss 🔒 | 36.5 km (54:45 plank, 7,300 jumps), then 365 push-ups (92 pull-ups, 1,095 squats) |
 
-- Days you jump over are filled in for you. A day you leave PENDING closes at "midnight" when you jump past it: finished if you already saved enough, otherwise an auto-skip if you can afford it, otherwise eliminated.
+- Dates you jump over with a preset are played for you, the way you planned them. To see a day close the way *you* left it, use the clock instead: **2:00 AM** is still the same challenge day, and at **4:05 AM** it has just closed. Finished if you saved enough, otherwise an auto-skip, otherwise missed.
+- To miss a day: *Drain my free skips*, leave the day open and go to 4:05 AM. Rest days you scheduled keep their skips, so going on to the cutoff shows one being pulled. In a grace period, try to clear the day with an empty note: it is refused.
 - In Calendar, tap any day to open it full page (the same layout as Today; a friend's day opens read-only). Plan future workouts by saving progress, or schedule a skip for an upcoming day. A scheduled skip sets aside that month's expiring skips first, then reserved ones: the badges drop right away, the wallet is charged when the day closes, and unticking it gives them back. With no skips left for a day, *Schedule skip* is disabled. Each calendar day shows its target (`10` push-ups, `1km`) or *Skip*. The URL follows along (`#calendar?date=2027-01-13&friend=you&group=barkada`), so Back returns to the month, friend and group you were on.
-- The Preview sheet has **Demo test controls**: *<Friend> needs help* (undoes that friend's day, gives back any skip it used and asks for help in the group on screen), *Drain my skips* and *Reset Demo Data*.
+- The Preview sheet has **Demo test controls**: the two clock buttons, *<Friend> needs help* (undoes that friend's day, gives back any skip it used and asks for help in the group on screen), *Drain my free skips* and *Reset Demo Data*.
 - The group you're viewing is a dropdown at the top of Today, Calendar and Friends.
 - Reserved skips sit in the header on every tab, next to *Scheduled*, which lists your scheduled rest days, what each will use, and any you're short for; expiring skips sit with their month (the Calendar's month card, the date bar, each member row).
 - Your avatar (top right on every tab) opens *My profile*: name, avatar, color and *Sign out*.
@@ -96,7 +109,7 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
    As an alternative, the Connect Supabase steps (on the sign-in screen while no project is connected) can save them on one device only.
 6. Sign in, open **Friends → Create a Group** and share the invite link. Everyone signs up once, and the **first** account becomes admin. When they are all in, turn off "Allow new users to sign up" (while it is off, invite links only work for people who already have an account).
 
-**Upgrading an existing database:** re-run `schema.sql` right before deploying the new build; the two only work together, and people with the old page open need to refresh. Up to now, workouts and skips were shared by all of a person's groups. Re-running moves them into the group that person joined first (or "Just me" if they have none), and their other group starts fresh. Nobody is removed from a group, even if they're in more than 2. Requests for help that are open at that moment count as accepted.
+**Upgrading an existing database:** re-run `schema.sql` right before deploying the new build; the two only work together, and people with the old page open need to refresh. Days that are already closed stay the way they were. If your database is from when workouts and skips were shared by all of a person's groups, re-running moves them into the group that person joined first (or "Just me" if they have none), and their other group starts fresh. Nobody is removed from a group, even if they're in more than 2. Requests for help that are open at that moment count as accepted.
 
 **Staying small on the free tier:** the app downloads logs one month at a time, keeps them while it's open, and then only asks for rows that changed.
 
@@ -104,11 +117,22 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 
 - Until Jan 1, 2027 00:00 (Asia/Manila) the server accepts any 2027 date, so the group can use Preview date with real accounts. Open two browsers to watch realtime sync.
 - **Before launch, wipe the test data** with the RESET snippet at the bottom of `schema.sql`.
-- After launch only today's Manila date can be logged, unless an admin runs `update public.app_config set preview_mode = true;` (turn it off again afterwards).
+- Days always close by the real clock, so to try auto-skips, grace days and rescues, use the demo.
+- After launch only the current challenge day can be logged (it changes at 4:00 AM in Manila), unless an admin runs `update public.app_config set preview_mode = true;` (turn it off again afterwards).
 
 ### How days close
 
-There is no server cron. Whenever any member opens the app, it calls `close_overdue_days()`, which settles every past day that is not closed yet: enough logged → finished with the same award as tapping FINISHED (the Special Event +3), otherwise an auto-skip if affordable, otherwise MISSED and eliminated. It counts the skips you had that day, so a new month's reserved skip can't pay for the last day of the month before. When the last open day of a month closes, everyone who worked out on all of its days gets the perfect-month +1. Missing group-chat videos are checked once the next-day grace window ends. The group's owner can reinstate anyone eliminated by mistake (Rules → Group admin).
+There is no server cron. The first request after 4:00 AM, from any member, closes everything that is over for everyone (`he_catch_up`, which every function starts with; the app also calls `close_overdue_days()` when it opens). It goes by the date alone, morning by morning, so it makes no difference how late that is. For each day, in this order:
+
+1. Enough logged, here or in another of that person's groups → finished, the same as tapping FINISHED (the Special Event still pays its +3).
+2. The deadline for days missed before, if this is it: free skips and then the closest scheduled skips pay for all of them, or that person is out.
+3. A scheduled rest day they can afford → skipped.
+4. Enough free skips → auto-skip: the day's own month's expiring ones first, then reserved. A new month's skips never pay for a day of the month before.
+5. Otherwise the day is MISSED, and a grace period or a last chance starts.
+
+When a month's last day closes, everyone who worked out on all of its days gets the perfect-month +1.
+
+**Scheduled skips** are only set aside, never taken out of a wallet in advance. The wallet pays once: when the rest day closes, or when its skip is pulled for a missed day. In the ledger that is `SKIP_PULLED`, with the missed day in `log_date` and the rest day it came from in `source_date`.
 
 ### Policy flags
 

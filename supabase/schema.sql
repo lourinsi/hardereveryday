@@ -265,6 +265,7 @@ drop function if exists public.he_spend_skip(uuid, uuid, date, boolean);
 drop function if exists public.he_eliminate(uuid, uuid, date, text);
 drop function if exists public.he_notify(text, uuid, uuid, uuid[], date, uuid);
 drop function if exists public.set_missed_video_reason(uuid, date, text);
+drop function if exists public.he_settle_player(uuid, uuid, boolean); -- closed all of one game's days before the next game's
 
 -- -----------------------------------------------------------------------------
 -- 3. Tables
@@ -409,7 +410,7 @@ alter table public.daily_logs add constraint daily_logs_resolved_via_check check
   'pulled_scheduled_skip', -- missed, and paid for with the skip of a rest day scheduled later (its pulled_for)
   'rescue',                -- a friend did it
   'grace_self',            -- missed, and cleared by themselves within the grace period
-  'elsewhere'              -- worked out in another group while they were away from this one
+  'elsewhere'              -- worked out in another group while they were away from this one, or in one that is gone now
 ));
 alter table public.daily_logs add column if not exists grace_note text;
 alter table public.daily_logs drop constraint if exists daily_logs_grace_note_check;
@@ -710,9 +711,15 @@ begin
   perform public.he_ensure_personal(new.id);
   return new;
 end $$;
-drop trigger if exists on_auth_user_created_harder_everyday on auth.users;
-create trigger on_auth_user_created_harder_everyday after insert on auth.users
-  for each row execute function public.he_handle_new_user();
+-- Created once and then left alone: auth.users belongs to Supabase, and dropping a trigger on it can be refused.
+do $$
+begin
+  if not exists (select 1 from pg_trigger t
+                  where t.tgrelid = 'auth.users'::regclass and t.tgname = 'on_auth_user_created_harder_everyday') then
+    create trigger on_auth_user_created_harder_everyday after insert on auth.users
+      for each row execute function public.he_handle_new_user();
+  end if;
+end $$;
 
 -- Backfill profiles for accounts created before this script ran.
 insert into public.profiles (id, display_name)
@@ -1435,17 +1442,20 @@ declare
   v_month  text;
   v_left   int;
   v_banked int := public.he_banked_on(p_group, p_user, p_from);
+  v_since  text; -- the month they joined, or came back
 begin
   if not exists (select 1 from public.daily_logs l
                   where l.group_id = p_group and l.user_id = p_user and l.log_date >= p_from
                     and l.skip_planned and l.status = 'PENDING') then return; end if;
+  select to_char(public.he_effective_today(m.joined_at), 'YYYY-MM') into v_since
+    from public.group_members m where m.group_id = p_group and m.user_id = p_user;
   for m in extract(month from p_from)::int..12 loop
     v_month := '2027-' || lpad(m::text, 2, '0');
     select * into v_wallet from public.monthly_wallets w where w.group_id = p_group and w.user_id = p_user and w.year_month = v_month;
     if found then
       v_left := v_wallet.expiring_skips_left;
       if v_wallet.banked_granted and v_month > to_char(p_from, 'YYYY-MM') then v_banked := v_banked + 1; end if;
-    elsif v_month >= to_char(public.he_today(), 'YYYY-MM') then -- yet to come
+    elsif v_month >= v_since then -- yet to come
       v_left := 4;
       v_banked := v_banked + 1;
     else -- they were away for it
@@ -1648,36 +1658,35 @@ begin
   perform public.he_back_if_clear(p_group, p_user);
 end $$;
 
--- Close someone's days in one group up to yesterday, each the way it was at its own 4:00 AM:
+-- Close someone's days in one group before p_today, each the way it was at its own 4:00 AM:
 --  • worked out, here or in another of their groups → finished, exactly as tapping FINISHED (a Special Event still pays +3)
 --  • then the cutoff of days they missed before, if this is it (he_end_grace)
 --  • a scheduled rest day they can afford → SKIPPED
 --  • else free skips pay for it (auto-skip), or it is MISSED (he_miss_day)
 --  • the last day of a month also pays a perfect one (+1 reserved)
--- p_away: they are only now back in this group. The clock never stopped, but workouts done elsewhere in the meantime earn
--- nothing here, and months they were away for bring no skips.
-create or replace function public.he_settle_player(p_group uuid, p_user uuid, p_away boolean)
+-- p_away: they are only now back in this group. The clock never stopped. A day they worked out anywhere else, or cleared
+-- there later, costs nothing here, but earns nothing either; and months they were away for bring no skips.
+create or replace function public.he_settle_player(p_group uuid, p_user uuid, p_away boolean, p_today date)
 returns void language plpgsql security definer set search_path = ''
 as $$
 declare
   v_player public.group_players;
   v_log    public.daily_logs;
-  v_today  date := public.he_today();
   v_day    date;
   v_next   date;
   v_from   uuid;
   v_left   int;
   v_used   jsonb;
 begin
-  if v_today < date '2027-01-01' then return; end if;
+  if p_today < date '2027-01-01' then return; end if;
   select * into v_player from public.group_players where group_id = p_group and user_id = p_user for update;
   if not found or v_player.status = 'ELIMINATED' then return; end if;
   v_day := v_player.settled_through + 1;
   if not p_away then perform public.he_add_wallet(p_group, p_user, v_day); end if;
 
-  while v_day <= least(v_today - 1, date '2027-12-31') and v_player.status <> 'ELIMINATED' loop
+  while v_day <= least(p_today - 1, date '2027-12-31') and v_player.status <> 'ELIMINATED' loop
     v_next := v_day + 1;
-    if not p_away or to_char(v_next, 'YYYY-MM') = to_char(v_today, 'YYYY-MM') then
+    if not p_away or to_char(v_next, 'YYYY-MM') = to_char(p_today, 'YYYY-MM') then
       perform public.he_add_wallet(p_group, p_user, v_next);
     end if;
     insert into public.daily_logs (group_id, user_id, log_date) values (p_group, p_user, v_day) on conflict do nothing;
@@ -1686,7 +1695,8 @@ begin
       if v_log.status = 'PENDING' then perform public.he_finish_log(p_group, p_user, v_day); end if;
     elsif v_log.status = 'PENDING' then
       select l.group_id into v_from from public.daily_logs l
-       where l.user_id = p_user and l.log_date = v_day and l.group_id <> p_group and public.he_worked_out(l)
+       where l.user_id = p_user and l.log_date = v_day and l.group_id <> p_group
+         and (public.he_worked_out(l) or p_away and l.status in ('CLEARED', 'SPECIAL_CLEARED'))
        order by l.mode = 'REGULAR', l.group_id limit 1;
       if found and p_away then
         update public.daily_logs set status = 'CLEARED', resolved_via = 'elsewhere', mode = 'REGULAR', skip_planned = false, finished_at = now()
@@ -1725,8 +1735,8 @@ begin
 
   if v_player.status = 'ELIMINATED' then return; end if;
   -- After Dec 31 no more days close, but a cutoff can still be ahead.
-  if v_player.grace_deadline_date <= v_today then perform public.he_end_grace(p_group, p_user, v_player.grace_deadline_date); end if;
-  perform public.he_add_wallet(p_group, p_user, v_today);
+  if v_player.grace_deadline_date <= p_today then perform public.he_end_grace(p_group, p_user, v_player.grace_deadline_date); end if;
+  perform public.he_add_wallet(p_group, p_user, p_today);
 end $$;
 
 -- Whose days have to be closed now, or who has no skips yet for this month. Only games that count (he_in_play).
@@ -1744,7 +1754,9 @@ as $$
      and public.he_in_play(p.group_id, p.user_id)
 $$;
 
--- Close what is over, for everyone. One request at a time does it; the others wait and find it done.
+-- Close what is over, for everyone. One request at a time does it; the others wait and find it done. It goes morning by
+-- morning, as if the app had been opened on each: what someone did in one group can count in another, so all of their
+-- games have to be at the same day.
 create or replace function public.he_catch_up()
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -1755,8 +1767,14 @@ begin
   -- Help is for the day itself, or for a missed day until the end of the next one.
   update public.rescue_requests set status = 'CANCELLED'
    where status = 'OPEN' and request_date < public.he_today() - case when late then 1 else 0 end;
-  for rec in select * from public.he_due_players() d order by d.group_id, d.user_id loop
-    perform public.he_settle_player(rec.group_id, rec.user_id, false);
+  for rec in
+    select p.group_id, p.user_id, morning::date as morning
+      from public.he_due_players() d
+      join public.group_players p on p.group_id = d.group_id and p.user_id = d.user_id
+     cross join generate_series(least(p.settled_through + 2, public.he_today())::timestamp, public.he_today()::timestamp, interval '1 day') morning
+     order by morning, p.group_id, p.user_id
+  loop
+    perform public.he_settle_player(rec.group_id, rec.user_id, false, rec.morning);
   end loop;
 end $$;
 
@@ -1806,12 +1824,14 @@ begin
   perform public.he_require_group_slot(v_me.id);
   insert into public.group_members (group_id, user_id) values (g.id, v_me.id) on conflict do nothing;
   perform public.he_notify('MEMBER_JOINED', g.id, v_me.id, public.he_members(g.id, v_me.id), null);
-  perform public.he_settle_player(g.id, v_me.id, true);
+  perform public.he_settle_player(g.id, v_me.id, true, public.he_today());
   return g;
 end $$;
 
 -- The last owner hands over to the earliest-joined member; the last member out deletes the group
 -- with everything in it. Otherwise the leaver's game stays, and its clock goes on: see join_group_by_code.
+-- The workouts in a deleted group still happened, so "Just me" keeps them for everyone who ever did one there: today's as
+-- its own, and the days before as worked out elsewhere. That way they still cover those days in another group.
 create or replace function public.leave_group(p_group_id uuid)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -1824,6 +1844,17 @@ begin
   end if;
   perform public.he_end_membership(p_group_id, v_me.id);
   if not exists (select 1 from public.group_members where group_id = p_group_id) then
+    perform public.he_copy_workout(l.user_id, l.log_date, p_group_id, g.id)
+       from public.daily_logs l join public.groups g on g.personal_of = l.user_id
+      where l.group_id = p_group_id and l.log_date = public.he_today();
+    insert into public.daily_logs (group_id, user_id, log_date, status, resolved_via, finished_at)
+    select g.id, l.user_id, l.log_date, 'CLEARED', 'elsewhere', coalesce(l.finished_at, l.updated_at)
+      from public.daily_logs l join public.groups g on g.personal_of = l.user_id
+     where l.group_id = p_group_id and l.log_date < public.he_today()
+       and (l.status in ('CLEARED', 'SPECIAL_CLEARED') or public.he_worked_out(l))
+    on conflict (group_id, user_id, log_date) do update
+       set status = 'CLEARED', resolved_via = 'elsewhere', mode = 'REGULAR', skip_planned = false, finished_at = excluded.finished_at
+     where daily_logs.status in ('PENDING', 'MISSED');
     delete from public.groups where id = p_group_id;
   elsif not exists (select 1 from public.group_members where group_id = p_group_id and role = 'owner') then
     update public.group_members set role = 'owner'
@@ -2654,7 +2685,7 @@ begin
     'public.he_back_if_clear(uuid, uuid)',
     'public.he_miss_day(uuid, uuid, date)',
     'public.he_end_grace(uuid, uuid, date)',
-    'public.he_settle_player(uuid, uuid, boolean)',
+    'public.he_settle_player(uuid, uuid, boolean, date)',
     'public.he_due_players()',
     'public.he_catch_up()',
     'public.he_commit_carry(uuid, uuid, uuid, date, integer)',

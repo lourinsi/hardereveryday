@@ -158,15 +158,15 @@ export function unitsOfLog(log: DailyLog): number {
 
 /**
  * What rest days scheduled from `from` on have set aside, soonest first. Scheduling takes nothing out of a wallet: a rest
- * day is paid when it closes. A month that is yet to begin brings its own skips; one they were away for has none.
- * Twin of he_held_skips.
+ * day is paid when it closes. `since` is the day they joined, or came back: a later month without a wallet is yet to
+ * bring its skips, an earlier one they were away for has none. Twin of he_held_skips.
  */
 export function heldSkips(
   planned: readonly E.ISODate[],
   wallets: readonly MonthlyWallet[],
   banked: number,
   from: E.ISODate,
-  today: E.ISODate,
+  since: E.ISODate,
 ): E.ScheduledSkip[] {
   const dates = planned.filter((d) => d >= from)
   if (dates.length === 0) return []
@@ -174,7 +174,7 @@ export function heldSkips(
     const ym = E.yearMonthOf(E.toISODate(E.CHALLENGE_YEAR, m, 1))
     const w = wallets.find((x) => x.year_month === ym)
     if (w) return { expiringLeft: w.expiring_skips_left, reservedToCome: w.banked_granted && ym > E.yearMonthOf(from) ? E.BANKED_SKIPS_PER_MONTH : 0 }
-    return ym < E.yearMonthOf(today)
+    return ym < E.yearMonthOf(since)
       ? { expiringLeft: 0, reservedToCome: 0 }
       : { expiringLeft: E.EXPIRING_SKIPS_PER_MONTH, reservedToCome: E.BANKED_SKIPS_PER_MONTH }
   })

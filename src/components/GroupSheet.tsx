@@ -75,6 +75,7 @@ function GroupsFull() {
 }
 
 const FRESH_START = 'Each group is its own game, so you start there with fresh skips.'
+const COMING_BACK = 'Were you in it before? Then you go on where you left off, days in between included.'
 
 function CreateForm() {
   const { backend, run, busy, setActiveGroup, openGroupSheet } = useApp()
@@ -134,7 +135,9 @@ function JoinForm() {
       <ChunkyButton type="submit" tone="sky" className="w-full" disabled={busy || !code.trim()}>
         Join group
       </ChunkyButton>
-      <p className="text-center text-xs font-bold text-ink-soft">{FRESH_START}</p>
+      <p className="text-center text-xs font-bold text-ink-soft">
+        {FRESH_START} {COMING_BACK}
+      </p>
       {backend.mode === 'demo' && (
         <p className="text-xs font-bold text-ink-soft">
           Demo codes: BARKADA2 and GYMBUDS7. You start in both, so leave one first to try joining it again.
@@ -170,7 +173,7 @@ function ManageGroup({ group }: { group: Group }) {
     title: `Leave ${group.emoji} ${group.name}?`,
     body:
       members.length === 1
-        ? 'You are the last member, so this group will be deleted with everything in it: workouts, skips and history. This can\'t be undone.'
+        ? 'You are the last member, so this group will be deleted with everything in it: workouts, skips and history. The app only remembers which days you worked out, so those still count in another group. This can\'t be undone.'
         : `You won't see its members any more, and they won't see you. Leaving doesn't stop the clock: if you ever join again you go on where you left off, and the days in between count like any other. Workouts you did in another group or on your own cover them; the rest cost skips, or can put you out. Your skips here don't move to your other group.${isOwner ? ' The longest-standing member becomes the owner.' : ''}`,
     label: members.length === 1 ? 'Delete group' : 'Leave group',
     action: async () => {
@@ -380,7 +383,9 @@ export function InvitePrompt() {
       <div className="space-y-4 text-center">
         <p className="font-semibold text-ink-soft">Join the group with this invite code?</p>
         <div className="font-display text-3xl font-bold tracking-widest text-violet-900">{formatInviteCode(code)}</div>
-        <p className="text-sm font-semibold text-ink-soft">Its members will see your workouts and skips there, and you&apos;ll see theirs. {FRESH_START}</p>
+        <p className="text-sm font-semibold text-ink-soft">
+          Its members will see your workouts and skips there, and you&apos;ll see theirs. {FRESH_START} {COMING_BACK}
+        </p>
         <div className="flex gap-2">
           <ChunkyButton tone="white" className="flex-1" onClick={done}>
             Not now

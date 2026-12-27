@@ -505,7 +505,7 @@ export function joinGroupByCode(db: DemoDB, callerId: string, rawCode: string): 
   assertGroupSlot(db, callerId)
   addMember(db, g.id, callerId, 'member')
   notify(db, 'MEMBER_JOINED', g.id, callerId, memberIds(db, g.id, callerId), null)
-  settlePlayer(db, playerOf(db, g.id, callerId), true)
+  settlePlayer(db, playerOf(db, g.id, callerId), true, todayIn(db))
   return g
 }
 
@@ -523,12 +523,33 @@ function removeMembership(db: DemoDB, groupId: string, userId: string) {
   if (solo) solo.settled_through = E.maxDate(solo.settled_through, E.minDate(E.addDays(todayIn(db), -1), E.CHALLENGE_END))
 }
 
+/** A day worked out somewhere else: it costs nothing in this game, and earns nothing either. */
+function settleElsewhere(db: DemoDB, log: DailyLog, finishedAt: string) {
+  applyTargets(log, E.missionFor(log.log_date))
+  Object.assign(log, { status: 'CLEARED', resolved_via: 'elsewhere', skip_planned: false, finished_at: finishedAt, updated_at: nowIso(db) })
+}
+
+/** The workouts in a group that goes away still happened: "Just me" keeps today's as its own, and the days before as worked out elsewhere. */
+function keepWorkouts(db: DemoDB, groupId: string) {
+  const today = todayIn(db)
+  for (const l of db.logs.filter((x) => x.group_id === groupId && x.log_date <= today)) {
+    const solo = db.groups.find((g) => g.personal_of === l.user_id)
+    if (!solo) continue // the sample friends have none
+    if (l.log_date === today) copyWorkout(db, l.user_id, today, groupId, solo.id)
+    else if (E.isWorkoutDone(l.status) || workedOut(l)) {
+      const kept = getOrCreateLog(db, solo.id, l.user_id, l.log_date)
+      if (kept.status === 'PENDING' || kept.status === 'MISSED') settleElsewhere(db, kept, l.finished_at ?? l.updated_at)
+    }
+  }
+}
+
 /** leave_group — the last owner hands over to the earliest-joined member; the last one out deletes the group and everything in it. */
 export function leaveGroup(db: DemoDB, callerId: string, groupId: string) {
   if (!inGroup(db, groupId, callerId) || isPersonal(db, groupId)) throw new BackendError('You are not in this group')
   removeMembership(db, groupId, callerId)
   const left = db.groupMembers.filter((m) => m.group_id === groupId)
   if (left.length === 0) {
+    keepWorkouts(db, groupId)
     const elsewhere = (x: { group_id: string }) => x.group_id !== groupId
     db.groups = db.groups.filter((g) => g.id !== groupId)
     db.players = db.players.filter(elsewhere)
@@ -920,8 +941,12 @@ function addWallet(db: DemoDB, p: GroupPlayer, day: E.ISODate) {
 }
 
 /** he_held_skips — what rest days scheduled from `from` on have set aside. */
-const heldSkips = (db: DemoDB, p: GroupPlayer, from: E.ISODate) =>
-  heldFor(plannedRests(db.logs.filter((l) => l.group_id === p.group_id), p.user_id), walletsOf(db, p), p.banked_skips, from, todayIn(db)).filter((x) => x.affordable)
+function heldSkips(db: DemoDB, p: GroupPlayer, from: E.ISODate) {
+  const joined = db.groupMembers.find(sameGame(p))?.joined_at
+  const since = joined ? E.getEffectiveToday(Date.parse(joined)) : todayIn(db)
+  const planned = plannedRests(db.logs.filter((l) => l.group_id === p.group_id), p.user_id)
+  return heldFor(planned, walletsOf(db, p), p.banked_skips, from, since).filter((x) => x.affordable)
+}
 
 /** he_free_skips — what can pay for a day when it closes, without what later rest days have set aside. */
 export function freeSkips(db: DemoDB, p: GroupPlayer, date: E.ISODate): number {
@@ -1014,13 +1039,12 @@ function awardPerfectMonth(db: DemoDB, p: GroupPlayer, last: E.ISODate) {
 }
 
 /**
- * he_settle_player — close someone's days in one group up to yesterday, each the way it was at its own 4:00 AM: worked out
+ * he_settle_player — close someone's days in one group before `today`, each the way it was at its own 4:00 AM: worked out
  * here or in another of their groups; then the cutoff of days they missed before; a scheduled rest; free skips; or MISSED.
- * `away`: they are only now back in this group. The clock never stopped, but workouts done elsewhere in the meantime earn
- * nothing here, and months they were away for bring no skips.
+ * `away`: they are only now back in this group. The clock never stopped. A day they worked out anywhere else, or cleared
+ * there later, costs nothing here, but earns nothing either; and months they were away for bring no skips.
  */
-export function settlePlayer(db: DemoDB, p: GroupPlayer, away: boolean) {
-  const today = todayIn(db)
+export function settlePlayer(db: DemoDB, p: GroupPlayer, away: boolean, today: E.ISODate) {
   if (today < E.CHALLENGE_START || E.isOut(p.status)) return
   const { group_id: g, user_id: u } = p
   let day = E.addDays(p.settled_through, 1)
@@ -1034,12 +1058,10 @@ export function settlePlayer(db: DemoDB, p: GroupPlayer, away: boolean) {
     } else if (log.status === 'PENDING') {
       // The Special Event first, if one of them has it.
       const [from] = db.logs
-        .filter((l) => l.user_id === u && l.log_date === log.log_date && l.group_id !== g && workedOut(l))
+        .filter((l) => l.user_id === u && l.log_date === log.log_date && l.group_id !== g && (workedOut(l) || (away && E.isWorkoutDone(l.status))))
         .sort((a, b) => Number(a.mode === 'REGULAR') - Number(b.mode === 'REGULAR') || a.group_id.localeCompare(b.group_id))
-      if (from && away) {
-        applyTargets(log, E.missionFor(day))
-        Object.assign(log, { status: 'CLEARED', resolved_via: 'elsewhere', skip_planned: false, finished_at: nowIso(db), updated_at: nowIso(db) })
-      } else if (from) copyWorkout(db, u, day, from.group_id, g)
+      if (from && away) settleElsewhere(db, log, nowIso(db))
+      else if (from) copyWorkout(db, u, day, from.group_id, g)
     }
 
     if (p.grace_deadline_date && p.grace_deadline_date <= next) endGrace(db, p, next)
@@ -1079,17 +1101,23 @@ const isDue = (db: DemoDB, p: GroupPlayer, today: E.ISODate) =>
     (E.isInChallenge(today) && !walletIn(db, p, E.yearMonthOf(today)))) &&
   inPlay(db, p.group_id, p.user_id)
 
-/** he_catch_up — close what is over, for everyone. */
+/**
+ * he_catch_up — close what is over, for everyone. It goes morning by morning, as if the app had been opened on each: what
+ * someone did in one group can count in another, so all of their games have to be at the same day.
+ */
 export function catchUp(db: DemoDB) {
   const today = todayIn(db)
   if (today < E.CHALLENGE_START) return
   const due = db.players
     .filter((p) => isDue(db, p, today))
     .sort((a, b) => a.group_id.localeCompare(b.group_id) || a.user_id.localeCompare(b.user_id))
+    .map((p) => ({ p, from: E.minDate(E.addDays(p.settled_through, 2), today) }))
   if (due.length === 0) return
   // Help is for the day itself, or for a missed day until the end of the next one.
   for (const r of db.rescues) if (r.status === 'OPEN' && r.request_date < E.addDays(today, r.late ? -1 : 0)) r.status = 'CANCELLED'
-  for (const p of due) settlePlayer(db, p, false)
+  for (let morning = due.map((x) => x.from).reduce(E.minDate); morning <= today; morning = E.addDays(morning, 1)) {
+    for (const { p, from } of due) if (morning >= from) settlePlayer(db, p, false, morning)
+  }
 }
 
 /** self_clear_grace_day(p_group_id, p_date, p_note, p_proof_posted) */
@@ -1193,6 +1221,7 @@ export function reinstateMember(db: DemoDB, callerId: string, groupId: string, u
 
 /** admin_set_member_status(…, 'ELIMINATED') — by group vote. */
 export function eliminateMember(db: DemoDB, callerId: string, groupId: string, userId: string) {
-  if (accountOf(db, callerId).role !== 'admin' || !inGroup(db, groupId, callerId)) ownedGroup(db, callerId, groupId)
+  if (isPersonal(db, groupId) || accountOf(db, callerId).role !== 'admin' || !inGroup(db, groupId, callerId)) ownedGroup(db, callerId, groupId)
+  if (!inGroup(db, groupId, userId)) throw new BackendError('That person is not in this group')
   eliminate(db, playerOf(db, groupId, userId), todayIn(db), db.now, 'Set by the group owner')
 }
