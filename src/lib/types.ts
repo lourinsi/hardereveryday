@@ -1,5 +1,6 @@
 import type {
   DayMode,
+  DayPlan,
   DayType,
   ISODate,
   LogStatus,
@@ -28,6 +29,8 @@ export interface Account {
   avatar_emoji: string
   avatar_color: string
   role: 'member' | 'admin'
+  /** What their days are until they switch one, in every group. */
+  day_plan: DayPlan
   created_at: string
 }
 
@@ -81,12 +84,12 @@ export interface DailyLog {
   group_id: string
   user_id: string
   log_date: ISODate
-  /** True DOY parity of the date (never changes with the mode). */
+  /** How the Regular workout is done: what their plan says, until they switch the day. */
   day_type: DayType
   mode: DayMode
-  /** Targets of the chosen mode (computed server-side from the date): push-ups, else 0. */
+  /** Targets of the chosen type and mode (computed server-side from the date): push-ups, else 0. */
   target_pushups: number
-  /** Targets of the chosen mode: tenths of a km, else 0. */
+  /** The same in tenths of a km, else 0. */
   target_tenths: number
   status: LogStatus
   skip_planned: boolean
@@ -109,7 +112,7 @@ export interface DailyLog {
   pulled_for: ISODate | null
   expiring_skips_used: number
   banked_skips_used: number
-  /** Load already committed to carrying friends (Help a Friend). */
+  /** Load already committed to carrying friends (Help a Friend), in thirds of a point (E.loadUnits). */
   rescue_carry_units: number
   finished_at: string | null
   updated_at: string
@@ -143,6 +146,7 @@ export interface RescueRequest {
   mode: RescueMode
   status: RescueStatus
   savior_1_id: string | null
+  /** Their part of the load, in thirds of a point (E.loadUnits). */
   savior_1_share_units: number
   savior_2_id: string | null
   savior_2_share_units: number
@@ -274,6 +278,8 @@ export interface LogWorkoutInput {
   /** Once finished, count it in these other groups of mine too. */
   alsoGroupIds?: string[]
   date: ISODate
+  /** Strength or cardio, for the Regular workout. */
+  type: DayType
   /** REGULAR, or SPECIAL_EVENT on Days 100/200/300. */
   mode: DayMode
   values: WorkoutValues
@@ -309,6 +315,10 @@ export interface Backend {
   copyWorkout(date: ISODate, fromGroupId: string, toGroupId: string): Promise<void>
   spendSkip(groupId: string, date: ISODate): Promise<ActionResult>
   setSkipPlanned(groupId: string, date: ISODate, planned: boolean): Promise<void>
+  /** Make one of my days, today or later, strength or cardio. Back to the Regular workout if it was on the Special Event. */
+  setDayType(groupId: string, date: ISODate, type: DayType): Promise<void>
+  /** What my days are from now on, in every group. Days I switched myself or already logged something on stay as they are. */
+  setDayPlan(plan: DayPlan): Promise<void>
   /** Today's video, or a late one of any settled day. */
   setVideoPosted(groupId: string, date: ISODate, posted: boolean): Promise<void>
   /** Clear a missed day myself during my grace period: with a note, or with my proof posted. */

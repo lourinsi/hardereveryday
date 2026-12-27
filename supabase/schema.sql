@@ -58,6 +58,13 @@
 -- this file moves each person's data into the group they joined first ("Just me" if they have
 -- none). Their other group starts fresh.
 --
+-- UPGRADING from the version where odd days were strength and even days cardio for everyone: re-running this file makes
+-- push-ups every day the default. Whoever wants the old calendar back picks "Every other day" in the app's settings. Days
+-- that already have a workout on them stay what they were.
+--
+-- UPGRADING from the version with 2 Boss Days a month: re-running this file makes the second-to-last day of a month a normal
+-- one, and open help on it shrinks along. Strength and cardio can be mixed from then on.
+--
 -- PRE-LAUNCH TESTING: until Jan 1, 2027 00:00 Asia/Manila the server accepts any
 -- 2027 date (the app's Preview Date), so the group can test with real data.
 -- Wipe it before launch with the RESET snippet at the very bottom.
@@ -65,18 +72,20 @@
 --     update public.app_config set preview_mode = true;
 --
 -- RULES (mirrors src/lib/harderEveryday.ts exactly — integer math only):
---   Odd day-of-year = STRENGTH, even = CARDIO_CORE (skips never shift it).
---   Normal days   STRENGTH  monthIndex*10 + dayOfMonth        push-ups
---                 CARDIO    monthIndex*10 + (dayOfMonth - 1)  tenths of a km
---   Boss days     last 2 days of a month: target = the month's final day-of-year,
---                 resting costs 2 skips.
+--   Every day has one number: that many push-ups, or that many tenths of a km, so 10 push-ups = 1 km.
+--   Strength and cardio can be mixed in one workout. Which of the two a day is shown as (STRENGTH or
+--   CARDIO_CORE) is up to each player: profiles.day_plan says what their days start as (STRENGTH: push-ups every day; ALTERNATE: odd day-of-year = strength,
+--   even = cardio, and skips never shift it), and daily_logs.day_type is what one day is (set_day_type).
+--   Normal days   monthIndex*10 + dayOfMonth
+--   Boss Day      last day of a month: its day-of-year; resting costs 2 skips.
 --   Special Event Days 100 / 200 / 300 only: the day number in push-ups for a
 --                 flat +3 reserved skips (once per member). Push-ups only — the event
---                 can't be split into pull-ups or squats (the Regular cardio still can).
---   STRENGTH units = pullups*12 + pushups*3 + squats                (points × 3: a squat is exactly
---                 1/3 pt, so 3 squats = 1 pt; points are shown rounded to 2 decimals, e.g. 0.33)
---   CARDIO   units = round(km*10)*180 + plank_seconds*20 + jumps*9  (0.1 km = 9 s = 20 jumps)
---   Cleared at ≥ target×3 (strength) / ≥ target×180 (cardio). No 2× farming: the only ways
+--                 can't be split into anything else (the Regular workout still can).
+--   units = pushups*180 + pullups*720 + squats*60 + round(km*10)*180 + plank_seconds*20 + jumps*9
+--                 1 point = 180 units = 1 push-up = 3 squats = 0.1 km = 9 s plank = 20 jumps, and a
+--                 pull-up is 4 points. Points are shown rounded to 2 decimals (a squat: 0.33).
+--   Cleared at ≥ target×180. The load of a friend's day is stored in thirds of a point (target×3) and
+--   can be carried with any exercises (he_load_units). No 2× farming: the only ways
 --   to earn skips are a Special Event (+3), Help a Friend (+1, any day, skips left or not) and a
 --   perfect month (+1: every day of it worked out, no skips used; paid when the month closes).
 --   Wallets: 4 expiring (EXPIRING) + 1 reserved (stored as BANKED) per month, from its 1st on: a month's
@@ -120,9 +129,11 @@ create or replace function public.he_today()
 returns date language sql stable set search_path = ''
 as $$ select public.he_effective_today(now()) $$;
 
-create or replace function public.he_day_type(p_date date)
+-- What a day is on someone's plan, before they switch it: push-ups every day, or every other day by day-of-year
+-- (odd = strength, even = cardio). Twin of planDayType.
+create or replace function public.he_plan_type(p_plan text, p_date date)
 returns text language sql immutable set search_path = ''
-as $$ select case when extract(doy from p_date)::int % 2 = 1 then 'STRENGTH' else 'CARDIO_CORE' end $$;
+as $$ select case when p_plan = 'ALTERNATE' and extract(doy from p_date)::int % 2 = 0 then 'CARDIO_CORE' else 'STRENGTH' end $$;
 
 create or replace function public.he_days_in_month(p_date date)
 returns int language sql immutable set search_path = ''
@@ -131,26 +142,22 @@ as $$
        - date_trunc('month', p_date::timestamp)::date
 $$;
 
--- Month-End Boss Days: the last 2 days of every month.
+-- Month-End Boss Day: the last day of every month.
 create or replace function public.he_is_boss(p_date date)
 returns boolean language sql immutable set search_path = ''
-as $$ select extract(day from p_date)::int >= public.he_days_in_month(p_date) - 1 $$;
+as $$ select extract(day from p_date)::int = public.he_days_in_month(p_date) $$;
 
 -- Day-of-year of the month's last day (Jan = 31 … Dec = 365).
 create or replace function public.he_doy_month_end(p_date date)
 returns int language sql immutable set search_path = ''
 as $$ select extract(doy from date_trunc('month', p_date::timestamp) + interval '1 month' - interval '1 day')::int $$;
 
--- Regular target for the day's own type (push-ups on STRENGTH, tenths on CARDIO_CORE).
-create or replace function public.he_regular_target(p_date date)
+-- The day's number: that many push-ups, or that many tenths of a km. Twin of dayNumber.
+create or replace function public.he_day_number(p_date date)
 returns int language sql immutable set search_path = ''
 as $$
-  select case
-    when public.he_is_boss(p_date) then public.he_doy_month_end(p_date)
-    when public.he_day_type(p_date) = 'STRENGTH'
-      then (extract(month from p_date)::int - 1) * 10 + extract(day from p_date)::int
-    else (extract(month from p_date)::int - 1) * 10 + extract(day from p_date)::int - 1
-  end
+  select case when public.he_is_boss(p_date) then public.he_doy_month_end(p_date)
+              else (extract(month from p_date)::int - 1) * 10 + extract(day from p_date)::int end
 $$;
 
 -- Days 100 / 200 / 300 — the only days that can earn the +3 reserved skips.
@@ -158,7 +165,7 @@ create or replace function public.he_is_special_event(p_date date)
 returns boolean language sql immutable set search_path = ''
 as $$ select extract(doy from p_date)::int in (100, 200, 300) $$;
 
--- Boss days cost 2 skips; Days 100/200/300 (never month-end in 2027) and normal days cost 1.
+-- A Boss Day costs 2 skips; Days 100/200/300 (never month-end in 2027) and normal days cost 1.
 -- Twin of BOSS_SKIP_COST in src/lib/harderEveryday.ts.
 create or replace function public.he_skip_cost(p_date date)
 returns int language sql immutable set search_path = ''
@@ -169,32 +176,32 @@ create or replace function public.he_max_rescues()
 returns int language sql immutable set search_path = ''
 as $$ select 2 $$;
 
--- 1× target of a mode: REGULAR = he_regular_target, SPECIAL_EVENT = the day number.
+-- 1× target of a mode: REGULAR = he_day_number, SPECIAL_EVENT = the day of the year.
 create or replace function public.he_mission_target(p_date date, p_mode text)
 returns int language sql immutable set search_path = ''
 as $$
   select case when p_mode = 'SPECIAL_EVENT' then extract(doy from p_date)::int
-              else public.he_regular_target(p_date) end
+              else public.he_day_number(p_date) end
 $$;
 
--- Exercise family that scores a log: REGULAR → the date's odd/even type;
+-- What a log is shown as: REGULAR → what the day is (day_type);
 -- SPECIAL_EVENT → STRENGTH (CARDIO_CORE only with the cardio-alt policy and cardio-only values).
-create or replace function public.he_mission_family(p_date date, p_mode text, p_strength_units int, p_cardio_units int)
+create or replace function public.he_mission_family(p_day_type text, p_mode text, p_strength_units int, p_cardio_units int)
 returns text language sql stable set search_path = ''
 as $$
   select case
-    when p_mode is distinct from 'SPECIAL_EVENT' then public.he_day_type(p_date)
+    when p_mode is distinct from 'SPECIAL_EVENT' then p_day_type
     when public.he_policy_special_cardio_alt() and p_strength_units = 0 and p_cardio_units > 0 then 'CARDIO_CORE'
     else 'STRENGTH'
   end
 $$;
 
--- STRENGTH units = points × 3: pull-up 4 pts (12), push-up 1 pt (3), squat 1/3 pt (1).
+-- Units are 1/180 of a point, for all six exercises: pull-up 4 pts (720), push-up 1 pt (180), squat 1/3 pt (60).
 create or replace function public.he_strength_units(p_pullups int, p_pushups int, p_squats int)
 returns int language sql immutable set search_path = ''
-as $$ select coalesce(p_pullups, 0) * 12 + coalesce(p_pushups, 0) * 3 + coalesce(p_squats, 0) $$;
+as $$ select coalesce(p_pullups, 0) * 720 + coalesce(p_pushups, 0) * 180 + coalesce(p_squats, 0) * 60 $$;
 
--- CARDIO units (LCM 180): 0.1 km = 180, 1 s plank = 20, 1 jump = 9.
+-- 0.1 km is a point as well (180), 1 s plank = 20, 1 jump = 9.
 create or replace function public.he_cardio_units(p_distance_km numeric, p_plank_seconds int, p_jumps int)
 returns int language sql immutable set search_path = ''
 as $$
@@ -202,30 +209,33 @@ as $$
        + coalesce(p_plank_seconds, 0) * 20 + coalesce(p_jumps, 0) * 9
 $$;
 
+-- What a workout is worth, strength and cardio together. Twin of workoutUnits.
 create or replace function public.he_units(
-  p_family text, p_pullups int, p_pushups int, p_squats int, p_distance_km numeric, p_plank_seconds int, p_jumps int)
+  p_pullups int, p_pushups int, p_squats int, p_distance_km numeric, p_plank_seconds int, p_jumps int)
 returns int language sql immutable set search_path = ''
-as $$
-  select case when p_family = 'STRENGTH' then public.he_strength_units(p_pullups, p_pushups, p_squats)
-              else public.he_cardio_units(p_distance_km, p_plank_seconds, p_jumps) end
-$$;
+as $$ select public.he_strength_units(p_pullups, p_pushups, p_squats) + public.he_cardio_units(p_distance_km, p_plank_seconds, p_jumps) $$;
 
--- 1× requirement in units for a mode + scoring family.
-create or replace function public.he_mission_units(p_date date, p_mode text, p_family text)
+-- 1× requirement in units for a mode.
+create or replace function public.he_mission_units(p_date date, p_mode text)
 returns int language sql immutable set search_path = ''
-as $$ select public.he_mission_target(p_date, p_mode) * case when p_family = 'STRENGTH' then 3 else 180 end $$;
+as $$ select public.he_mission_target(p_date, p_mode) * 180 $$;
 
--- Regular 1× requirement (rescue loads always use this).
-create or replace function public.he_required_units(p_date date)
+-- What a friend's REGULAR day weighs, in thirds of a point: that is how shares and rescue_carry_units are stored. Twin of loadFor.
+create or replace function public.he_day_load(p_date date)
 returns int language sql immutable set search_path = ''
-as $$ select public.he_mission_units(p_date, 'REGULAR', public.he_day_type(p_date)) $$;
+as $$ select public.he_day_number(p_date) * 3 $$;
+
+-- A stored load in the units workouts score in. Twin of loadUnits.
+create or replace function public.he_load_units(p_load int)
+returns int language sql immutable set search_path = ''
+as $$ select p_load * 60 $$;
 
 -- Units → "15.33 pts" / "0.25 km" (error messages).
 create or replace function public.he_fmt_units(p_day_type text, p_units int)
 returns text language sql immutable set search_path = ''
 as $$
   select case when p_day_type = 'STRENGTH'
-    then (case when p_units % 3 = 0 then (p_units / 3)::text else to_char(p_units / 3.0, 'FM9999990.00') end) || ' pts'
+    then (case when p_units % 180 = 0 then (p_units / 180)::text else to_char(p_units / 180.0, 'FM9999990.00') end) || ' pts'
     else to_char(p_units / 1800.0, case when p_units % 180 = 0 then 'FM9999990.0' else 'FM9999990.00' end) || ' km'
   end
 $$;
@@ -278,8 +288,13 @@ create table if not exists public.profiles (
   avatar_emoji      text not null default '🐶' check (char_length(avatar_emoji) between 1 and 16),
   avatar_color      text not null default '#FFE27A' check (avatar_color ~ '^#[0-9A-Fa-f]{6}$'),
   role              text not null default 'member' check (role in ('member', 'admin')),
+  day_plan          text not null default 'STRENGTH',
   created_at        timestamptz not null default now()
 );
+-- What someone's days are until they switch one, in all their groups (he_plan_type).
+alter table public.profiles add column if not exists day_plan text not null default 'STRENGTH';
+alter table public.profiles drop constraint if exists profiles_day_plan_check;
+alter table public.profiles add constraint profiles_day_plan_check check (day_plan in ('STRENGTH', 'ALTERNATE'));
 -- The Sept gift is now idempotent through the ledger (reason SEPT_MIDWAY_GIFT).
 alter table public.profiles drop column if exists sept_gift_claimed;
 
@@ -372,9 +387,10 @@ create table if not exists public.daily_logs (
   group_id             uuid not null references public.groups (id) on delete cascade,
   user_id              uuid not null references public.profiles (id) on delete cascade,
   log_date             date not null check (log_date between date '2027-01-01' and date '2027-12-31'),
+  -- how the Regular workout is done: filled in from their day_plan by trigger, until they switch it (set_day_type)
   day_type             text not null check (day_type in ('STRENGTH', 'CARDIO_CORE')),
   mode                 text not null default 'REGULAR',
-  -- targets of the chosen mode, computed by trigger from (log_date, mode)
+  -- targets of the chosen type and mode, computed by trigger from (log_date, day_type, mode)
   target_pushups       int not null default 0,
   target_tenths        int not null default 0,
   status               text not null default 'PENDING',
@@ -391,7 +407,7 @@ create table if not exists public.daily_logs (
   comment              text,
   expiring_skips_used  int not null default 0 check (expiring_skips_used between 0 and 4),
   banked_skips_used    int not null default 0 check (banked_skips_used >= 0),
-  -- load already committed to carrying friends (Help a Friend)
+  -- load already committed to carrying friends (Help a Friend), in thirds of a point (he_load_units)
   rescue_carry_units   int not null default 0 check (rescue_carry_units >= 0),
   -- how the day got settled (null: before this was kept)
   resolved_via         text,
@@ -579,29 +595,33 @@ create table if not exists public.app_config (
   preview_mode        boolean not null default false,
   -- strength units per point: 3 since squats became 1/3 pt (a database from the 0.5-pt squat era
   -- gets 2 here, and section 4 converts its stored loads once)
-  strength_unit_scale int not null default 3
+  strength_unit_scale int not null default 3,
+  -- true since every day can be strength or cardio (a database from when the date decided gets false here, and section 4
+  -- converts it once)
+  switchable_days     boolean not null default true
 );
 alter table public.app_config add column if not exists strength_unit_scale int not null default 2;
+alter table public.app_config add column if not exists switchable_days boolean not null default false;
 -- Set by the send-push function. While it is empty, the app doesn't offer phone notifications.
 alter table public.app_config add column if not exists push_public_key text;
 insert into public.app_config (id) values (true) on conflict (id) do nothing;
 
--- Row helpers: which family scores a stored log, and how many units it holds.
+-- Row helpers: what a stored log is shown as, and how many units it holds.
 create or replace function public.he_log_family(l public.daily_logs)
 returns text language sql stable set search_path = ''
 as $$
-  select public.he_mission_family(l.log_date, l.mode,
+  select public.he_mission_family(l.day_type, l.mode,
            public.he_strength_units(l.pullups, l.pushups, l.squats),
            public.he_cardio_units(l.distance_km, l.plank_seconds, l.jumps))
 $$;
 
--- A Special Event done as strength counts push-ups only (it can't be split into pull-ups or squats).
+-- A Special Event done as strength counts push-ups only (it can't be split into anything else).
 create or replace function public.he_log_units(l public.daily_logs)
 returns int language sql stable set search_path = ''
 as $$
   select case when l.mode = 'SPECIAL_EVENT' and public.he_log_family(l) = 'STRENGTH'
               then public.he_strength_units(0, l.pushups, 0)
-              else public.he_units(public.he_log_family(l), l.pullups, l.pushups, l.squats, l.distance_km, l.plank_seconds, l.jumps)
+              else public.he_units(l.pullups, l.pushups, l.squats, l.distance_km, l.plank_seconds, l.jumps)
          end
 $$;
 
@@ -609,7 +629,7 @@ $$;
 create or replace function public.he_load_done(l public.daily_logs)
 returns boolean language sql stable set search_path = ''
 as $$
-  select public.he_log_units(l) >= public.he_mission_units(l.log_date, l.mode, public.he_log_family(l)) + l.rescue_carry_units
+  select public.he_log_units(l) >= public.he_mission_units(l.log_date, l.mode) + public.he_load_units(l.rescue_carry_units)
 $$;
 
 -- Worked out on the day itself: finished, or enough saved to count as finished once the day closes.
@@ -623,7 +643,8 @@ $$;
 -- -----------------------------------------------------------------------------
 -- 4. Triggers
 -- -----------------------------------------------------------------------------
--- Targets are always computed server-side from (date, mode): clients can't spoof them.
+-- A new day starts as what their plan says. Targets are always computed server-side from (date, type, mode): clients
+-- can't spoof them.
 create or replace function public.he_daily_logs_defaults()
 returns trigger language plpgsql set search_path = ''
 as $$
@@ -631,7 +652,9 @@ declare
   v_family text;
   v_target int;
 begin
-  new.day_type := public.he_day_type(new.log_date);
+  if new.day_type is null then
+    select public.he_plan_type(p.day_plan, new.log_date) into new.day_type from public.profiles p where p.id = new.user_id;
+  end if;
   new.mode := coalesce(new.mode, 'REGULAR');
   v_family := public.he_log_family(new);
   v_target := public.he_mission_target(new.log_date, new.mode);
@@ -656,7 +679,7 @@ begin
     update public.rescue_requests
        set savior_1_share_units = (savior_1_share_units * 3 + 1) / 2,
            savior_2_share_units = savior_2_share_units * 3 / 2
-     where public.he_day_type(request_date) = 'STRENGTH';
+     where public.he_plan_type('ALTERNATE', request_date) = 'STRENGTH';
     -- A savior's committed carry = their shares of the rescues they completed that day.
     update public.daily_logs l
        set rescue_carry_units = coalesce((
@@ -670,6 +693,58 @@ begin
   end if;
 end $$;
 alter table public.app_config alter column strength_unit_scale set default 3;
+
+-- One-time: odd days used to be strength and even days cardio, for everyone. Loads of even days were kept in cardio units,
+-- and those days asked for 0.1 km less. Runs once (switchable_days false → true); a no-op on a fresh install.
+do $$
+begin
+  if not (select c.switchable_days from public.app_config c where c.id) then
+    -- Help still to come gets what offer_help assigns now. What is done keeps its size, in thirds of a point.
+    update public.rescue_requests r
+       set savior_1_share_units = case when r.status <> 'OPEN' then ceil(r.savior_1_share_units / 60.0)::int
+                                       when r.savior_1_share_units = 0 then 0
+                                       when r.mode = 'SOLO' then public.he_day_load(r.request_date)
+                                       else public.he_day_load(r.request_date) - public.he_day_load(r.request_date) / 2 end,
+           savior_2_share_units = case when r.status <> 'OPEN' then ceil(r.savior_2_share_units / 60.0)::int
+                                       when r.savior_2_share_units = 0 then 0
+                                       else public.he_day_load(r.request_date) / 2 end
+     where public.he_plan_type('ALTERNATE', r.request_date) = 'CARDIO_CORE';
+    update public.daily_logs set rescue_carry_units = ceil(rescue_carry_units / 60.0)::int
+     where day_type = 'CARDIO_CORE' and rescue_carry_units > 0;
+    -- Everyone's plan is push-ups every day now: open days with no workout on them yet follow it.
+    update public.daily_logs l set day_type = public.he_plan_type(p.day_plan, l.log_date)
+      from public.profiles p
+     where p.id = l.user_id and l.status = 'PENDING' and l.mode = 'REGULAR'
+       and public.he_strength_units(l.pullups, l.pushups, l.squats) = 0
+       and public.he_cardio_units(l.distance_km, l.plank_seconds, l.jumps) = 0;
+    -- Work out the targets again.
+    update public.daily_logs set mode = mode;
+    update public.app_config set switchable_days = true where id;
+  end if;
+end $$;
+alter table public.app_config alter column switchable_days set default true;
+
+-- The second-to-last day of a month used to be a Boss Day too, with the month's final day-of-year as its number. Help still to
+-- come on it gets what offer_help assigns now, and targets are worked out again where they differ. (Both change nothing once done.)
+update public.rescue_requests r
+   set savior_1_share_units = case when r.savior_1_share_units = 0 then 0
+                                   when r.mode = 'SOLO' then public.he_day_load(r.request_date)
+                                   else public.he_day_load(r.request_date) - public.he_day_load(r.request_date) / 2 end,
+       savior_2_share_units = case when r.savior_2_share_units = 0 then 0 else public.he_day_load(r.request_date) / 2 end
+ where r.status = 'OPEN' and public.he_is_boss(r.request_date + 1) and r.request_date >= public.he_today();
+update public.daily_logs set mode = mode where target_pushups + target_tenths <> public.he_mission_target(log_date, mode);
+
+-- What the date used to decide. (Dropped only here: until its new version above, the trigger still needs them.)
+drop function if exists public.he_mission_family(date, text, integer, integer);
+drop function if exists public.he_required_units(date);
+drop function if exists public.he_regular_target(date);
+drop function if exists public.he_day_type(date);
+drop function if exists public.he_target_text(date);
+-- From when a workout was all strength or all cardio.
+drop function if exists public.he_units(text, integer, integer, integer, numeric, integer, integer);
+drop function if exists public.he_mission_units(date, text, text);
+drop function if exists public.he_load_units(text, integer);
+drop function if exists public.log_workout(uuid, date, integer, integer, integer, numeric, integer, integer, boolean, boolean, text, boolean, uuid[]);
 
 create or replace function public.he_ledger_append_only()
 returns trigger language plpgsql set search_path = ''
@@ -1097,8 +1172,8 @@ begin
   end;
 end $$;
 
--- Carry shares a savior has promised in this group's still-OPEN rescues that day. An offer the friend
--- hasn't accepted yet takes up no room.
+-- The load a savior has promised in this group's still-OPEN rescues that day (see he_load_units). An offer the
+-- friend hasn't accepted yet takes up no room.
 create or replace function public.he_reserved_units(p_group uuid, p_user uuid, p_date date, p_exclude uuid)
 returns int language sql stable security definer set search_path = ''
 as $$
@@ -1123,7 +1198,7 @@ as $$
     from public.group_players p where p.group_id = p_group and p.user_id = p_user
 $$;
 
--- Spend a rest day: 2 on Boss days, else 1; expiring burns before reserved (mixing allowed). p_via: 'skip', or 'auto_skip'
+-- Spend a rest day: 2 on a Boss Day, else 1; expiring burns before reserved (mixing allowed). p_via: 'skip', or 'auto_skip'
 -- for a day that closed unfinished.
 create or replace function public.he_spend_skip(p_group uuid, p_user uuid, p_date date, p_via text)
 returns jsonb language plpgsql security definer set search_path = ''
@@ -1254,7 +1329,7 @@ begin
   -- Carrying a friend there needs the Regular workout.
   if v_src.mode = 'SPECIAL_EVENT' and public.he_is_helping(p_to, p_user, p_date) then return null; end if;
   update public.daily_logs
-     set mode = v_src.mode, pullups = v_src.pullups, pushups = v_src.pushups, squats = v_src.squats,
+     set day_type = v_src.day_type, mode = v_src.mode, pullups = v_src.pullups, pushups = v_src.pushups, squats = v_src.squats,
          distance_km = v_src.distance_km, plank_seconds = v_src.plank_seconds, jumps = v_src.jumps,
          skip_planned = false
    where group_id = p_to and user_id = p_user and log_date = p_date;
@@ -1266,12 +1341,11 @@ create or replace function public.he_commit_carry(p_group uuid, p_savior uuid, p
 returns void language plpgsql security definer set search_path = ''
 as $$
 declare
-  v_player   public.group_players;
-  v_name     text;
-  v_log      public.daily_logs;
-  v_you      boolean := p_savior = (select auth.uid());
-  v_req      int := public.he_required_units(p_date);
-  v_capacity int;
+  v_player  public.group_players;
+  v_name    text;
+  v_log     public.daily_logs;
+  v_you     boolean := p_savior = (select auth.uid());
+  v_missing int;
 begin
   select display_name into v_name from public.profiles where id = p_savior;
   select * into v_player from public.group_players where group_id = p_group and user_id = p_savior;
@@ -1286,12 +1360,13 @@ begin
     raise exception '%', case when v_you then 'You''re on the Special Event today — helping uses the Regular workout'
                               else v_name || ' is on the Special Event today' end;
   end if;
-  v_capacity := public.he_log_units(v_log) - v_req
-              - v_log.rescue_carry_units - public.he_reserved_units(p_group, p_savior, p_date, p_request_id);
-  if v_capacity < p_share then
+  -- Includes their own 1× if that isn't done yet.
+  v_missing := public.he_mission_units(p_date, 'REGULAR')
+             + public.he_load_units(v_log.rescue_carry_units + public.he_reserved_units(p_group, p_savior, p_date, p_request_id) + p_share)
+             - public.he_log_units(v_log);
+  if v_missing > 0 then
     raise exception '% % more to carry this load',
-      case when v_you then 'You need' else v_name || ' needs' end,
-      public.he_fmt_units(v_log.day_type, p_share - v_capacity); -- includes their own 1× if not done yet
+      case when v_you then 'You need' else v_name || ' needs' end, public.he_fmt_units(v_log.day_type, v_missing);
   end if;
   update public.daily_logs
      set rescue_carry_units = rescue_carry_units + p_share,
@@ -1817,13 +1892,18 @@ end $$;
 -- ---- Phone notifications ----------------------------------------------------
 -- Twins of the reminders in src/lib/notifications.ts, in one message for all of someone's groups.
 
--- "31 push-ups", "3.1 km": the Regular workout of a day. Twin of targetText.
-create or replace function public.he_target_text(p_date date)
-returns text language sql immutable set search_path = ''
+-- "31 push-ups", "3.1 km": someone's Regular workout of a day. They can switch it in each of their groups, so it goes by the
+-- first one where they have touched that day, else by their plan. Twin of targetText.
+create or replace function public.he_target_text(p_user uuid, p_date date)
+returns text language sql stable security definer set search_path = ''
 as $$
-  select case when public.he_day_type(p_date) = 'STRENGTH'
-    then public.he_regular_target(p_date) || case when public.he_regular_target(p_date) = 1 then ' push-up' else ' push-ups' end
-    else to_char(public.he_regular_target(p_date) / 10.0, 'FM9990.0') || ' km' end
+  select case when coalesce(
+      (select l.day_type from public.daily_logs l join public.groups g on g.id = l.group_id
+        where l.user_id = p_user and l.log_date = p_date and public.he_in_play(l.group_id, p_user)
+        order by g.created_at, g.id limit 1),
+      (select public.he_plan_type(p.day_plan, p_date) from public.profiles p where p.id = p_user)) = 'STRENGTH'
+    then public.he_day_number(p_date) || case when public.he_day_number(p_date) = 1 then ' push-up' else ' push-ups' end
+    else to_char(public.he_day_number(p_date) / 10.0, 'FM9990.0') || ' km' end
 $$;
 
 -- What someone still has to do on a day before it closes: the workout, or only the group chat videos. No row when all is done.
@@ -1835,13 +1915,15 @@ declare
   v_log    public.daily_logs;
   v_cost   int := public.he_skip_cost(p_day);
   v_open   int := 0;
+  v_family text;
+  v_done   int;
   v_best   int := 0;             -- how far they are, in the group where they are furthest
   v_so_far text;
   v_short  text[] := '{}';       -- groups where they don't have the skips to rest
   v_videos text[] := '{}';       -- groups that still need a video
 begin
   if p_day not between date '2027-01-01' and date '2027-12-31' then return; end if;
-  v_so_far := 'Today''s workout isn''t done yet: ' || public.he_target_text(p_day);
+  v_so_far := 'Today''s workout isn''t done yet: ' || public.he_target_text(p_user, p_day);
   for g in
     select p.group_id, gr.name, gr.personal_of is not null as personal
       from public.group_players p join public.groups gr on gr.id = p.group_id
@@ -1861,11 +1943,14 @@ begin
                          and r.accepted_at is not null and r.savior_1_id is not null and (r.mode = 'SOLO' or r.savior_2_id is not null)) then
       v_open := v_open + 1;
       if public.he_free_skips(g.group_id, p_user, p_day) < v_cost then v_short := v_short || g.name; end if;
-      if v_log.log_date is not null and public.he_log_units(v_log) > v_best then
-        v_best := public.he_log_units(v_log);
-        v_so_far := 'You''re at ' || public.he_fmt_units(public.he_log_family(v_log), v_best) || ' of '
-          || public.he_fmt_units(public.he_log_family(v_log),
-               public.he_mission_units(p_day, v_log.mode, public.he_log_family(v_log)) + v_log.rescue_carry_units) || ' today';
+      if v_log.log_date is not null then
+        v_family := public.he_log_family(v_log);
+        v_done := public.he_log_units(v_log);
+        if v_done > v_best then
+          v_best := v_done;
+          v_so_far := 'You''re at ' || public.he_fmt_units(v_family, v_done) || ' of '
+            || public.he_fmt_units(v_family, public.he_mission_units(p_day, v_log.mode) + public.he_load_units(v_log.rescue_carry_units)) || ' today';
+        end if;
       end if;
     end if;
   end loop;
@@ -1891,8 +1976,6 @@ returns table (key text, title text, body text, event_day date) language plpgsql
 as $$
 declare
   v_last  date := (date_trunc('month', p_day::timestamp) + interval '1 month' - interval '1 day')::date;
-  v_both  boolean;
-  v_final boolean := extract(month from p_day) = 12;
   v_when  text;
   v_wait  int;
 begin
@@ -1902,13 +1985,11 @@ begin
   for event_day in
     select d from unnest(array[date '2027-01-01', date '2027-04-10', date '2027-07-19', date '2027-10-27']) d
     union
-    select d from unnest(array[v_last - 1, v_last]) d where p_day between date '2027-01-01' and date '2027-12-31'
+    select v_last where p_day between date '2027-01-01' and date '2027-12-31'
     order by 1
   loop
     v_wait := event_day - p_day;
-    v_both := event_day = v_last - 1;
-    -- The first Boss Day speaks for both, so the second is only announced on the day itself.
-    continue when v_wait not in (0, 1, 3, 7) or (public.he_is_boss(event_day) and not v_both and v_wait > 0);
+    continue when v_wait not in (0, 1, 3, 7);
     continue when exists (select 1 from public.daily_logs l
                            where l.user_id = p_user and l.log_date = event_day and l.status in ('CLEARED', 'SPECIAL_CLEARED', 'SKIPPED', 'SAVED'));
     v_when := case v_wait when 0 then 'today' when 1 then 'tomorrow'
@@ -1916,16 +1997,15 @@ begin
     if event_day = date '2027-01-01' then
       key := 'start:' || v_wait;
       title := '🚀 The challenge starts ' || v_when;
-      body := 'Day 1 is ' || public.he_target_text(event_day);
+      body := 'Day 1 is ' || public.he_target_text(p_user, event_day);
     elsif public.he_is_special_event(event_day) then
       key := 'special:' || extract(doy from event_day) || ':' || v_wait;
       title := '⭐ Day ' || extract(doy from event_day) || ' Special Event ' || v_when;
       body := extract(doy from event_day) || ' push-ups for +3 reserved skips';
     else
       key := 'boss:' || event_day || ':' || v_wait;
-      title := '🔒 ' || case when v_final then 'Final ' else '' end || case when v_both then 'Boss Days start ' else 'Boss Day ' end || v_when;
-      body := public.he_target_text(event_day) || case when v_both then ', then ' || public.he_target_text(v_last) else '' end
-        || '. Resting costs ' || public.he_skip_cost(event_day) || ' skips' || case when v_both then ' a day' else '' end;
+      title := '🔒 ' || case when event_day = date '2027-12-31' then 'Final ' else '' end || 'Boss Day ' || v_when;
+      body := public.he_target_text(p_user, event_day) || '. Resting costs ' || public.he_skip_cost(event_day) || ' skips';
     end if;
     return next;
   end loop;
@@ -2133,6 +2213,8 @@ begin
 end $$;
 
 -- Save progress (p_mark_finished = false keeps PENDING for split sets) or finish the day.
+-- p_day_type: do the Regular workout as STRENGTH or CARDIO_CORE (null = what the day is, see set_day_type). Like the
+-- mode it can change while PENDING and locks once the day is finished. The Special Event doesn't look at it.
 -- p_is_special_event: Days 100/200/300 only — the day number in push-ups (push-ups only,
 -- no pull-ups or squats) for a flat +3 reserved skips (once). The mode can change while PENDING and locks once the day is
 -- finished. Finishing always needs exactly 1× (plus any friend you carry): no 2× farming.
@@ -2142,6 +2224,7 @@ end $$;
 create or replace function public.log_workout(
   p_group_id         uuid,
   p_date             date,
+  p_day_type         text    default null,
   p_pullups          int     default 0,
   p_pushups          int     default 0,
   p_squats           int     default 0,
@@ -2166,6 +2249,7 @@ declare
   v_dist      numeric := round(coalesce(p_distance_km, 0), 1);
   v_plank     int := coalesce(p_plank_seconds, 0);
   v_jumps     int := coalesce(p_jumps, 0);
+  v_type      text;
   v_family    text;
   v_req       int;
   v_units     int;
@@ -2182,35 +2266,35 @@ begin
   if v_mode = 'SPECIAL_EVENT' and not public.he_is_special_event(p_date) then
     raise exception 'Special Event is only on Days 100, 200 and 300';
   end if;
+  if p_day_type not in ('STRENGTH', 'CARDIO_CORE') then raise exception 'Pick strength or cardio'; end if;
   if least(v_pull, v_push, v_squat, v_plank, v_jumps) < 0 or v_dist < 0 then raise exception 'Values must be zero or more'; end if;
   if greatest(v_pull, v_push, v_squat, v_plank, v_jumps) > 99999 or v_dist > 9999.9 then
     raise exception 'That is a suspicious amount of exercise';
   end if;
 
-  -- Only the mission's own exercise family counts.
-  v_family := public.he_mission_family(p_date, v_mode,
-                public.he_strength_units(v_pull, v_push, v_squat),
-                public.he_cardio_units(v_dist, v_plank, v_jumps));
-  if v_family = 'STRENGTH' then
-    v_dist := 0; v_plank := 0; v_jumps := 0;
-  else
-    v_pull := 0; v_push := 0; v_squat := 0;
-  end if;
-  -- The Special Event can't be split: push-ups only (refused rather than silently dropped).
-  if v_mode = 'SPECIAL_EVENT' and v_family = 'STRENGTH' and (v_pull > 0 or v_squat > 0) then
-    raise exception 'The Special Event is push-ups only — no pull-ups or squats';
-  end if;
-  v_units := public.he_units(v_family, v_pull, v_push, v_squat, v_dist, v_plank, v_jumps);
-  v_req := public.he_mission_units(p_date, v_mode, v_family);
-
   insert into public.daily_logs (group_id, user_id, log_date) values (p_group_id, v_me.user_id, p_date) on conflict do nothing;
   select * into v_log from public.daily_logs where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date for update;
+  v_type := case when v_mode = 'REGULAR' then coalesce(p_day_type, v_log.day_type) else v_log.day_type end;
+
+  v_family := public.he_mission_family(v_type, v_mode,
+                public.he_strength_units(v_pull, v_push, v_squat),
+                public.he_cardio_units(v_dist, v_plank, v_jumps));
+  -- The Special Event can't be split: push-ups only (refused rather than silently dropped).
+  if v_mode = 'SPECIAL_EVENT' and v_family = 'STRENGTH' and (v_pull > 0 or v_squat > 0 or v_dist > 0 or v_plank > 0 or v_jumps > 0) then
+    raise exception 'The Special Event is push-ups only — nothing else can be mixed in';
+  end if;
+  v_units := public.he_units(v_pull, v_push, v_squat, v_dist, v_plank, v_jumps);
+  v_req := public.he_mission_units(p_date, v_mode);
+
   if v_log.status in ('SKIPPED', 'SAVED', 'MISSED') then
     raise exception 'This day is already %', public.he_status_word(v_log.status);
   end if;
   if v_log.status in ('CLEARED', 'SPECIAL_CLEARED') and v_log.mode <> v_mode then
     raise exception 'You already finished today''s % — that choice is locked',
       case when v_log.mode = 'SPECIAL_EVENT' then 'Special Event' else 'Regular workout' end;
+  end if;
+  if v_log.status in ('CLEARED', 'SPECIAL_CLEARED') and v_log.day_type <> v_type then
+    raise exception 'You already finished this day as % — that choice is locked', case when v_log.day_type = 'STRENGTH' then 'strength' else 'cardio' end;
   end if;
   if v_finishing and v_log.skip_planned then
     raise exception 'Untick your scheduled skip before finishing this workout';
@@ -2224,13 +2308,13 @@ begin
   end if;
 
   v_finishing := v_finishing or v_log.status in ('CLEARED', 'SPECIAL_CLEARED');
-  v_need := v_req + v_log.rescue_carry_units;
+  v_need := v_req + public.he_load_units(v_log.rescue_carry_units);
   if v_finishing and v_units < v_need then
     raise exception 'Not enough yet — % / %', public.he_fmt_units(v_family, v_units), public.he_fmt_units(v_family, v_need);
   end if;
 
   update public.daily_logs
-     set mode = v_mode, pullups = v_pull, pushups = v_push, squats = v_squat,
+     set day_type = v_type, mode = v_mode, pullups = v_pull, pushups = v_push, squats = v_squat,
          distance_km = v_dist, plank_seconds = v_plank, jumps = v_jumps,
          video_posted = coalesce(p_video_posted, video_posted),
          note = case when p_note is null then note else nullif(left(trim(p_note), 280), '') end
@@ -2267,7 +2351,7 @@ begin
   return v_status;
 end $$;
 
--- Rest day: 2 skips on Boss days, 1 on Days 100/200/300 and normal days; expiring first.
+-- Rest day: 2 skips on a Boss Day, 1 on Days 100/200/300 and normal days; expiring first.
 create or replace function public.use_skip(p_group_id uuid, p_date date)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
@@ -2300,6 +2384,41 @@ begin
      set skip_planned = coalesce(p_planned, false), pulled_for = case when p_planned then null else pulled_for end
    where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date and status = 'PENDING';
   if not found then raise exception 'This day is already settled'; end if;
+end $$;
+
+-- Make one of your days, today or later, strength or cardio. What is logged on it stays, so switching back loses nothing. A
+-- day that was on the Special Event is a Regular one again. Whoever is out can do it too, for the workouts they log for fun.
+create or replace function public.set_day_type(p_group_id uuid, p_date date, p_type text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare v_me public.group_players;
+begin
+  v_me := public.he_my_player(p_group_id);
+  if p_type is null or p_type not in ('STRENGTH', 'CARDIO_CORE') then raise exception 'Pick strength or cardio'; end if;
+  if not public.he_can_plan_date(p_date) then raise exception 'You can only switch today or a future challenge day'; end if;
+  insert into public.daily_logs (group_id, user_id, log_date) values (p_group_id, v_me.user_id, p_date) on conflict do nothing;
+  update public.daily_logs set day_type = p_type, mode = 'REGULAR'
+   where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date and status = 'PENDING';
+  if not found then raise exception 'This day is already settled'; end if;
+end $$;
+
+-- What your days are from now on, in all your groups: push-ups every day (STRENGTH), or strength and cardio every other day
+-- (ALTERNATE). Open days that differ from the plan so far were switched by hand: they stay, and so does any with a workout on it.
+create or replace function public.set_day_plan(p_plan text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare v_me public.profiles;
+begin
+  v_me := public.he_me();
+  if p_plan is null or p_plan not in ('STRENGTH', 'ALTERNATE') then raise exception 'Pick push-ups every day or every other day'; end if;
+  select * into v_me from public.profiles where id = v_me.id for update;
+  update public.profiles set day_plan = p_plan where id = v_me.id;
+  update public.daily_logs l set day_type = public.he_plan_type(p_plan, l.log_date)
+   where l.user_id = v_me.id and l.status = 'PENDING' and l.log_date >= public.he_today()
+     and l.day_type = public.he_plan_type(v_me.day_plan, l.log_date)
+     and l.day_type <> public.he_plan_type(p_plan, l.log_date)
+     and public.he_strength_units(l.pullups, l.pushups, l.squats) = 0
+     and public.he_cardio_units(l.distance_km, l.plank_seconds, l.jumps) = 0;
 end $$;
 
 -- The group chat video check-in: today's, or that of any settled day before it. It is never too late.
@@ -2432,8 +2551,8 @@ declare
   r        public.rescue_requests;
   v_joins  boolean;
   v_solo   boolean;
-  v_req    int := public.he_required_units(p_date);
-  v_half   int := public.he_required_units(p_date) / 2;
+  v_load   int := public.he_day_load(p_date);
+  v_half   int := public.he_day_load(p_date) / 2;
 begin
   if p_mode is null or p_mode not in ('SOLO', 'COOP') then raise exception 'Mode must be SOLO or COOP'; end if;
   if p_group_id is null or public.he_is_personal(p_group_id) then raise exception 'Pick a group to help in'; end if;
@@ -2474,7 +2593,7 @@ begin
   update public.rescue_requests
      set savior_1_id = r.savior_1_id, savior_2_id = r.savior_2_id,
          mode = case when v_solo then 'SOLO' else 'COOP' end,
-         savior_1_share_units = case when v_solo then v_req else v_req - v_half end,
+         savior_1_share_units = case when v_solo then v_load else v_load - v_half end,
          savior_2_share_units = case when v_solo then 0 else v_half end
    where id = r.id
   returning * into r;
@@ -2674,8 +2793,8 @@ declare
   v_target public.group_players;
   v_name   text;
   v_month  text := to_char(p_date, 'YYYY-MM');
-  v_req    int := public.he_required_units(p_date);
-  v_half   int := public.he_required_units(p_date) / 2;
+  v_load   int := public.he_day_load(p_date);
+  v_half   int := public.he_day_load(p_date) / 2;
   r        public.rescue_requests;
 begin
   if p_mode is null or p_mode not in ('SOLO', 'COOP') then raise exception 'Mode must be SOLO or COOP'; end if;
@@ -2713,13 +2832,13 @@ begin
   if r.id is null then
     insert into public.rescue_requests (group_id, target_user_id, request_date, accepted_at, late, mode, savior_1_id, savior_1_share_units, savior_2_share_units)
     values (p_group_id, p_target_user_id, p_date, now(), true, p_mode, v_me.user_id,
-            case when p_mode = 'SOLO' then v_req else v_req - v_half end, case when p_mode = 'SOLO' then 0 else v_half end)
+            case when p_mode = 'SOLO' then v_load else v_load - v_half end, case when p_mode = 'SOLO' then 0 else v_half end)
     returning * into r;
     if p_mode = 'COOP' then return r; end if;
   elsif r.savior_1_id = v_me.user_id then
     if p_mode = 'COOP' then return r; end if;
     -- They did the other half as well.
-    update public.rescue_requests set mode = 'SOLO', savior_1_share_units = v_req, savior_2_share_units = 0 where id = r.id returning * into r;
+    update public.rescue_requests set mode = 'SOLO', savior_1_share_units = v_load, savior_2_share_units = 0 where id = r.id returning * into r;
   else
     update public.rescue_requests set savior_2_id = v_me.user_id where id = r.id returning * into r;
     perform public.he_notify('HELP_JOINED', p_group_id, v_me.user_id, array[r.savior_1_id], p_date, r.id);
@@ -2929,7 +3048,7 @@ begin
     'public.he_require_owner(uuid)',
     'public.he_exit_group_rescues(uuid, uuid)',
     'public.he_end_membership(uuid, uuid)',
-    'public.he_target_text(date)',
+    'public.he_target_text(uuid, date)',
     'public.he_evening_push(uuid, date)',
     'public.he_event_pushes(uuid, date)',
     'public.he_due_pushes(timestamptz)',
@@ -2943,10 +3062,12 @@ begin
 
   foreach f in array array[
     'public.ensure_wallets_for_month(text)',
-    'public.log_workout(uuid, date, integer, integer, integer, numeric, integer, integer, boolean, boolean, text, boolean, uuid[])',
+    'public.log_workout(uuid, date, text, integer, integer, integer, numeric, integer, integer, boolean, boolean, text, boolean, uuid[])',
     'public.copy_workout(date, uuid, uuid)',
     'public.use_skip(uuid, date)',
     'public.set_skip_planned(uuid, date, boolean)',
+    'public.set_day_type(uuid, date, text)',
+    'public.set_day_plan(text)',
     'public.set_video_posted(uuid, date, boolean)',
     'public.set_day_comment(uuid, date, text)',
     'public.self_clear_grace_day(uuid, date, text, boolean)',

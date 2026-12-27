@@ -2,6 +2,7 @@ import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { useApp } from '../state/appContext'
 import { PersonPill } from './Avatar'
+import { DayPlanButton } from './DayPlanSetting'
 import { GroupSwitcher } from './GroupSwitcher'
 import { MonthCalendar } from './MonthCalendar'
 import { SectionTitle } from './ui'
@@ -31,6 +32,12 @@ export function CalendarTab() {
           <PersonPill key={p.id} person={p} label={p.id === me.id ? 'You' : undefined} active={personId === p.id} onClick={() => setCalendarView({ personId: p.id })} />
         ))}
       </div>
+
+      {personId === me.id && (
+        <div className="flex justify-center">
+          <DayPlanButton />
+        </div>
+      )}
 
       <section className="card p-3 sm:p-4">
         <MonthCalendar personId={personId} month={month} onMonth={(m) => setCalendarView({ month: m })} onOpenDay={openDateView} />

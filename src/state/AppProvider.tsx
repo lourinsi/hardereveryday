@@ -4,7 +4,7 @@ import { Toasts } from '../components/Toasts'
 import { Splash } from '../components/Splash'
 import type { DemoBackend } from '../lib/demoBackend'
 import * as E from '../lib/harderEveryday'
-import { membersOf, myGroups, personalSpace, scopeToGroup, stillIn, walletOf, withSkipEdits } from '../lib/selectors'
+import { membersOf, myGroups, personalSpace, scopeToGroup, stillIn, walletOf, withDayEdits, type DayPatch } from '../lib/selectors'
 import type { Backend, World } from '../lib/types'
 import {
   AppContext,
@@ -26,16 +26,18 @@ let loadSeq = 0
 let appliedSeq = 0
 /** What the screen needs, for whichever reload comes next: these months, and video streaks up to this day. */
 let needs: { months: readonly string[]; today: E.ISODate } = { months: [], today: E.CHALLENGE_START }
-let skipEditSeq = 0
-/** The last scheduled-skip write per group and day, so quick on/off taps reach the server in order. These never reject. */
-const skipWrites = new Map<string, Promise<void>>()
+let dayEditSeq = 0
+/** The last write per group, day and switch (skip, strength / cardio), so quick taps reach the server in order. These never reject. */
+const dayWrites = new Map<string, Promise<void>>()
 
-/** A scheduled-skip change shown before the server has it. Dropped once load number `settledBy` (or later) arrives. */
-interface SkipEdit {
+/** A change to a day shown before the server has it. Dropped once load number `settledBy` (or later) arrives. */
+interface DayEdit {
   id: number
+  /** The switch it came from, on one day in one group. A newer edit takes its place. */
+  key: string
   groupId: string
   date: E.ISODate
-  planned: boolean
+  patch: DayPatch
   settledBy?: number
 }
 
@@ -47,8 +49,8 @@ const SECOND_SYNC_MS = 90_000
 
 export function AppProvider({ backend, demo, children }: { backend: Backend; demo: DemoBackend | null; children: ReactNode }) {
   const [loaded, setLoaded] = useState<World | null>(null)
-  const [skipEdits, setSkipEdits] = useState<SkipEdit[]>([])
-  const world = useMemo(() => loaded && withSkipEdits(loaded, skipEdits), [loaded, skipEdits])
+  const [dayEdits, setDayEdits] = useState<DayEdit[]>([])
+  const world = useMemo(() => loaded && withDayEdits(loaded, dayEdits), [loaded, dayEdits])
   const [loadError, setLoadError] = useState<string | null>(null)
   const [clock, setClock] = useState(() => readClock(demo))
   const nowMs = clock.now
@@ -78,8 +80,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const spaceId = activeGroupId ?? (world && personalSpace(world)?.id) ?? null
   const snapshot = useMemo(() => (world && spaceId ? scopeToGroup(world, spaceId) : null), [world, spaceId])
   const savingSkips = useMemo(
-    () => new Set(skipEdits.filter((x) => x.settledBy === undefined && x.groupId === spaceId).map((x) => x.date)),
-    [skipEdits, spaceId],
+    () => new Set(dayEdits.filter((x) => 'skip_planned' in x.patch && x.settledBy === undefined && x.groupId === spaceId).map((x) => x.date)),
+    [dayEdits, spaceId],
   )
   useEffect(() => {
     if (activeGroupId && !demo) storeGroup(activeGroupId)
@@ -118,7 +120,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
         if (seq < appliedSeq) return
         appliedSeq = seq
         setLoaded(next)
-        setSkipEdits((list) => (list.length ? list.filter((x) => x.settledBy === undefined || seq < x.settledBy) : list))
+        setDayEdits((list) => (list.length ? list.filter((x) => x.settledBy === undefined || seq < x.settledBy) : list))
         setLoadError(null)
       },
       (err: unknown) => {
@@ -233,8 +235,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     async <T,>(fn: () => Promise<T>, success?: string | ((result: T) => string | undefined)) => {
       setBusy(true)
       try {
-        // Anything else I do (finishing, resting) must reach the server after the skips I just changed.
-        await Promise.all(skipWrites.values())
+        // Anything else I do (finishing, resting) must reach the server after the days I just changed.
+        await Promise.all(dayWrites.values())
         const result = await fn()
         const msg = typeof success === 'function' ? success(result) : success
         if (msg) notify(msg, 'success')
@@ -250,34 +252,44 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     [notify, reload],
   )
 
-  const setSkipPlanned = useCallback(
-    (date: E.ISODate, planned: boolean) => {
+  /** Show a one-tap change to a day of mine at once and save it in the background. `what` names it if saving fails. */
+  const editDay = useCallback(
+    (date: E.ISODate, patch: DayPatch, what: string, save: (groupId: string) => Promise<void>) => {
       const groupId = spaceId
       if (!groupId) return
-      const key = `${groupId}|${date}`
-      const id = ++skipEditSeq
-      setSkipEdits((list) => [...list.filter((x) => x.groupId !== groupId || x.date !== date), { id, groupId, date, planned }])
-      const write: Promise<void> = (skipWrites.get(key) ?? Promise.resolve())
-        .then(() => backend.setSkipPlanned(groupId, date, planned))
+      const key = [groupId, date, ...Object.keys(patch)].join('|')
+      const id = ++dayEditSeq
+      setDayEdits((list) => [...list.filter((x) => x.key !== key), { id, key, groupId, date, patch }])
+      const write: Promise<void> = (dayWrites.get(key) ?? Promise.resolve())
+        .then(() => save(groupId))
         .then(
           () => {
             const settledBy = loadSeq + 1
-            setSkipEdits((list) => list.map((x) => (x.id === id ? { ...x, settledBy } : x)))
+            setDayEdits((list) => list.map((x) => (x.id === id ? { ...x, settledBy } : x)))
           },
           (err: unknown) => {
-            setSkipEdits((list) => list.filter((x) => x.id !== id))
-            // A newer tap on the same day is already on its way: its result is the one that counts.
-            if (skipWrites.get(key) !== write) return
-            notify(`Couldn't save your skip for ${E.formatShortDate(date)}: ${err instanceof Error ? err.message : String(err)}`, 'error')
+            setDayEdits((list) => list.filter((x) => x.id !== id))
+            // A newer tap on the same switch is already on its way: its result is the one that counts.
+            if (dayWrites.get(key) !== write) return
+            notify(`Couldn't save ${what} for ${E.formatShortDate(date)}: ${err instanceof Error ? err.message : String(err)}`, 'error')
           },
         )
         .then(() => {
-          if (skipWrites.get(key) === write) skipWrites.delete(key)
-          if (skipWrites.size === 0) void reload()
+          if (dayWrites.get(key) === write) dayWrites.delete(key)
+          if (dayWrites.size === 0) void reload()
         })
-      skipWrites.set(key, write)
+      dayWrites.set(key, write)
     },
-    [backend, notify, reload, spaceId],
+    [notify, reload, spaceId],
+  )
+  const setSkipPlanned = useCallback(
+    (date: E.ISODate, planned: boolean) => editDay(date, { skip_planned: planned }, 'your skip', (g) => backend.setSkipPlanned(g, date, planned)),
+    [backend, editDay],
+  )
+  const setDayType = useCallback(
+    (date: E.ISODate, type: E.DayType) =>
+      editDay(date, { day_type: type, mode: 'REGULAR' }, type === 'STRENGTH' ? 'strength' : 'cardio', (g) => backend.setDayType(g, date, type)),
+    [backend, editDay],
   )
 
   const me = snapshot?.profiles.find((p) => p.id === snapshot.meId) ?? null
@@ -431,6 +443,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             busy,
             setSkipPlanned,
             savingSkips,
+            setDayType,
             reload,
           }
         : null,
@@ -473,6 +486,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       busy,
       setSkipPlanned,
       savingSkips,
+      setDayType,
       reload,
     ],
   )

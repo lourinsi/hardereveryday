@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { DemoBackend } from '../lib/demoBackend'
-import type { ISODate } from '../lib/harderEveryday'
+import type { DayType, ISODate } from '../lib/harderEveryday'
 import type { Backend, Group, Profile, Snapshot, World } from '../lib/types'
 
 export type TabId = 'today' | 'calendar' | 'friends' | 'rules'
@@ -82,6 +82,8 @@ export interface AppState {
   setSkipPlanned: (date: ISODate, planned: boolean) => void
   /** Days in this group whose scheduled-skip change is still on its way to the server. */
   savingSkips: ReadonlySet<ISODate>
+  /** Make one of my days strength or cardio. Shows at once, on the calendar too, and saves in the background like a skip. */
+  setDayType: (date: ISODate, type: DayType) => void
   reload: () => Promise<void>
 }
 

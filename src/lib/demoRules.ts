@@ -69,6 +69,8 @@ const STATUS_WORDS: Record<E.LogStatus, string> = {
   MISSED: 'missed',
 }
 
+const TYPE_WORDS: Record<E.DayType, string> = { STRENGTH: 'strength', CARDIO_CORE: 'cardio' }
+
 const isClosedOut = (s: E.LogStatus) => s === 'SKIPPED' || s === 'SAVED' || s === 'MISSED'
 
 // ---------------------------------------------------------------------------
@@ -97,18 +99,22 @@ export function findLog(db: DemoDB, groupId: string, userId: string, date: E.ISO
   return db.logs.find((l) => l.group_id === groupId && l.user_id === userId && l.log_date === date)
 }
 
-/** Mirrors the he_daily_logs_defaults trigger: targets always follow (date, mode). */
+/** Mirrors the he_daily_logs_defaults trigger: targets always follow (date, type, mode). */
 function applyTargets(log: DailyLog, mission: E.Mission) {
-  log.day_type = E.dayTypeOf(log.log_date)
+  if (mission.mode === 'REGULAR') log.day_type = mission.family
   log.mode = mission.mode
   log.target_pushups = mission.family === 'STRENGTH' ? mission.target : 0
   log.target_tenths = mission.family === 'CARDIO_CORE' ? mission.target : 0
 }
 
+/** What a day is for someone: strength or cardio. Their own pick, or what their plan says. */
+export const dayTypeOf = (db: DemoDB, groupId: string, userId: string, date: E.ISODate): E.DayType =>
+  findLog(db, groupId, userId, date)?.day_type ?? E.planDayType(accountOf(db, userId).day_plan, date)
+
 export function getOrCreateLog(db: DemoDB, groupId: string, userId: string, date: E.ISODate): DailyLog {
   const found = findLog(db, groupId, userId, date)
   if (found) return found
-  const log = newLog(groupId, userId, date)
+  const log = newLog(groupId, userId, date, dayTypeOf(db, groupId, userId, date))
   db.logs.push(log)
   return log
 }
@@ -124,7 +130,7 @@ export function logValues(log: DailyLog): E.WorkoutValues {
   }
 }
 
-export const logMission = (log: DailyLog) => E.missionForValues(log.log_date, log.mode, logValues(log))
+export const logMission = (log: DailyLog) => E.missionForValues(log.log_date, log.day_type, log.mode, logValues(log))
 export const logUnits = (log: DailyLog) => E.missionUnits(logMission(log), logValues(log))
 
 const sameGame = (p: { group_id: string; user_id: string }) => (x: { group_id: string; user_id: string }) =>
@@ -162,8 +168,8 @@ export function addTx(
 const hasTx = (db: DemoDB, groupId: string, userId: string, reason: string, date?: E.ISODate) =>
   db.transactions.some((t) => t.group_id === groupId && t.user_id === userId && t.reason === reason && (date === undefined || t.log_date === date))
 
-/** he_reserved_units — carry shares a savior has promised in this group's still-OPEN rescues that day (an offer not accepted yet takes up no room). */
-export function reservedUnits(db: DemoDB, groupId: string, userId: string, date: E.ISODate, excludeId?: string): number {
+/** he_reserved_units — the load a savior has promised in this group's still-OPEN rescues that day (an offer not accepted yet takes up no room). */
+export function reservedLoad(db: DemoDB, groupId: string, userId: string, date: E.ISODate, excludeId?: string): number {
   return db.rescues
     .filter((r) => r.group_id === groupId && r.request_date === date && r.status === 'OPEN' && r.accepted_at !== null && r.id !== excludeId)
     .reduce((sum, r) => sum + (r.savior_1_id === userId ? r.savior_1_share_units : 0) + (r.savior_2_id === userId ? r.savior_2_share_units : 0), 0)
@@ -260,7 +266,7 @@ function finishLog(db: DemoDB, log: DailyLog, mission: E.Mission): ActionResult 
   return { status: log.status, specialBonus: E.SPECIAL_EVENT_BONUS }
 }
 
-/** log_workout(p_group_id, p_date, …, p_jumps, p_is_special_event, …, p_mark_finished, p_also_group_ids) */
+/** log_workout(p_group_id, p_date, p_day_type, …, p_jumps, p_is_special_event, …, p_mark_finished, p_also_group_ids) */
 export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): ActionResult {
   const { groupId } = input
   const p = playerOf(db, groupId, userId)
@@ -276,14 +282,17 @@ export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): 
   if (E.isWorkoutDone(log.status) && log.mode !== mode) {
     throw new BackendError(`You already finished today's ${log.mode === 'SPECIAL_EVENT' ? 'Special Event' : 'Regular workout'} — that choice is locked`)
   }
+  if (E.isWorkoutDone(log.status) && mode === 'REGULAR' && log.day_type !== input.type) {
+    throw new BackendError(`You already finished this day as ${TYPE_WORDS[log.day_type]} — that choice is locked`)
+  }
   if (input.markFinished && log.skip_planned) throw new BackendError('Untick your scheduled skip before finishing this workout')
   if (mode === 'SPECIAL_EVENT' && (log.rescue_carry_units > 0 || isHelping(db, groupId, userId, input.date))) {
     throw new BackendError("You're helping a friend that day, which uses the Regular workout, so the Special Event is off")
   }
-  const mission = E.missionForValues(input.date, mode, input.values)
-  // Same as log_workout: the Special Event can't be split, so pull-ups / squats are refused, not dropped.
-  if (E.exercisesFor(mission.family).some((d) => !mission.exercises.includes(d) && (input.values[d.key] ?? 0) > 0)) {
-    throw new BackendError('The Special Event is push-ups only — no pull-ups or squats')
+  const mission = E.missionForValues(input.date, input.type, mode, input.values)
+  // Same as log_workout: the Special Event can't be split, so anything else is refused, not dropped.
+  if (E.ALL_EXERCISES.some((d) => !mission.exercises.includes(d) && (input.values[d.key] ?? 0) > 0)) {
+    throw new BackendError('The Special Event is push-ups only — nothing else can be mixed in')
   }
   const v = E.sanitizeWorkout(mission, input.values)
   const units = E.missionUnits(mission, v)
@@ -323,6 +332,7 @@ export function copyWorkout(db: DemoDB, userId: string, date: E.ISODate, from: s
   if (dst.status !== 'PENDING') return false
   if (src.mode === 'SPECIAL_EVENT' && isHelping(db, to, userId, date)) return false
   const mission = logMission(src)
+  dst.day_type = src.day_type
   applyTargets(dst, mission)
   const { pushups, pullups, squats, distance_km, plank_seconds, jumps } = src
   Object.assign(dst, { pushups, pullups, squats, distance_km, plank_seconds, jumps, skip_planned: false })
@@ -383,6 +393,29 @@ export function setSkipPlanned(db: DemoDB, groupId: string, userId: string, date
   log.skip_planned = planned
   if (planned) log.pulled_for = null
   log.updated_at = nowIso(db)
+}
+
+/** set_day_type — make a day strength or cardio. What is logged on it stays, so switching back loses nothing. */
+export function setDayType(db: DemoDB, groupId: string, userId: string, date: E.ISODate, type: E.DayType) {
+  playerOf(db, groupId, userId)
+  const log = getOrCreateLog(db, groupId, userId, date)
+  if (log.status !== 'PENDING') throw new BackendError(`This day is already ${STATUS_WORDS[log.status]}`)
+  applyTargets(log, E.missionFor(date, type))
+  log.updated_at = nowIso(db)
+}
+
+/** set_day_plan — what someone's days are from now on. Days they switched or already logged something on stay as they are. */
+export function setDayPlan(db: DemoDB, userId: string, plan: E.DayPlan) {
+  const account = accountOf(db, userId)
+  const before = account.day_plan
+  account.day_plan = plan
+  for (const log of db.logs) {
+    if (log.user_id !== userId || log.status !== 'PENDING' || log.log_date < todayIn(db)) continue
+    const untouched = Object.values(logValues(log)).every((n) => n === 0)
+    if (!untouched || log.day_type !== E.planDayType(before, log.log_date)) continue
+    log.day_type = E.planDayType(plan, log.log_date)
+    applyTargets(log, logMission(log))
+  }
 }
 
 /** set_video_posted — today's group chat video, or that of any settled day before it. It is never too late. */
@@ -521,7 +554,7 @@ function removeMembership(db: DemoDB, groupId: string, userId: string) {
 
 /** A day worked out somewhere else: it costs nothing in this game, and earns nothing either. */
 function settleElsewhere(db: DemoDB, log: DailyLog, finishedAt: string) {
-  applyTargets(log, E.missionFor(log.log_date))
+  applyTargets(log, E.missionFor(log.log_date, log.day_type))
   Object.assign(log, { status: 'CLEARED', resolved_via: 'elsewhere', skip_planned: false, finished_at: finishedAt, updated_at: nowIso(db) })
 }
 
@@ -690,9 +723,9 @@ export function offerHelp(db: DemoDB, callerId: string, targetId: string, date: 
     else if (!r.savior_2_id) r.savior_2_id = callerId
     else throw new BackendError('This friend already has two helpers')
   }
-  const required = E.requiredUnitsFor(date)
+  const load = E.loadFor(date)
   const solo = mode === 'SOLO' && !r.savior_2_id
-  const [a, b] = solo ? [required, 0] : E.coopShares(required)
+  const [a, b] = solo ? [load, 0] : E.coopShares(load)
   r.mode = solo ? 'SOLO' : 'COOP'
   r.savior_1_share_units = a
   r.savior_2_share_units = b
@@ -795,16 +828,12 @@ function commitCarry(db: DemoDB, saviorId: string, r: RescueRequest, share: numb
   assertActive(db, playerOf(db, r.group_id, saviorId))
   assertCanCarry(db, r.group_id, saviorId, r.request_date)
   const log = getOrCreateLog(db, r.group_id, saviorId, r.request_date)
-  const capacity = E.carryCapacity({
-    units: logUnits(log),
-    requiredUnits: E.requiredUnitsFor(r.request_date),
-    carryUnits: log.rescue_carry_units,
-    reservedUnits: reservedUnits(db, r.group_id, saviorId, r.request_date, r.id),
-  })
-  if (capacity < share) {
+  const others = log.rescue_carry_units + reservedLoad(db, r.group_id, saviorId, r.request_date, r.id)
+  // Below 0 when their own 1× isn't done yet: that is part of what's still missing.
+  const missing = E.loadUnits(share) - E.carryCapacity(logMission(log), logUnits(log), others)
+  if (missing > 0) {
     const who = p.id === 'me' ? 'You need' : `${p.display_name} needs`
-    // capacity < 0 means their own 1× isn't done yet: that is part of what's still missing.
-    throw new BackendError(`${who} ${E.formatUnits(log.day_type, share - capacity)} more to carry this load`)
+    throw new BackendError(`${who} ${E.formatUnits(log.day_type, missing)} more to carry this load`)
   }
   return log
 }
@@ -813,7 +842,7 @@ function commitCarry(db: DemoDB, saviorId: string, r: RescueRequest, share: numb
 function markSaved(db: DemoDB, r: RescueRequest) {
   const target = getOrCreateLog(db, r.group_id, r.target_user_id, r.request_date)
   if (target.status !== 'PENDING') throw new BackendError('Target day is already settled')
-  applyTargets(target, E.missionFor(r.request_date))
+  applyTargets(target, E.missionFor(r.request_date, target.day_type))
   target.status = 'SAVED'
   target.resolved_via = 'rescue'
   target.finished_at = nowIso(db)
@@ -1136,7 +1165,7 @@ export function selfClearGraceDay(db: DemoDB, groupId: string, userId: string, d
   }
   const log = owedLogs(db, p).find((l) => l.log_date === date)
   if (!log) throw new BackendError("That day doesn't need clearing")
-  applyTargets(log, E.missionFor(date))
+  applyTargets(log, E.missionFor(date, log.day_type))
   Object.assign(log, {
     status: 'CLEARED',
     resolved_via: 'grace_self',
@@ -1170,8 +1199,8 @@ export function rescueMissedDay(db: DemoDB, callerId: string, groupId: string, t
     throw new BackendError('Finish your own workout of today first')
   }
 
-  const required = E.requiredUnitsFor(date)
-  const shares = mode === 'SOLO' ? [required, 0] : E.coopShares(required)
+  const load = E.loadFor(date)
+  const shares = mode === 'SOLO' ? [load, 0] : E.coopShares(load)
   let r = db.rescues.find((x) => x.group_id === groupId && x.target_user_id === targetId && x.request_date === date && x.status === 'OPEN')
   if (!r) {
     r = addRescue(db, groupId, targetId, date, nowIso(db))
@@ -1186,7 +1215,7 @@ export function rescueMissedDay(db: DemoDB, callerId: string, groupId: string, t
     notify(db, 'HELP_JOINED', groupId, callerId, [r.savior_1_id], date, r.id)
   }
 
-  applyTargets(log, E.missionFor(date))
+  applyTargets(log, E.missionFor(date, log.day_type))
   Object.assign(log, { status: 'SAVED', resolved_via: 'rescue', finished_at: nowIso(db), updated_at: nowIso(db) })
   for (const w of db.wallets) if (w.user_id === targetId && w.year_month === ym) w.rescues_received++
   if (r.mode === 'SOLO') {

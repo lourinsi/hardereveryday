@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { dayPhrase, namesOf } from '../lib/notifications'
-import { badgeFor, findLogIn, friendsOf, helpersOf, isWaiting, rescueForTarget, whyNotHelp } from '../lib/selectors'
+import { badgeFor, dayTypeIn, findLogIn, friendsOf, helpersOf, isWaiting, rescueForTarget, whyNotHelp } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar, PersonPill } from './Avatar'
@@ -47,11 +47,12 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
   const name = friend.display_name
   const day = dayPhrase(date, today)
   const info = E.getDayInfo(date)
-  // Help always covers the day's Regular 1× (never the Special Event).
-  const mission = E.missionFor(date)
-  const req = mission.requiredUnits
-  const [share1, share2] = E.coopShares(req)
-  const fmt = (u: number) => E.formatUnits(mission.family, u)
+  // Help always covers the day's Regular 1× (never the Special Event), done the way my own day is: strength or cardio.
+  const mission = E.missionFor(date, dayTypeIn(snapshot, me.id, date))
+  const theirType = dayTypeIn(snapshot, friend.id, date)
+  const load = E.loadFor(date)
+  const [share1, share2] = E.coopShares(load)
+  const fmt = (part: number) => E.formatLoad(mission.family, part)
 
   const why = whyNotHelp(snapshot, friend, date, today)
   if (why) return <Notice tone="amber" icon={<span className="text-xl">🙅</span>} title={`You can't help ${name} ${day}`}>{why}</Notice>
@@ -100,17 +101,22 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
       )}
       {open && !partner && !(helping && r.mode === 'SOLO') && (
         <ModeButton tone="coral" title="🦸 Solo carry" onClick={() => offer('SOLO')}>
-          Do your own {fmt(req)} + {name}&apos;s {fmt(req)} = <b>{fmt(req * 2)}</b> {day} ({E.missionEquivalents(mission, 2)[0]}).
+          Do your own {fmt(load)} + {name}&apos;s {fmt(load)} = <b>{fmt(load * 2)}</b> {day} ({E.missionEquivalents(mission, 2)[0]}).
           <br />
           Reward: strictly <b>+1 reserved skip</b> for you (even on a Boss Day).
         </ModeButton>
       )}
       {open && !(helping && r.mode === 'COOP') && (
         <ModeButton tone="sky" title={partner ? '🤝 Join as the second helper' : '🤝 Co-op (2 helpers)'} onClick={() => offer('COOP')}>
-          Each helper does their own {fmt(req)} and splits {name}&apos;s load: {fmt(share1)} + {fmt(share2)}.
+          Each helper does their own {fmt(load)} and splits {name}&apos;s load: {fmt(share1)} + {fmt(share2)}.
           <br />
           Reward: strictly <b>+1 reserved skip total</b> — {name} picks who gets it.
         </ModeButton>
+      )}
+      {theirType !== mission.family && (
+        <p className="text-sm font-bold text-ink">
+          {name}&apos;s day is {E.targetText(theirType, mission.target)}. For you that is {E.targetText(mission.family, mission.target)}, in any mix.
+        </p>
       )}
       <p className="text-xs font-semibold text-ink-soft">
         {!saidYes && <b className="text-ink">🔔 {name} gets a notification and has to accept first. </b>}

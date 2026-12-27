@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { dayPhrase, namesOf } from '../lib/notifications'
-import { declinedOffers, findLogIn, hasAllHelpers, helpersOf, isInvolved, isWaiting, nameOf, reservedUnitsOf, rescuesOn, unitsOfLog, upcomingHelp } from '../lib/selectors'
+import { dayTypeIn, declinedOffers, findLogIn, hasAllHelpers, helpersOf, isInvolved, isWaiting, nameOf, reservedLoadOf, rescuesOn, unitsOfLog, upcomingHelp } from '../lib/selectors'
 import type { RescueRequest } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { AnswerOffer } from './AnswerOffer'
@@ -12,16 +12,20 @@ import { RescueSheet } from './RescueSheet'
 import { SaveDayButton } from './SaveDay'
 import { Checkbox, ChunkyButton, Pill } from './ui'
 
-/** The helper's load always rides on the day's Regular mission (never the Special Event). A missed day is done on the day after it. */
+/**
+ * The helper's load always rides on their Regular workout of the day (never the Special Event), so it is shown as strength
+ * or cardio, whichever theirs is. A missed day is done on the day after it, and shown as what it was for the friend.
+ */
 function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string | null; share: number }) {
   const { snapshot, today } = useApp()
-  const mission = E.missionFor(r.request_date)
+  const mission = E.missionFor(r.request_date, dayTypeIn(snapshot, r.late ? r.target_user_id : (saviorId ?? r.target_user_id), r.request_date))
   const fmt = (u: number) => E.formatUnits(mission.family, u)
+  const load = E.loadUnits(share)
   if (!saviorId) {
     return (
       <li className="flex items-center gap-2 rounded-2xl border-2 border-dashed border-line-strong px-3 py-2 text-sm font-bold text-ink-soft">
         <span className="grid size-9 place-items-center rounded-full bg-cream-deep">?</span>
-        Open slot · {fmt(share)} to carry
+        Open slot · {fmt(load)} to carry
       </li>
     )
   }
@@ -30,25 +34,21 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
   const onSpecial = log?.mode === 'SPECIAL_EVENT'
   /** Once it's agreed, and the day is here. */
   const underway = r.status === 'OPEN' && !r.late && !!r.accepted_at && r.request_date === today
-  const capacity = E.carryCapacity({
-    units: log && !onSpecial ? unitsOfLog(log) : 0,
-    requiredUnits: mission.requiredUnits,
-    carryUnits: log?.rescue_carry_units ?? 0,
-    reservedUnits: reservedUnitsOf(snapshot, saviorId, r.request_date) - share,
-  })
-  const ready = capacity >= share
+  const otherLoads = (log?.rescue_carry_units ?? 0) + reservedLoadOf(snapshot, saviorId, r.request_date) - share
+  const missing = load - E.carryCapacity(mission, log && !onSpecial ? unitsOfLog(log) : 0, otherLoads)
+  const ready = missing <= 0
   return (
     <li className="flex items-center gap-2.5 rounded-2xl border-2 border-line bg-white px-3 py-2">
       {p && <Avatar profile={p} size="sm" />}
       <div className="min-w-0 flex-1">
         <div className="truncate font-display font-semibold">{nameOf(snapshot, saviorId)}</div>
         <div className="text-xs font-bold text-ink-soft">
-          {r.late ? `Did ${fmt(share)} on top of their own workout` : `Own ${fmt(mission.requiredUnits)} + carry ${fmt(share)}`}
+          {r.late ? `Did ${fmt(load)} on top of their own workout` : `Own ${fmt(mission.requiredUnits)} + carry ${fmt(load)}`}
         </div>
       </div>
       {underway && (
         <span className={cx('rounded-xl px-2 py-1 text-xs font-extrabold', ready ? 'bg-mint-wash text-mint-deep' : 'bg-amber-wash text-amber-ink')}>
-          {onSpecial ? 'On the Special Event' : ready ? 'Load ready ✓' : `${fmt(share - capacity)} to go`}
+          {onSpecial ? 'On the Special Event' : ready ? 'Load ready ✓' : `${fmt(missing)} to go`}
         </span>
       )}
       {r.skip_recipient_id === saviorId && <Pill tone="amber">+1 skip</Pill>}
@@ -108,7 +108,7 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
       </header>
 
       <ul className="space-y-2">
-        <SaviorRow r={r} saviorId={r.savior_1_id} share={r.savior_1_id ? r.savior_1_share_units : E.requiredUnitsFor(r.request_date)} />
+        <SaviorRow r={r} saviorId={r.savior_1_id} share={r.savior_1_id ? r.savior_1_share_units : E.loadFor(r.request_date)} />
         {r.mode === 'COOP' && <SaviorRow r={r} saviorId={r.savior_2_id} share={r.savior_2_share_units} />}
       </ul>
 

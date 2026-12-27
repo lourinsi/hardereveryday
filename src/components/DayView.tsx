@@ -117,7 +117,7 @@ function FriendHelpAction({ person, date }: { person: Profile; date: E.ISODate }
 
 /**
  * One day, full page, exactly as the Today tab lays it out: the mode banner, the mission card with
- * its star bar, the 3-checkbox auto-balancer and steppers, Finish / GC video / Save Partial Progress,
+ * its star bar, the checkbox auto-balancer and steppers, Finish / GC video / Save Partial Progress,
  * the rest-day card and any help on that day, then its comment. Shared by the Today tab and the Calendar's
  * Date View; another member's day (`selectedUserId`) is strictly read-only.
  */

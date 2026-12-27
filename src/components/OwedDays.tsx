@@ -3,16 +3,16 @@ import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { dayList, namesOf } from '../lib/notifications'
-import { cutoffPlan, helpersOf, owedDays, plannedRests, rescueForTarget, rescuesReceived } from '../lib/selectors'
+import { cutoffPlan, dayTypeIn, helpersOf, owedDays, plannedRests, rescueForTarget, rescuesReceived } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { Checkbox, ChunkyButton } from './ui'
 
 /** One missed day, and in a grace period the way to clear it. Just confirming isn't enough: it takes a note, or the proof. */
 function OwedDay({ date, clearable }: { date: E.ISODate; clearable: boolean }) {
-  const { snapshot, activeGroup, backend, run, busy, celebrate } = useApp()
+  const { snapshot, me, activeGroup, backend, run, busy, celebrate } = useApp()
   const [note, setNote] = useState('')
   const [proof, setProof] = useState(false)
-  const mission = E.missionFor(date)
+  const mission = E.missionFor(date, dayTypeIn(snapshot, me.id, date))
   const day = E.formatShortDate(date)
   const ready = proof || note.trim().length >= E.GRACE_NOTE_MIN
   const what = (
@@ -20,7 +20,7 @@ function OwedDay({ date, clearable }: { date: E.ISODate; clearable: boolean }) {
       <div className="font-display text-base font-semibold">
         {mission.family === 'STRENGTH' ? '💪' : '🏃'} {E.formatWeekdayDate(date)} · {E.targetText(mission.family, mission.target)}
       </div>
-      <div className="text-xs font-bold text-ink-soft">or {E.missionEquivalents(mission).slice(1).join(' · ')}, or a mix</div>
+      <div className="text-xs font-bold text-ink-soft">or {E.alternativesText(mission)}</div>
     </div>
   )
   if (!clearable) return <li className="rounded-2xl bg-white p-3">{what}</li>

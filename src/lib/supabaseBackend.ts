@@ -240,6 +240,7 @@ export class SupabaseBackend implements Backend {
     const res = await this.rpc<{ status: E.LogStatus; special_bonus: number; also?: { group_id: string }[] }>('log_workout', {
       p_group_id: input.groupId,
       p_date: input.date,
+      p_day_type: input.type,
       p_pullups: v.pullups,
       p_pushups: v.pushups,
       p_squats: v.squats,
@@ -267,6 +268,14 @@ export class SupabaseBackend implements Backend {
 
   async setSkipPlanned(groupId: string, date: E.ISODate, planned: boolean) {
     await this.rpc('set_skip_planned', { p_group_id: groupId, p_date: date, p_planned: planned })
+  }
+
+  async setDayType(groupId: string, date: E.ISODate, type: E.DayType) {
+    await this.rpc('set_day_type', { p_group_id: groupId, p_date: date, p_type: type })
+  }
+
+  async setDayPlan(plan: E.DayPlan) {
+    await this.rpc('set_day_plan', { p_plan: plan })
   }
 
   async setVideoPosted(groupId: string, date: E.ISODate, posted: boolean) {

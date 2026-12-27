@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
+import { dayTypeIn } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { MonthCalendar } from './MonthCalendar'
@@ -50,8 +51,9 @@ export function DayBar({
   /** In a form that asks for a day: the earliest one to pick. */
   pickFrom?: E.ISODate
 }) {
+  const { snapshot } = useApp()
   const [open, setOpen] = useState(false)
-  const strength = E.dayTypeOf(date) === 'STRENGTH'
+  const strength = dayTypeIn(snapshot, person.id, date) === 'STRENGTH'
   const arrow = 'grid w-11 shrink-0 place-items-center bg-cream-deep text-ink disabled:opacity-30'
   return (
     <div className={cx('w-full', className)}>

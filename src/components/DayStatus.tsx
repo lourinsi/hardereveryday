@@ -202,7 +202,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
             {log?.skip_planned
               ? `Scheduled for ${E.formatWeekdayDate(date)}. Untick it before the day closes to get the skip${info.skipCost > 1 ? 's' : ''} back.`
               : `Schedule a ${info.skipCost}-skip rest day for ${E.formatWeekdayDate(date)}.`}
-            {info.isBoss && ` Month-End Boss Days cost ${E.BOSS_SKIP_COST} skips.`}
+            {info.isBoss && ` The Month-End Boss Day costs ${E.BOSS_SKIP_COST} skips.`}
           </p>
           {blocked && (
             <p className="mt-1 text-sm font-extrabold text-sos-ink">

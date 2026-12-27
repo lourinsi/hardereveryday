@@ -2,7 +2,7 @@ import { ArrowRight, LifeBuoy, LogOut } from 'lucide-react'
 import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
 import { namesOf } from '../lib/notifications'
-import { findLogIn, helpersOf, rescueForTarget, rescuesReceived, savableDay, stillIn, whyNotSave } from '../lib/selectors'
+import { dayTypeIn, findLogIn, helpersOf, missionIn, rescueForTarget, rescuesReceived, savableDay, stillIn, whyNotSave } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -16,16 +16,16 @@ function SaveSheet({ friend, day, onClose }: { friend: Profile; day: E.ISODate; 
   const { snapshot, me, today, backend, run, busy, celebrate, setSelectedDate, setTab } = useApp()
   const name = friend.display_name
   const short = E.formatShortDate(day)
-  const mission = E.missionFor(day)
-  const [share1, share2] = E.coopShares(mission.requiredUnits)
-  const fmt = (u: number) => E.formatUnits(mission.family, u)
+  const mission = E.missionFor(day, dayTypeIn(snapshot, friend.id, day))
+  const [share1, share2] = E.coopShares(E.loadFor(day))
+  const fmt = (part: number) => E.formatLoad(mission.family, part)
   const all = E.targetText(mission.family, mission.target)
 
   const half = rescueForTarget(snapshot, friend.id, day)
   const mineDone = half?.savior_1_id === me.id
   const why = whyNotSave(snapshot, friend, day, today)
   const ownDone = !E.isInChallenge(today) || E.isWorkoutDone(findLogIn(snapshot, me.id, today)?.status)
-  const own = E.isInChallenge(today) ? E.missionFor(today) : null
+  const own = E.isInChallenge(today) ? missionIn(snapshot, me.id, today) : null
   const cutoff = friend.grace_deadline_date && E.formatCutoff(friend.grace_deadline_date)
 
   const save = (mode: E.RescueMode) =>
@@ -80,7 +80,7 @@ function SaveSheet({ friend, day, onClose }: { friend: Profile; day: E.ISODate; 
             <div className="font-display text-base font-semibold">
               {kindOf(mission.family)}: {all}
             </div>
-            <div className="text-xs text-ink-soft">or {E.missionEquivalents(mission).slice(1).join(' · ')}, or a mix</div>
+            <div className="text-xs text-ink-soft">or {E.alternativesText(mission)}</div>
           </li>
         </ol>
 
@@ -134,7 +134,7 @@ export function SaveDayButton({ person, brief = false }: { person: Profile; brie
   const day = savableDay(snapshot, person, today)
   if (!day || !stillIn(snapshot, me.id)) return null
   const short = E.formatShortDate(day)
-  const { family, target } = E.missionFor(day)
+  const { family, target } = E.missionFor(day, dayTypeIn(snapshot, person.id, day))
   const full = rescuesReceived(snapshot, person.id, day) >= E.MAX_RESCUES_PER_MONTH
   const half = rescueForTarget(snapshot, person.id, day)
   const label = full

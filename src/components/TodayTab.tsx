@@ -11,9 +11,9 @@ import { HelpFriendButton } from './RescueSheet'
 import { ChunkyButton } from './ui'
 
 function LaunchHero() {
-  const { nowMs, setPreviewDate, setTab } = useApp()
+  const { me, nowMs, setPreviewDate, setTab } = useApp()
   const t = E.splitDuration(E.msUntilLaunch(nowMs))
-  const { regular } = E.yearTotals()
+  const { regular } = E.yearTotals(me.day_plan)
   const cells: [number, string][] = [
     [t.days, 'days'],
     [t.hours, 'hrs'],
@@ -34,11 +34,11 @@ function LaunchHero() {
         ))}
       </div>
       <p className="mt-4 text-sm font-bold">
-        Jan 1: 1 push-up → Dec 31: 365 push-ups · {E.formatCount(regular.pushups)} push-ups &amp;{' '}
-        {E.formatKm(regular.cardioTenths)} in total
+        Jan 1: 1 push-up → Dec 31: 365 push-ups · {E.formatCount(regular.pushups)} push-ups
+        {regular.cardioDays > 0 && ` & ${E.formatKm(regular.cardioTenths)}`} in total
       </p>
       <p className="mt-1 text-xs font-bold text-ink-soft">
-        Odd days 💪 strength · even days 🏃 cardio · last 2 days of every month are 🔒 Boss Days · Days 100 / 200 / 300 are ⭐ Special Events
+        Any day can be 💪 strength, 🏃 cardio or a mix, 10 push-ups = 1 km · the last day of every month is a 🔒 Boss Day · Days 100 / 200 / 300 are ⭐ Special Events
       </p>
       <div className="mt-4 flex flex-col justify-center gap-2 sm:flex-row">
         <ChunkyButton tone="coral" onClick={() => setPreviewDate('2027-01-01')}>

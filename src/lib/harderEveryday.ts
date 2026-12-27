@@ -1,15 +1,18 @@
 /**
- * Harder Everyday — pure, deterministic 2027 rule engine + 3-checkbox auto-balancer.
+ * Harder Everyday — pure, deterministic 2027 rule engine + checkbox auto-balancer.
  *
  * Zero React / Supabase imports. Every date is an Asia/Manila (UTC+8, no DST) date
  * expressed as a 'YYYY-MM-DD' string, so browser timezones can never shift a day.
  * A challenge day runs until 4:00 AM the next morning (getEffectiveToday). Targets
- * are computed from the date — the 365 days are never stored. All scoring is integer-safe:
+ * are computed from the date — the 365 days are never stored. All six exercises score on one integer scale:
  *
- *   STRENGTH  strengthUnits = pullups*12 + pushups*3 + squats          (points × 3)
- *             (a squat is exactly 1/3 pt — 3 squats = 1 pt; shown rounded as 0.33)
- *   CARDIO    cardioPoints = distanceTenths*180 + plankSeconds*20 + jumps*9
- *             (LCM(1, 9, 20) = 180: 0.1 km = 9 sec plank = 20 jumps)
+ *   units = pushups*180 + pullups*720 + squats*60 + distanceTenths*180 + plankSeconds*20 + jumps*9
+ *   1 point = 180 units = 1 push-up = 3 squats = 0.1 km = 9 sec plank = 20 jumps; a pull-up is 4 points
+ *   (a squat is exactly 1/3 pt, shown rounded as 0.33)
+ *
+ * Every day has one number: that many push-ups, or that many tenths of a km, so 10 push-ups = 1 km. Strength and
+ * cardio can be mixed in one workout. Whether a day is shown as strength (points) or as cardio (km) is up to each
+ * player: a plan for the year, and a switch on every day.
  *
  * supabase/schema.sql mirrors this file 1:1 (he_* helpers + RPCs).
  */
@@ -45,7 +48,7 @@ export const BANKED_SKIPS_PER_MONTH = 1
 /** The only days that can earn the flat +3 reserved-skip bonus. */
 export const SPECIAL_EVENT_DAYS = [100, 200, 300] as const
 export const SPECIAL_EVENT_BONUS = 3
-/** Resting on a Month-End Boss Day (the last 2 days of each month) costs this many skips. Twin of he_skip_cost. */
+/** Resting on a Month-End Boss Day (the last day of each month) costs this many skips. Twin of he_skip_cost. */
 export const BOSS_SKIP_COST = 2
 export const RESCUE_BONUS = 1
 /** A missed day can be saved by friends this many times a month, over all of someone's groups. Twin of he_max_rescues. */
@@ -56,8 +59,10 @@ export const GRACE_DAYS = 3
 export const GRACE_NOTE_MIN = 3
 /** Reserved skips for a perfect month: every day of it worked out, no skips used. */
 export const PERFECT_MONTH_BONUS = 1
-/** Strength scores in thirds of a point so a squat (1/3 pt) stays integer-exact: push-up 3, pull-up 12, squat 1. */
-export const STRENGTH_UNITS_PER_POINT = 3
+/** One point: a push-up, or 0.1 km. In units of 1/180, a squat (60), a second of plank (20) and a jump (9) are whole numbers too. */
+export const UNITS_PER_POINT = 180
+/** Friends' loads are stored in thirds of a point (loadFor), so that half of any day is a whole number of squats. */
+const LOAD_PER_POINT = 3
 /** Instant of Jan 1, 2027 00:00 in Manila (= Dec 31, 2026 16:00 UTC). */
 export const LAUNCH_INSTANT_MS = Date.UTC(2027, 0, 1) - MANILA_OFFSET_MS
 const DAY_MS = 86_400_000
@@ -80,7 +85,10 @@ export const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] a
 // ---------------------------------------------------------------------------
 
 export type ISODate = string
+/** What a day is shown as: push-ups and points, or km. Exercises of both kinds count either way. */
 export type DayType = 'STRENGTH' | 'CARDIO_CORE'
+/** What a player's days are until they switch one: push-ups every day, or strength and cardio every other day. */
+export type DayPlan = 'STRENGTH' | 'ALTERNATE'
 /** REGULAR = the day's own workout; SPECIAL_EVENT = Days 100/200/300 bonus workout. */
 export type DayMode = 'REGULAR' | 'SPECIAL_EVENT'
 export type LogStatus = 'PENDING' | 'CLEARED' | 'SPECIAL_CLEARED' | 'SKIPPED' | 'SAVED' | 'MISSED'
@@ -112,11 +120,12 @@ export interface ExerciseDef {
   label: string
   /** Short unit shown next to the label, e.g. "km" or "M:SS". */
   unitHint?: string
-  /** Scaled integer units contributed by ONE step of `value`. */
+  /** Units (1/180 of a point) for ONE of `value`: a rep, 0.1 km, a second or a jump. */
   unitValue: number
   /** Stepper +/- increment (in value units). */
   step: number
-  rateLabel: string
+  /** What it's worth on a day shown as strength (points) or as cardio (km). */
+  rate: Record<DayType, string>
   singular: string
   plural: string
 }
@@ -128,18 +137,12 @@ export interface DayInfo {
   daysInMonth: number
   dayOfYear: number
   weekday: number
-  /** True day-of-year parity: odd = STRENGTH, even = CARDIO_CORE. Skips never shift it. */
-  dayType: DayType
-  /** Last 2 days of every month: target = the month's final day-of-year; resting costs BOSS_SKIP_COST skips. */
+  /** Last day of every month: target = its day-of-year; resting costs BOSS_SKIP_COST skips. */
   isBoss: boolean
   /** Day-of-year of the month's last day (Jan = 31 … Dec = 365). */
   doyOfMonthEnd: number
-  /** Regular target on STRENGTH days (push-ups), else 0. */
-  targetPushups: number
-  /** Regular target on CARDIO_CORE days (tenths of a km), else 0. */
-  targetTenths: number
-  /** 1× requirement of the REGULAR mission in scaled integer units. */
-  requiredUnits: number
+  /** The day's number: push-ups, or tenths of a km (dayNumber). */
+  target: number
   skipCost: 1 | typeof BOSS_SKIP_COST
   /** Only true while ENABLE_SEPT_GIFT is on. */
   isSeptGiftDay: boolean
@@ -147,26 +150,23 @@ export interface DayInfo {
   isSpecialEvent: boolean
   /** Special Event push-up target (100 / 200 / 300), else 0. */
   specialPushups: number
-  /** First normal day of the month: push-ups (monthIndex*10 + 1) and tenths (monthIndex*10). */
-  monthStartPushups: number
-  monthStartTenths: number
 }
 
 /** What actually has to be done on a date in a given mode. */
 export interface Mission {
   date: ISODate
   mode: DayMode
-  /** Exercise family that scores this mission. */
+  /** What it is shown as. A REGULAR day weighs the same either way. */
   family: DayType
-  /** 1× target: push-ups (STRENGTH family) or tenths of a km (CARDIO_CORE family). */
+  /** 1× target: push-ups (STRENGTH) or tenths of a km (CARDIO_CORE). */
   target: number
-  /** 1× requirement in scaled integer units. */
+  /** 1× requirement in units: target × UNITS_PER_POINT. */
   requiredUnits: number
   /** Reserved skips granted for clearing (Special Event: +3, otherwise 0). */
   clearBonus: number
   /**
-   * The exercises that count: the family's three (mix & match), or push-ups alone for a
-   * Special Event — it can't be split into pull-ups or squats.
+   * The exercises that count: all six on a Regular day (mix & match), its own kind first, or push-ups alone for a
+   * Special Event — it can't be split into anything else.
    */
   exercises: readonly ExerciseDef[]
 }
@@ -317,12 +317,17 @@ export const formatCutoff = (iso: ISODate) => `${formatShortDate(iso)} · ${CUTO
 
 export const ceilDiv = (a: number, b: number) => (a <= 0 ? 0 : Math.floor((a + b - 1) / b))
 
-export const dayTypeOf = (iso: ISODate): DayType => (dayOfYear(iso) % 2 === 1 ? 'STRENGTH' : 'CARDIO_CORE')
+/**
+ * What a day is on someone's plan, before they switch it. ALTERNATE goes by the day of the year, odd = strength and
+ * even = cardio, so skips never shift it. Twin of he_plan_type in supabase/schema.sql.
+ */
+export const planDayType = (plan: DayPlan | null | undefined, iso: ISODate): DayType =>
+  plan === 'ALTERNATE' && dayOfYear(iso) % 2 === 0 ? 'CARDIO_CORE' : 'STRENGTH'
 
-/** Month-End Boss Days: the last 2 days of every month. */
+/** Month-End Boss Day: the last day of every month. */
 export function isBossDay(iso: ISODate): boolean {
   const { year, monthIndex, day } = parseISODate(iso)
-  return day >= daysInMonth(year, monthIndex) - 1
+  return day === daysInMonth(year, monthIndex)
 }
 
 export function doyOfMonthEnd(iso: ISODate): number {
@@ -331,29 +336,24 @@ export function doyOfMonthEnd(iso: ISODate): number {
 }
 
 /**
- * Regular target for the day's own type.
- *  Normal days  — STRENGTH: monthIndex*10 + dayOfMonth push-ups
- *               — CARDIO:   monthIndex*10 + (dayOfMonth - 1) tenths of a km
- *  Boss days    — the month's final day-of-year (push-ups or tenths, by parity)
+ * The day's number: that many push-ups, or that many tenths of a km. Twin of he_day_number.
+ *  Normal days  — monthIndex*10 + dayOfMonth
+ *  Boss Day     — the month's final day-of-year
  */
-export function regularTarget(iso: ISODate): number {
+export function dayNumber(iso: ISODate): number {
   if (isBossDay(iso)) return doyOfMonthEnd(iso)
   const { monthIndex, day } = parseISODate(iso)
-  return dayTypeOf(iso) === 'STRENGTH' ? monthIndex * 10 + day : monthIndex * 10 + (day - 1)
+  return monthIndex * 10 + day
 }
 
 export const isSpecialEventDay = (iso: ISODate) => (SPECIAL_EVENT_DAYS as readonly number[]).includes(dayOfYear(iso))
 
-/** Boss days cost BOSS_SKIP_COST; Days 100/200/300 (never month-end in 2027) and every other day cost 1. */
+/** A Boss Day costs BOSS_SKIP_COST; Days 100/200/300 (never month-end in 2027) and every other day cost 1. */
 export const skipCostOf = (iso: ISODate): 1 | typeof BOSS_SKIP_COST => (isSpecialEventDay(iso) ? 1 : isBossDay(iso) ? BOSS_SKIP_COST : 1)
 export const isSeptGiftDay = (iso: ISODate) => ENABLE_SEPT_GIFT && iso === SEPT_GIFT_DATE
 
-export const unitsForTarget = (family: DayType, target: number) => (family === 'STRENGTH' ? target * STRENGTH_UNITS_PER_POINT : target * 180)
-
 export function getDayInfo(iso: ISODate): DayInfo {
   const { year, monthIndex, day } = parseISODate(iso)
-  const dayType = dayTypeOf(iso)
-  const target = regularTarget(iso)
   const doy = dayOfYear(iso)
   const special = isSpecialEventDay(iso)
   return {
@@ -363,88 +363,79 @@ export function getDayInfo(iso: ISODate): DayInfo {
     daysInMonth: daysInMonth(year, monthIndex),
     dayOfYear: doy,
     weekday: weekdayOf(iso),
-    dayType,
     isBoss: isBossDay(iso),
     doyOfMonthEnd: doyOfMonthEnd(iso),
-    targetPushups: dayType === 'STRENGTH' ? target : 0,
-    targetTenths: dayType === 'CARDIO_CORE' ? target : 0,
-    requiredUnits: unitsForTarget(dayType, target),
+    target: dayNumber(iso),
     skipCost: skipCostOf(iso),
     isSeptGiftDay: isSeptGiftDay(iso),
     isSpecialEvent: special,
     specialPushups: special ? doy : 0,
-    monthStartPushups: monthIndex * 10 + 1,
-    monthStartTenths: monthIndex * 10,
   }
 }
 
 /**
- * The mission for a date. REGULAR follows DOY parity (+ boss override).
- * SPECIAL_EVENT (Days 100/200/300 only) is `dayOfYear` push-ups via the
- * strength mix — or, with SPECIAL_EVENT_ALLOW_CARDIO_ALT, `dayOfYear` tenths.
+ * The mission for a date, done as `type`. REGULAR is the day's number in push-ups or tenths of a km.
+ * SPECIAL_EVENT (Days 100/200/300 only) is `dayOfYear` push-ups whatever the type is
+ * — or, with SPECIAL_EVENT_ALLOW_CARDIO_ALT, `dayOfYear` tenths.
  */
-export function missionFor(iso: ISODate, mode: DayMode = 'REGULAR', family?: DayType): Mission {
+export function missionFor(iso: ISODate, type: DayType, mode: DayMode = 'REGULAR'): Mission {
   const info = getDayInfo(iso)
   if (mode === 'SPECIAL_EVENT') {
     if (!info.isSpecialEvent) throw new Error('Special Event is only on Days 100, 200 and 300')
-    const fam: DayType = family === 'CARDIO_CORE' && SPECIAL_EVENT_ALLOW_CARDIO_ALT ? 'CARDIO_CORE' : 'STRENGTH'
+    const fam: DayType = SPECIAL_EVENT_ALLOW_CARDIO_ALT ? type : 'STRENGTH'
     return {
       date: iso,
       mode,
       family: fam,
       target: info.dayOfYear,
-      requiredUnits: unitsForTarget(fam, info.dayOfYear),
+      requiredUnits: info.dayOfYear * UNITS_PER_POINT,
       clearBonus: SPECIAL_EVENT_BONUS,
       exercises: fam === 'STRENGTH' ? SPECIAL_EVENT_EXERCISES : CARDIO_EXERCISES,
     }
   }
-  const target = info.dayType === 'STRENGTH' ? info.targetPushups : info.targetTenths
   return {
     date: iso,
     mode: 'REGULAR',
-    family: info.dayType,
-    target,
-    requiredUnits: info.requiredUnits,
+    family: type,
+    target: info.target,
+    requiredUnits: info.target * UNITS_PER_POINT,
     clearBonus: 0,
-    exercises: exercisesFor(info.dayType),
+    exercises: exercisesFor(type),
   }
 }
-
-/** Regular 1× requirement in scaled units (rescue loads always use this). */
-export const requiredUnitsFor = (iso: ISODate) => getDayInfo(iso).requiredUnits
 
 // ---------------------------------------------------------------------------
 // Exercises & scoring
 // ---------------------------------------------------------------------------
 
 export const STRENGTH_EXERCISES: readonly ExerciseDef[] = [
-  { key: 'pushups', family: 'STRENGTH', label: 'Push-ups', unitValue: 3, step: 1, rateLabel: '1 pt each', singular: 'push-up', plural: 'push-ups' },
-  { key: 'pullups', family: 'STRENGTH', label: 'Pull-ups', unitValue: 12, step: 1, rateLabel: '4 pts each', singular: 'pull-up', plural: 'pull-ups' },
-  { key: 'squats', family: 'STRENGTH', label: 'Squats', unitValue: 1, step: 1, rateLabel: '0.33 pt each · 3 = 1 pt', singular: 'squat', plural: 'squats' },
+  { key: 'pushups', family: 'STRENGTH', label: 'Push-ups', unitValue: 180, step: 1, rate: { STRENGTH: '1 pt each', CARDIO_CORE: '1 = 0.1 km' }, singular: 'push-up', plural: 'push-ups' },
+  { key: 'pullups', family: 'STRENGTH', label: 'Pull-ups', unitValue: 720, step: 1, rate: { STRENGTH: '4 pts each', CARDIO_CORE: '1 = 0.4 km' }, singular: 'pull-up', plural: 'pull-ups' },
+  { key: 'squats', family: 'STRENGTH', label: 'Squats', unitValue: 60, step: 1, rate: { STRENGTH: '0.33 pt each · 3 = 1 pt', CARDIO_CORE: '3 = 0.1 km' }, singular: 'squat', plural: 'squats' },
 ]
 
 export const CARDIO_EXERCISES: readonly ExerciseDef[] = [
-  { key: 'distanceTenths', family: 'CARDIO_CORE', label: 'Run / Walk', unitHint: 'km', unitValue: 180, step: 1, rateLabel: '0.1 km steps · walk or run', singular: 'km', plural: 'km' },
-  { key: 'plankSeconds', family: 'CARDIO_CORE', label: 'Plank', unitHint: 'M:SS', unitValue: 20, step: 9, rateLabel: '9 sec = 0.1 km', singular: 'plank', plural: 'plank' },
-  { key: 'jumps', family: 'CARDIO_CORE', label: 'Skip Rope / Jumping Jacks', unitHint: 'jumps', unitValue: 9, step: 20, rateLabel: '20 jumps = 0.1 km', singular: 'jump', plural: 'jumps' },
+  { key: 'distanceTenths', family: 'CARDIO_CORE', label: 'Run / Walk', unitHint: 'km', unitValue: 180, step: 1, rate: { STRENGTH: '0.1 km = 1 pt · walk or run', CARDIO_CORE: '0.1 km steps · walk or run' }, singular: 'km', plural: 'km' },
+  { key: 'plankSeconds', family: 'CARDIO_CORE', label: 'Plank', unitHint: 'M:SS', unitValue: 20, step: 9, rate: { STRENGTH: '9 sec = 1 pt', CARDIO_CORE: '9 sec = 0.1 km' }, singular: 'plank', plural: 'plank' },
+  { key: 'jumps', family: 'CARDIO_CORE', label: 'Skip Rope / Jumping Jacks', unitHint: 'jumps', unitValue: 9, step: 20, rate: { STRENGTH: '20 jumps = 1 pt', CARDIO_CORE: '20 jumps = 0.1 km' }, singular: 'jump', plural: 'jumps' },
 ]
 
-const ALL_EXERCISES = [...STRENGTH_EXERCISES, ...CARDIO_EXERCISES]
-export const exercisesFor = (family: DayType) => (family === 'STRENGTH' ? STRENGTH_EXERCISES : CARDIO_EXERCISES)
-/** A Special Event done as strength is the day number in push-ups — no splitting into pull-ups or squats. */
+export const ALL_EXERCISES: readonly ExerciseDef[] = [...STRENGTH_EXERCISES, ...CARDIO_EXERCISES]
+const CARDIO_FIRST: readonly ExerciseDef[] = [...CARDIO_EXERCISES, ...STRENGTH_EXERCISES]
+/** All six, those of the day's own kind first. */
+export const exercisesFor = (type: DayType) => (type === 'STRENGTH' ? ALL_EXERCISES : CARDIO_FIRST)
+/** A Special Event done as strength is the day number in push-ups — no splitting into anything else. */
 export const SPECIAL_EVENT_EXERCISES: readonly ExerciseDef[] = STRENGTH_EXERCISES.filter((d) => d.key === 'pushups')
 export const exerciseDef = (key: ExerciseKey) => ALL_EXERCISES.find((e) => e.key === key) as ExerciseDef
 
 export const emptyWorkout = (): WorkoutValues => ({ pushups: 0, pullups: 0, squats: 0, distanceTenths: 0, plankSeconds: 0, jumps: 0 })
 
-export const strengthUnits = (v: Pick<WorkoutValues, StrengthKey>) => v.pullups * 12 + v.pushups * 3 + v.squats
-export const cardioPoints = (v: Pick<WorkoutValues, CardioKey>) => v.distanceTenths * 180 + v.plankSeconds * 20 + v.jumps * 9
-export const workoutUnits = (family: DayType, v: WorkoutValues) =>
-  family === 'STRENGTH' ? strengthUnits(v) : cardioPoints(v)
+/** What a workout is worth, strength and cardio together. Twin of he_units. */
+export const workoutUnits = (v: WorkoutValues, exercises: readonly ExerciseDef[] = ALL_EXERCISES) =>
+  exercises.reduce((sum, d) => sum + v[d.key] * d.unitValue, 0)
 
-/** Units toward a mission: only its own exercises count (a Special Event ignores pull-ups and squats). */
-export const missionUnits = (mission: Mission, v: WorkoutValues) =>
-  mission.exercises.reduce((sum, d) => sum + v[d.key] * d.unitValue, 0)
+/** Units toward a mission: only its own exercises count (a Special Event ignores all but push-ups). */
+export const missionUnits = (mission: Mission, v: WorkoutValues) => workoutUnits(v, mission.exercises)
 
 /** Matches SQL: round(distance_km * 10)::int (numeric(5,1) is already exact). */
 export const kmToTenths = (km: number) => Math.round(km * 10)
@@ -453,12 +444,12 @@ export const tenthsToKm = (tenths: number) => Math.round(tenths) / 10
 /** Which family a saved Special Event log is scored in (cardio only with the policy flag). */
 export function specialFamilyOf(v: WorkoutValues): DayType {
   if (!SPECIAL_EVENT_ALLOW_CARDIO_ALT) return 'STRENGTH'
-  return strengthUnits(v) === 0 && cardioPoints(v) > 0 ? 'CARDIO_CORE' : 'STRENGTH'
+  return workoutUnits(v, STRENGTH_EXERCISES) === 0 && workoutUnits(v, CARDIO_EXERCISES) > 0 ? 'CARDIO_CORE' : 'STRENGTH'
 }
 
-/** Mission for stored values (resolves the Special Event family from the values). */
-export function missionForValues(iso: ISODate, mode: DayMode, v: WorkoutValues): Mission {
-  return mode === 'SPECIAL_EVENT' ? missionFor(iso, mode, specialFamilyOf(v)) : missionFor(iso, 'REGULAR')
+/** Mission for a stored day (resolves the Special Event family from the values). */
+export function missionForValues(iso: ISODate, type: DayType, mode: DayMode, v: WorkoutValues): Mission {
+  return missionFor(iso, mode === 'SPECIAL_EVENT' ? specialFamilyOf(v) : type, mode)
 }
 
 /** Clamp to integers 0..99,999 and zero every exercise the mission doesn't count. */
@@ -493,7 +484,7 @@ export function singleExerciseTarget(mission: Mission, key: ExerciseKey, multipl
 }
 
 // ---------------------------------------------------------------------------
-// Auto-balancer (3-checkbox splitter)
+// Auto-balancer (checkbox splitter). `defs` are the mission's exercises; values of any others are kept as they are.
 // ---------------------------------------------------------------------------
 
 /**
@@ -534,26 +525,25 @@ function applyAllocation(base: WorkoutValues, alloc: Map<ExerciseKey, number>): 
   return next
 }
 
-/** Zero the family's unchecked rows; values of the other family are kept as-is. */
-function zeroUnchecked(family: DayType, values: WorkoutValues, checked: readonly ExerciseKey[]): WorkoutValues {
+function zeroUnchecked(defs: readonly ExerciseDef[], values: WorkoutValues, checked: readonly ExerciseKey[]): WorkoutValues {
   const next = { ...values }
-  for (const def of exercisesFor(family)) if (!checked.includes(def.key)) next[def.key] = 0
+  for (const def of defs) if (!checked.includes(def.key)) next[def.key] = 0
   return next
 }
 
-const defsFor = (family: DayType, keys: readonly ExerciseKey[]) => exercisesFor(family).filter((d) => keys.includes(d.key))
+const only = (defs: readonly ExerciseDef[], keys: readonly ExerciseKey[]) => defs.filter((d) => keys.includes(d.key))
 
-/** Fresh equal split of `totalUnits` across the checked exercises of `family`. */
+/** Fresh equal split of `totalUnits` across the checked exercises. */
 export function autoFill(
-  family: DayType,
+  defs: readonly ExerciseDef[],
   checked: readonly ExerciseKey[],
   totalUnits: number,
   base: WorkoutValues = emptyWorkout(),
 ): WorkoutValues {
-  const cleared = zeroUnchecked(family, base, [])
-  const defs = defsFor(family, checked)
-  if (defs.length === 0) return cleared
-  return applyAllocation(cleared, allocate(defs, defs.map(() => 1), totalUnits))
+  const cleared = zeroUnchecked(defs, base, [])
+  const picked = only(defs, checked)
+  if (picked.length === 0) return cleared
+  return applyAllocation(cleared, allocate(picked, picked.map(() => 1), totalUnits))
 }
 
 /**
@@ -561,15 +551,15 @@ export function autoFill(
  * checked rows (by their current ratio) so the total lands on `totalUnits`.
  */
 export function rebalance(
-  family: DayType,
+  defs: readonly ExerciseDef[],
   values: WorkoutValues,
   checked: readonly ExerciseKey[],
   changedKey: ExerciseKey,
   newValue: number,
   totalUnits: number,
 ): WorkoutValues {
-  const next = zeroUnchecked(family, { ...values, [changedKey]: Math.max(0, Math.round(newValue)) }, checked)
-  const others = defsFor(family, checked).filter((d) => d.key !== changedKey)
+  const next = zeroUnchecked(defs, { ...values, [changedKey]: Math.max(0, Math.round(newValue)) }, checked)
+  const others = only(defs, checked).filter((d) => d.key !== changedKey)
   if (others.length === 0) return next
   const fixedUnits = next[changedKey] * exerciseDef(changedKey).unitValue
   const weights = others.map((d) => values[d.key] * d.unitValue)
@@ -578,15 +568,15 @@ export function rebalance(
 
 /** A box was unchecked (or the target changed): zero unchecked rows and refill the checked ones. */
 export function redistribute(
-  family: DayType,
+  defs: readonly ExerciseDef[],
   values: WorkoutValues,
   checked: readonly ExerciseKey[],
   totalUnits: number,
 ): WorkoutValues {
-  const next = zeroUnchecked(family, values, checked)
-  const defs = defsFor(family, checked)
-  if (defs.length === 0) return next
-  return applyAllocation(next, allocate(defs, defs.map((d) => next[d.key] * d.unitValue), totalUnits))
+  const next = zeroUnchecked(defs, values, checked)
+  const picked = only(defs, checked)
+  if (picked.length === 0) return next
+  return applyAllocation(next, allocate(picked, picked.map((d) => next[d.key] * d.unitValue), totalUnits))
 }
 
 // ---------------------------------------------------------------------------
@@ -604,19 +594,23 @@ export const formatCount = (n: number) => Math.max(0, Math.round(n)).toLocaleStr
 export const formatKm = (tenths: number) =>
   `${(Math.max(0, Math.round(tenths)) / 10).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`
 
-/** Cardio points → km ("1.0", or "0.25" when not a whole 0.1 km). */
+/** `n / d` to 2 decimals, halves up like to_char in SQL: dividing first would leave some of them a hair short. */
+const hundredths = (n: number, d: number) => (Math.round((n * 100) / d) / 100).toFixed(2)
+
+/** Units → km ("1.0", or "0.25" when not a whole 0.1 km). */
 export function formatKmUnits(units: number): string {
   const u = Math.max(0, units)
-  return u % 180 === 0 ? (u / 1800).toFixed(1) : (u / 1800).toFixed(2)
+  const km = UNITS_PER_POINT * 10
+  return u % UNITS_PER_POINT === 0 ? (u / km).toFixed(1) : hundredths(u, km)
 }
 
-/** Strength units (thirds of a point) → points string, rounded to 2 decimals: "15", "15.33", "0.67". */
+/** Units → points string, rounded to 2 decimals: "15", "15.33", "0.67". */
 export function formatPoints(units: number): string {
   const u = Math.max(0, units)
-  return u % STRENGTH_UNITS_PER_POINT === 0 ? String(u / STRENGTH_UNITS_PER_POINT) : (u / STRENGTH_UNITS_PER_POINT).toFixed(2)
+  return u % UNITS_PER_POINT === 0 ? String(u / UNITS_PER_POINT) : hundredths(u, UNITS_PER_POINT)
 }
 
-/** Units → human amount in the family's main currency. */
+/** Units → human amount, the way the day is shown: "15.33 pts" or "1.5 km". */
 export function formatUnits(family: DayType, units: number): string {
   return family === 'STRENGTH' ? `${formatPoints(units)} pts` : `${formatKmUnits(units)} km`
 }
@@ -642,21 +636,19 @@ export function parseExerciseInput(key: ExerciseKey, raw: string): number | null
   return key === 'distanceTenths' ? kmToTenths(n) : Math.round(n)
 }
 
-/** "12 push-ups + 2 pull-ups" / "1.0 km + 0:45 plank + 100 jumps" for one family. */
-export function summarizeWorkout(family: DayType, v: WorkoutValues): string {
-  const parts: string[] = []
-  if (family === 'STRENGTH') {
-    for (const d of STRENGTH_EXERCISES) {
-      const n = v[d.key]
-      if (n > 0) parts.push(`${formatCount(n)} ${n === 1 ? d.singular : d.plural}`)
-    }
-  } else {
-    if (v.distanceTenths > 0) parts.push(formatKm(v.distanceTenths))
-    if (v.plankSeconds > 0) parts.push(`${formatPlank(v.plankSeconds)} plank`)
-    if (v.jumps > 0) parts.push(`${formatCount(v.jumps)} ${v.jumps === 1 ? 'jump' : 'jumps'}`)
-  }
-  return parts.join(' + ')
+/** "12 push-ups", "1.0 km", "0:45 plank", "100 jumps" */
+function amountOf({ key, singular, plural }: ExerciseDef, n: number): string {
+  if (key === 'distanceTenths') return formatKm(n)
+  if (key === 'plankSeconds') return `${formatPlank(n)} plank`
+  return `${formatCount(n)} ${n === 1 ? singular : plural}`
 }
+
+/** "12 push-ups + 2 pull-ups + 1.0 km": all of it, the day's own kind first. */
+export const summarizeWorkout = (type: DayType, v: WorkoutValues): string =>
+  exercisesFor(type)
+    .filter((d) => v[d.key] > 0)
+    .map((d) => amountOf(d, v[d.key]))
+    .join(' + ')
 
 /** "31 PUSH-UPS!" / "3.1 KM!" */
 export function missionHeadline(mission: Mission, multiplier = 1): string {
@@ -669,17 +661,15 @@ export function targetText(family: DayType, target: number): string {
   return family === 'STRENGTH' ? `${formatCount(target)} push-up${target === 1 ? '' : 's'}` : formatKm(target)
 }
 
-/** Pure single-exercise equivalents: ["31 push-ups", "8 pull-ups", "93 squats"] (a Special Event: ["100 push-ups"]). */
-export function missionEquivalents(mission: Mission, multiplier = 1): string[] {
-  if (mission.family === 'STRENGTH') {
-    return mission.exercises.map((d) => {
-      const n = singleExerciseTarget(mission, d.key, multiplier)
-      return `${formatCount(n)} ${n === 1 ? d.singular : d.plural}`
-    })
-  }
-  const tenths = mission.target * multiplier
-  return [`${formatKm(tenths)} run/walk`, `${formatPlank(tenths * 9)} plank`, `${formatCount(tenths * 20)} jumps`]
-}
+/**
+ * The mission with one exercise only: ["31 push-ups", "8 pull-ups", "93 squats", "3.1 km run/walk", "4:39 plank", "620 jumps"]
+ * (a Special Event: ["100 push-ups"]).
+ */
+export const missionEquivalents = (mission: Mission, multiplier = 1): string[] =>
+  mission.exercises.map((d) => amountOf(d, singleExerciseTarget(mission, d.key, multiplier)) + (d.key === 'distanceTenths' ? ' run/walk' : ''))
+
+/** What else counts for a Regular day, after its headline: "8 pull-ups · 93 squats · 3.1 km run/walk · …, or any mix". */
+export const alternativesText = (mission: Mission): string => `${missionEquivalents(mission).slice(1).join(' · ')}, or any mix`
 
 // ---------------------------------------------------------------------------
 // Skip economy, rescues & accountability
@@ -828,20 +818,32 @@ export function planOwed(args: {
 export const pulledDays = (credits: readonly OwedCredit[]): ISODate[] =>
   [...new Set(credits.map((c) => c.source).filter((d) => d !== null))].sort()
 
-/** Co-op saviors split the target's REGULAR 1× load: [savior1, savior2]. */
-export function coopShares(requiredUnits: number): [number, number] {
-  const half = Math.floor(requiredUnits / 2)
-  return [requiredUnits - half, half]
+// The load of a friend's day (shares, rescue_carry_units) is stored in thirds of a point. It can be carried with any
+// exercises, whatever either of them does that day.
+
+/** What a friend's REGULAR day weighs, as it is stored. Twin of he_day_load. */
+export const loadFor = (iso: ISODate) => dayNumber(iso) * LOAD_PER_POINT
+
+/** A stored load in the units workouts score in. Twin of he_load_units. */
+export const loadUnits = (load: number) => (load * UNITS_PER_POINT) / LOAD_PER_POINT
+
+/** "31 pts" / "3.1 km": a load in words, the way the helper's day is shown. */
+export const formatLoad = (type: DayType, load: number) => formatUnits(type, loadUnits(load))
+
+/** Co-op saviors split the load of the friend's day: [savior1, savior2]. */
+export function coopShares(load: number): [number, number] {
+  const half = Math.floor(load / 2)
+  return [load - half, half]
 }
 
-/** Units of a savior's REGULAR log still free to carry someone: beyond their own 1× and other carries. */
-export function carryCapacity(args: { units: number; requiredUnits: number; carryUnits: number; reservedUnits?: number }): number {
-  return args.units - args.requiredUnits - args.carryUnits - (args.reservedUnits ?? 0)
+/** Units of a savior's REGULAR workout still free to carry someone: beyond their own 1× and other loads. */
+export function carryCapacity(mission: Mission, units: number, otherLoads: number): number {
+  return units - finishNeed(mission, otherLoads)
 }
 
-/** Load needed to keep a finished log valid: the 1× mission plus any committed carries. */
-export function finishNeed(mission: Mission, carryUnits: number): number {
-  return mission.requiredUnits + carryUnits
+/** Units needed to finish a workout: the 1× mission plus the loads carried on top. */
+export function finishNeed(mission: Mission, load: number): number {
+  return mission.requiredUnits + loadUnits(load)
 }
 
 export const isWorkoutDone = (s: LogStatus | undefined | null) =>
@@ -903,8 +905,8 @@ export interface PathTotals {
   cardioDays: number
 }
 
-/** Year totals at 1×: the all-regular path, and the path with all 3 Special Events done as push-ups. */
-export function yearTotals(): { regular: PathTotals; withSpecials: PathTotals } {
+/** Year totals of a plan at 1×: every day as planned, and the same with all 3 Special Events done as push-ups. */
+export function yearTotals(plan: DayPlan): { regular: PathTotals; withSpecials: PathTotals } {
   const regular: PathTotals = { pushups: 0, strengthDays: 0, cardioTenths: 0, cardioDays: 0 }
   const withSpecials: PathTotals = { ...regular }
   for (const iso of challengeDates()) {
@@ -914,12 +916,12 @@ export function yearTotals(): { regular: PathTotals; withSpecials: PathTotals } 
       if (special) {
         path.strengthDays++
         path.pushups += info.specialPushups
-      } else if (info.dayType === 'STRENGTH') {
+      } else if (planDayType(plan, iso) === 'STRENGTH') {
         path.strengthDays++
-        path.pushups += info.targetPushups
+        path.pushups += info.target
       } else {
         path.cardioDays++
-        path.cardioTenths += info.targetTenths
+        path.cardioTenths += info.target
       }
     }
   }
@@ -930,21 +932,17 @@ export function yearTotals(): { regular: PathTotals; withSpecials: PathTotals } 
 export const PREVIEW_PRESETS: readonly { date: ISODate; tag: string }[] = [
   { date: '2027-01-01', tag: 'Day 1' },
   { date: '2027-01-02', tag: 'Day 2' },
-  { date: '2027-01-30', tag: 'Jan Boss 🔒' },
   { date: '2027-01-31', tag: 'Jan Boss 🔒' },
   { date: '2027-02-01', tag: 'New month 🏅' },
-  { date: '2027-02-02', tag: 'Parity flip' },
   { date: '2027-04-10', tag: 'Day 100 ⭐' },
   { date: '2027-07-19', tag: 'Day 200 ⭐' },
   { date: '2027-10-27', tag: 'Day 300 ⭐' },
-  { date: '2027-12-30', tag: 'Final Boss 🔒' },
   { date: '2027-12-31', tag: 'Final Boss 🔒' },
 ]
 
-/** "31 push-ups" / "0.1 km" / "3.9 km or 100 push-ups" for a preview chip. */
-export function previewHint(iso: ISODate): string {
+/** "31 push-ups" / "0.2 km" / "4.0 km or 100 push-ups" for a preview chip. */
+export function previewHint(iso: ISODate, type: DayType): string {
   const info = getDayInfo(iso)
-  const regular = missionFor(iso)
-  const base = targetText(regular.family, regular.target)
+  const base = targetText(type, info.target)
   return info.isSpecialEvent ? `${base} or ${targetText('STRENGTH', info.specialPushups)}` : base
 }

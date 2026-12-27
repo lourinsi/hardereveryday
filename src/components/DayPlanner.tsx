@@ -1,5 +1,5 @@
 import * as E from '../lib/harderEveryday'
-import { findLogIn, helpingOn, myOpenClaims, nameOf, reservedUnitsOf } from '../lib/selectors'
+import { findLogIn, helpingOn, missionIn, myOpenClaims, nameOf, reservedLoadOf } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { DayBanner, PulledSkipNotice, SkipCard } from './DayStatus'
 import { WorkoutLogger } from './WorkoutLogger'
@@ -30,7 +30,8 @@ export function DayPlanner({ date, userId }: { date: E.ISODate; userId?: string 
           key={`${snapshot.groupId}|${person.id}|${date}|${editable}|${canFinish}`}
           info={E.getDayInfo(date)}
           log={log}
-          reservedUnits={reservedUnitsOf(snapshot, person.id, date)}
+          savedMission={missionIn(snapshot, person.id, date)}
+          reservedLoad={reservedLoadOf(snapshot, person.id, date)}
           carryNames={myOpenClaims(snapshot, person.id, date).map((r) => nameOf(snapshot, r.target_user_id))}
           helping={helpingOn(snapshot, person.id, date).length > 0}
           editable={editable}

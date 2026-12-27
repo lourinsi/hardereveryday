@@ -5,17 +5,27 @@ export function findLogIn(s: Snapshot, userId: string, date: E.ISODate): DailyLo
   return s.logs.find((l) => l.user_id === userId && l.log_date === date)
 }
 
+/** What someone's day is: strength or cardio. Their own pick, or what their plan says. */
+export const dayTypeIn = (s: Snapshot, userId: string, date: E.ISODate): E.DayType =>
+  findLogIn(s, userId, date)?.day_type ?? E.planDayType(s.profiles.find((p) => p.id === userId)?.day_plan, date)
+
+/** The mission of someone's day: the Regular one, or the Special Event if that's what they are on. */
+export function missionIn(s: Snapshot, userId: string, date: E.ISODate): E.Mission {
+  const log = findLogIn(s, userId, date)
+  return log ? missionOfLog(log) : E.missionFor(date, dayTypeIn(s, userId, date))
+}
+
 /** A day nobody has touched yet, as the database would create it. */
-export function newLog(groupId: string, userId: string, date: E.ISODate): DailyLog {
-  const { family, target } = E.missionFor(date)
+export function newLog(groupId: string, userId: string, date: E.ISODate, type: E.DayType): DailyLog {
+  const { target } = E.missionFor(date, type)
   return {
     group_id: groupId,
     user_id: userId,
     log_date: date,
-    day_type: E.dayTypeOf(date),
+    day_type: type,
     mode: 'REGULAR',
-    target_pushups: family === 'STRENGTH' ? target : 0,
-    target_tenths: family === 'CARDIO_CORE' ? target : 0,
+    target_pushups: type === 'STRENGTH' ? target : 0,
+    target_tenths: type === 'CARDIO_CORE' ? target : 0,
     status: 'PENDING',
     skip_planned: false,
     pullups: 0,
@@ -62,14 +72,18 @@ export const myLogIn = (w: World, groupId: string, date: E.ISODate) =>
 
 export const myPlayerIn = (w: World, groupId: string) => w.players.find((p) => p.user_id === w.meId && p.group_id === groupId)
 
-/** My just-tapped skip changes on top of what is loaded, so the screen doesn't wait for the server. */
-export function withSkipEdits(w: World, edits: readonly { groupId: string; date: E.ISODate; planned: boolean }[]): World {
+/** What one tap can change about a day of mine before the server has it: a scheduled skip, or strength / cardio. */
+export type DayPatch = Pick<DailyLog, 'skip_planned'> | Pick<DailyLog, 'day_type' | 'mode'>
+
+/** My just-tapped changes on top of what is loaded, so the screen doesn't wait for the server. */
+export function withDayEdits(w: World, edits: readonly { groupId: string; date: E.ISODate; patch: DayPatch }[]): World {
   if (edits.length === 0) return w
+  const plan = w.accounts.find((a) => a.id === w.meId)?.day_plan
   const logs = [...w.logs]
-  for (const { groupId, date, planned } of edits) {
+  for (const { groupId, date, patch } of edits) {
     const i = logs.findIndex((l) => l.user_id === w.meId && l.group_id === groupId && l.log_date === date)
-    if (i < 0) logs.push({ ...newLog(groupId, w.meId, date), skip_planned: planned })
-    else if (logs[i].status === 'PENDING') logs[i] = { ...logs[i], skip_planned: planned }
+    if (i < 0) logs.push({ ...newLog(groupId, w.meId, date, E.planDayType(plan, date)), ...patch })
+    else if (logs[i].status === 'PENDING') logs[i] = { ...logs[i], ...patch }
   }
   return { ...w, logs }
 }
@@ -143,10 +157,10 @@ export function valuesOfLog(log: DailyLog | undefined): E.WorkoutValues {
 
 /** The mission a stored log is scored against (Regular, or the Special Event on Days 100/200/300). */
 export function missionOfLog(log: DailyLog): E.Mission {
-  return E.missionForValues(log.log_date, log.mode ?? 'REGULAR', valuesOfLog(log))
+  return E.missionForValues(log.log_date, log.day_type, log.mode ?? 'REGULAR', valuesOfLog(log))
 }
 
-/** "12 push-ups + 2 pull-ups" for a log, in the family it is scored in. */
+/** "12 push-ups + 1.0 km" for a log. */
 export function summaryOfLog(log: DailyLog | undefined): string {
   if (!log) return ''
   return E.summarizeWorkout(missionOfLog(log).family, valuesOfLog(log))
@@ -425,7 +439,8 @@ export function upcomingHelp(s: Snapshot, today: E.ISODate, except: E.ISODate, u
     .sort((a, b) => a.request_date.localeCompare(b.request_date))
 }
 
-export function reservedUnitsOf(s: Snapshot, userId: string, date: E.ISODate): number {
+/** Load promised to friends that day and still to be done. */
+export function reservedLoadOf(s: Snapshot, userId: string, date: E.ISODate): number {
   return myOpenClaims(s, userId, date).reduce((sum, r) => sum + shareOf(r, userId), 0)
 }
 

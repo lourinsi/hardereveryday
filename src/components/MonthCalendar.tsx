@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Lock, VideoOff } from 'lucide-react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, isInvolved, lacksVideo, reservedBreakdown, scheduledSkips } from '../lib/selectors'
+import { findLogIn, isInvolved, lacksVideo, missionIn, reservedBreakdown, scheduledSkips } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { dayMeta } from './badgeMeta'
@@ -18,25 +18,25 @@ const STATUS_STYLE: Partial<Record<E.LogStatus, string>> = {
 
 const isPlannedSkip = (log?: DailyLog) => log?.status === 'PENDING' && log.skip_planned
 
-function cellIcon(info: E.DayInfo, log?: DailyLog) {
+function cellIcon(info: E.DayInfo, mission: E.Mission, log?: DailyLog) {
   const meta = dayMeta(log)
   if (meta?.caption) return meta.icon
   if (log?.status === 'SPECIAL_CLEARED' || info.isSpecialEvent) return '🌟'
   if (info.isSeptGiftDay) return '🎁'
-  return info.dayType === 'STRENGTH' ? '💪' : '🏃'
+  return mission.family === 'STRENGTH' ? '💪' : '🏃'
 }
 
 /** Under the icon: the day's target ("10" push-ups, "1km"), or what happened instead of a workout. */
-function cellLabel(date: E.ISODate, log?: DailyLog) {
+function cellLabel({ family, target }: E.Mission, log?: DailyLog) {
   const caption = dayMeta(log)?.caption
   if (caption) return caption
-  const { family, target } = E.missionFor(date, log?.mode ?? 'REGULAR')
   return family === 'STRENGTH' ? `${target}` : `${target / 10}km`
 }
 
 /** One tap opens the day. Today (or the Preview Date) keeps a coral border and dot. */
 function DayCell({
   date,
+  mission,
   log,
   isToday,
   isSelected,
@@ -46,6 +46,8 @@ function DayCell({
   onOpen,
 }: {
   date: E.ISODate
+  /** The day as strength or cardio, whichever it is for them. */
+  mission: E.Mission
   log?: DailyLog
   isToday: boolean
   isSelected: boolean
@@ -62,7 +64,6 @@ function DayCell({
     : log && log.status !== 'PENDING'
       ? STATUS_STYLE[log.status]
       : undefined
-  const mission = E.missionFor(date, log?.mode ?? 'REGULAR')
   const noVideo = hasChat && !!log && lacksVideo(log)
   /** The skip that was scheduled here had to pay for a missed day. */
   const pulled = log?.status === 'PENDING' && !log.skip_planned && log.pulled_for
@@ -103,10 +104,10 @@ function DayCell({
     >
       <span className="font-display text-sm leading-none font-semibold sm:text-lg">{info.dayOfMonth}</span>
       <span className="text-[10px] leading-none sm:text-xs" aria-hidden="true">
-        {cellIcon(info, log)}
+        {cellIcon(info, mission, log)}
       </span>
       <span className="text-[8px] leading-none font-extrabold tracking-tight whitespace-nowrap min-[350px]:text-[9px] sm:text-xs" aria-hidden="true">
-        {cellLabel(date, log)}
+        {cellLabel(mission, log)}
       </span>
       {log?.comment && (
         <span className="absolute top-0.5 left-0.5 text-[8px] leading-none sm:text-[10px]" aria-hidden="true">
@@ -127,14 +128,6 @@ function DayCell({
       )}
     </button>
   )
-}
-
-/** "Starts at 12 push-ups & 1.0 km" — the month's first strength and cardio targets. */
-function monthStarts(month: number) {
-  const first = E.toISODate(2027, month, 1)
-  const second = E.addDays(first, 1)
-  const [s, c] = E.dayTypeOf(first) === 'STRENGTH' ? [first, second] : [second, first]
-  return `${E.targetText('STRENGTH', E.regularTarget(s))} & ${E.formatKm(E.regularTarget(c))}`
 }
 
 /** One person's month: its skips, then every day's workout, rest or result. Shared by the Calendar tab and the day bar's popup. */
@@ -193,9 +186,11 @@ export function MonthCalendar({
         <PerfectMonthNote userId={personId} date={first} />
       </div>
       <div className="mt-2 mb-3 text-center text-xs font-extrabold">
-        <div className="text-ink-soft">Starts at {monthStarts(month)} · +1 / +0.1 km a day</div>
+        <div className="text-ink-soft">
+          Starts at {E.targetText('STRENGTH', E.dayNumber(first))} or {E.targetText('CARDIO_CORE', E.dayNumber(first))} · +1 / +0.1 km a day
+        </div>
         <div className="text-amber-ink">
-          🔒 Boss Days {E.formatShortDate(E.addDays(last, -1))}–{E.daysInMonth(2027, month)}: target = Day {E.dayOfYear(last)}
+          🔒 Boss Day {E.formatShortDate(last)}: target = Day {E.dayOfYear(last)}
         </div>
       </div>
       {loading && loadError && (
@@ -214,6 +209,7 @@ export function MonthCalendar({
             <DayCell
               key={date}
               date={date}
+              mission={missionIn(snapshot, personId, date)}
               log={findLogIn(snapshot, personId, date)}
               isToday={date === today}
               isSelected={date === selected}
@@ -240,7 +236,7 @@ export function MonthCalendar({
       </p>
       <p className="mt-1 text-center text-xs font-extrabold text-sky-ink">
         👆 {pickFrom ? 'Tap the day you want' : 'Tap a day to open it'}
-        {pickFrom ? '' : friend ? ` · ${friend.display_name}'s days open read-only` : ' · plan ahead, log today, look back'}
+        {pickFrom ? '' : friend ? ` · ${friend.display_name}'s days open read-only` : ' · switch it between 💪 and 🏃, plan ahead, look back'}
       </p>
     </>
   )

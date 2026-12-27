@@ -11,12 +11,13 @@ import {
   declinedOffers,
   findLogIn,
   hasAllHelpers,
+  dayTypeIn,
   hasFullLoad,
   helpersOf,
   isInvolved,
   isWaiting,
   lacksSkipsFor,
-  missionOfLog,
+  missionIn,
   monthSkips,
   myGroups,
   owedDays,
@@ -243,7 +244,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
     const missed = savableDay(s, p, today)
     const half = missed && rescueForTarget(s, p.id, missed)
     if (!missed || rescuesReceived(s, p.id, missed) >= E.MAX_RESCUES_PER_MONTH) continue
-    const { family, target } = E.missionFor(missed)
+    const { family, target } = E.missionFor(missed, dayTypeIn(s, p.id, missed))
     if (half && half.savior_1_id === me) {
       const text = `Your half of ${p.display_name}'s missed ${E.formatShortDate(missed)} is done. A second friend has to do the rest before ${E.CUTOFF}`
       add('SOON', { key: `half:${half.id}`, icon: '🙋', actorId: p.id, text, date: today, tab: 'friends' })
@@ -333,7 +334,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
 function unfinishedText(s: Snapshot, today: E.ISODate, hasChat: boolean): string {
   const log = findLogIn(s, s.meId, today)
   if (workedOut(log)) return `You've logged all of today's workout. Tap FINISHED${hasChat ? ' and send your GC video' : ' to close your day'}`
-  const mission = log ? missionOfLog(log) : E.missionFor(today)
+  const mission = missionIn(s, s.meId, today)
   const units = log ? unitsOfLog(log) : 0
   const amount = (n: number) => E.formatUnits(mission.family, n)
   const soFar =
@@ -358,7 +359,7 @@ function bigDays(s: Snapshot, today: E.ISODate): Reminder[] {
     items.push({ section: 'SOON', key: `${id}:${lead}`, icon, text: text(countdown(date, today)), date, tab: 'today' })
   }
   const targetOn = (date: E.ISODate) => {
-    const { family, target } = E.missionFor(date)
+    const { family, target } = missionIn(s, s.meId, date)
     return E.targetText(family, target)
   }
 
@@ -368,15 +369,9 @@ function bigDays(s: Snapshot, today: E.ISODate): Reminder[] {
   }
   if (!E.isInChallenge(today)) return items
 
-  // The next Boss Day I haven't done. The first of the two speaks for both.
-  const bosses = E.monthDates(today).filter(E.isBossDay)
-  const boss = bosses.find((d) => d >= today && !isDone(d))
-  if (boss) {
-    const name = boss >= E.addDays(E.CHALLENGE_END, -1) ? 'Final Boss Day' : 'Boss Day'
-    const [, second] = bosses
-    const both = boss !== second
-    const loads = both ? `${targetOn(boss)}, then ${targetOn(second)}` : targetOn(boss)
-    add(`boss:${boss}`, '🔒', boss, (when) => `${both ? `${name}s start` : name} ${when}: ${loads}. Resting costs ${E.BOSS_SKIP_COST} skips${both ? ' a day' : ''}`)
+  for (const boss of E.monthDates(today).filter(E.isBossDay)) {
+    const name = boss === E.CHALLENGE_END ? 'Final Boss Day' : 'Boss Day'
+    add(`boss:${boss}`, '🔒', boss, (when) => `${name} ${when}: ${targetOn(boss)}. Resting costs ${E.BOSS_SKIP_COST} skips`)
   }
   if (today.endsWith('-01') && today !== E.CHALLENGE_START && stillIn(s, s.meId)) {
     const text = `${monthName(today)} is here: ${E.EXPIRING_SKIPS_PER_MONTH} new expiring skips and +${E.BANKED_SKIPS_PER_MONTH} reserved. It starts with ${targetOn(today)}`

@@ -42,29 +42,31 @@ const REASONS: Record<string, string> = {
   DEMO_DRAIN: 'Demo: drained',
 }
 
-/** The month's first strength + cardio targets and its Boss-Day number. */
+/** The numbers a month starts and ends with. */
 function monthRow(month: number) {
   const first = E.toISODate(E.CHALLENGE_YEAR, month, 1)
-  const second = E.addDays(first, 1)
-  const [s, c] = E.dayTypeOf(first) === 'STRENGTH' ? [first, second] : [second, first]
-  const last = E.toISODate(E.CHALLENGE_YEAR, month, E.daysInMonth(E.CHALLENGE_YEAR, month))
-  return { pushups: E.regularTarget(s), tenths: E.regularTarget(c), boss: E.dayOfYear(last) }
+  return { start: E.dayNumber(first), boss: E.doyOfMonthEnd(first) }
 }
+
+/** "31 push-ups or 3.1 km" */
+const eitherWay = (n: number) => `${E.targetText('STRENGTH', n)} or ${E.targetText('CARDIO_CORE', n)}`
+
+/** "14,337 push-ups + 1,425.9 km" */
+const totalText = (t: E.PathTotals) => [`${E.formatCount(t.pushups)} push-ups`, t.cardioDays > 0 && E.formatKm(t.cardioTenths)].filter(Boolean).join(' + ')
 
 function SpecialEventDays() {
   return (
     <ul className="space-y-1.5 pt-1">
       {E.SPECIAL_EVENT_DAYS.map((doy) => {
         const date = E.dateFromDayOfYear(doy)
-        const regular = E.missionFor(date)
-        const special = E.missionFor(date, 'SPECIAL_EVENT')
+        const special = E.missionFor(date, 'STRENGTH', 'SPECIAL_EVENT')
         return (
           <li key={doy} className="rounded-2xl bg-white/80 px-3 py-2">
             <div className="flex flex-wrap items-baseline justify-between gap-x-2">
               <span className="font-display text-base">
                 ⭐ Day {doy} · {E.formatWeekdayDate(date)}
               </span>
-              <span className="text-xs font-extrabold text-ink-soft">regular: {E.targetText(regular.family, regular.target)}</span>
+              <span className="text-xs font-extrabold text-ink-soft">regular: {eitherWay(E.dayNumber(date))}</span>
             </div>
             <div className="text-xs font-bold text-violet-700">Special Event: {E.missionEquivalents(special).join(' / ')}</div>
           </li>
@@ -76,20 +78,35 @@ function SpecialEventDays() {
 
 export function RulesTab() {
   const { snapshot, activeGroup, groups, today } = useApp()
-  const { regular, withSpecials } = E.yearTotals()
+  const daily = E.yearTotals('STRENGTH')
+  const alternating = E.yearTotals('ALTERNATE')
   // A later month's skips aren't mine yet, even if testing has already handed them out.
   const ledger = snapshot.transactions
     .filter((t) => !t.reason.startsWith('MONTHLY_') || !t.log_date || t.log_date <= today)
     .sort((a, b) => b.id - a.id)
     .slice(0, 80)
-  const day1 = E.missionFor(E.CHALLENGE_START)
-  const finalBoss = E.getDayInfo(E.CHALLENGE_END)
+  const first = E.dayNumber(E.CHALLENGE_START)
+  const finalBoss = E.dayNumber(E.CHALLENGE_END)
   return (
     <div className="space-y-6">
       <SectionTitle icon="📜">The rules</SectionTitle>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <RuleCard emoji="💪" title="Strength days (odd days)" tone="bg-sky-wash">
+        <RuleCard emoji="🔀" title="Strength, cardio or both: you pick" tone="bg-sun/50" className="sm:col-span-2">
+          <p>
+            Your calendar starts as push-ups every day: Jan 1 = 1, Jan 2 = 2, Jan 3 = 3. Open any day from today on and switch it to cardio, or back. It weighs the same both
+            ways: <b>10 push-ups = 1 km</b>. Your pick locks when you mark the day done.
+          </p>
+          <p>
+            Mix both in one workout too. A day of 10 push-ups is also done with <b>5 push-ups + 0.5 km</b>, whichever way your calendar shows it.
+          </p>
+          <p>
+            Want both by default? Set your workout plan to <b>Every other day</b>, on the Calendar or in the settings below: odd days are strength, even days are cardio. Skips
+            never shift that, and you can still switch every one of them.
+          </p>
+        </RuleCard>
+
+        <RuleCard emoji="💪" title="Strength" tone="bg-sky-wash">
           <div className="flex items-center gap-1">
             <ExerciseIcon kind="pushups" className="size-10" />
             <ExerciseIcon kind="pullups" className="size-10" />
@@ -98,33 +115,34 @@ export function RulesTab() {
           <p className="font-display text-lg">1 pull-up = 4 push-ups = 12 squats</p>
           <p>Push-up = 1 pt · pull-up = 4 pts · squat = 0.33 pt (3 squats = 1 pt)</p>
           <p>
-            Day 1: {E.targetText(day1.family, day1.target)} → Dec 31: {E.formatCount(finalBoss.targetPushups)} push-ups
+            Day 1: {E.targetText('STRENGTH', first)} → Dec 31: {E.targetText('STRENGTH', finalBoss)}
           </p>
         </RuleCard>
-        <RuleCard emoji="🏃" title="Cardio / Core days (even days)" tone="bg-mint-wash">
+        <RuleCard emoji="🏃" title="Cardio / Core" tone="bg-mint-wash">
           <div className="flex items-center gap-1">
             <ExerciseIcon kind="distanceTenths" className="size-10" />
             <ExerciseIcon kind="plankSeconds" className="size-10" />
             <ExerciseIcon kind="jumps" className="size-10" />
           </div>
           <p className="font-display text-lg">0.1 km = 9 sec plank = 20 jumps</p>
-          <p>Run or walk in 0.1 km steps · plank in M:SS · skip rope or jumping jacks</p>
-          <p>Day 2: 0.1 km → Dec 30: {E.formatKm(E.regularTarget('2027-12-30'))}</p>
+          <p>Each of these is 1 pt, like a push-up. Run or walk in 0.1 km steps · skip rope or jumping jacks</p>
+          <p>
+            Day 1: {E.targetText('CARDIO_CORE', first)} → Dec 31: {E.targetText('CARDIO_CORE', finalBoss)}
+          </p>
         </RuleCard>
 
         <RuleCard emoji="📈" title="Harder every day" tone="bg-cream-deep" className="sm:col-span-2">
           <p>
-            Normal days climb +1 push-up / +0.1 km a day. Strength = <b>month × 10 + day</b> push-ups; Cardio = <b>month × 10 + (day − 1)</b>{' '}
-            tenths of a km (Jan = 0 … Dec = 11).
+            Every day has one number: <b>month × 10 + day</b> (Jan = 0 … Dec = 11). Do it in push-ups or in tenths of a km, so normal days climb +1 push-up / +0.1 km a day.
           </p>
-          <p>The odd/even calendar never shifts — skips don&apos;t move it. Mix &amp; match and split sets across the day.</p>
+          <p>Skips never shift it. Mix &amp; match and split sets across the day.</p>
           <table className="mt-2 w-full text-center text-xs font-extrabold tabular-nums">
             <thead className="text-ink-soft">
               <tr>
                 <th className="py-1 text-left font-extrabold">Month</th>
                 <th className="font-extrabold">💪 starts</th>
                 <th className="font-extrabold">🏃 starts</th>
-                <th className="font-extrabold">🔒 Boss Days</th>
+                <th className="font-extrabold">🔒 Boss Day</th>
               </tr>
             </thead>
             <tbody className="divide-y-2 divide-dashed divide-line">
@@ -133,8 +151,8 @@ export function RulesTab() {
                 return (
                   <tr key={m}>
                     <td className="py-1 text-left font-display text-sm">{m}</td>
-                    <td>{E.formatCount(r.pushups)}</td>
-                    <td>{E.formatKm(r.tenths)}</td>
+                    <td>{E.formatCount(r.start)}</td>
+                    <td>{E.formatKm(r.start)}</td>
                     <td className="text-amber-ink">
                       {E.formatCount(r.boss)} · {E.formatKm(r.boss)}
                     </td>
@@ -153,23 +171,19 @@ export function RulesTab() {
           <p>Months go by the challenge day too: until Feb 1, {E.CUTOFF} it is still Jan 31, with January&apos;s skips.</p>
         </RuleCard>
 
-        <RuleCard emoji="🔒" title="Month-End Boss Days" tone="bg-amber-wash">
-          <p>The last 2 days of every month keep the odd/even calendar, but the target jumps to the month&apos;s final day number.</p>
+        <RuleCard emoji="🔒" title="Month-End Boss Day" tone="bg-amber-wash">
+          <p>On the last day of every month the target jumps to its day of the year.</p>
           <p>
-            Jan 30 = {E.formatKm(E.regularTarget('2027-01-30'))} · Jan 31 = {E.regularTarget('2027-01-31')} push-ups … Dec 30 ={' '}
-            {E.formatKm(E.regularTarget('2027-12-30'))} · Dec 31 = {finalBoss.targetPushups} push-ups (or{' '}
-            {E.missionEquivalents(E.missionFor(E.CHALLENGE_END)).slice(1).join(' / ')}).
+            Jan 31 = {eitherWay(E.dayNumber('2027-01-31'))} … Dec 31 = {eitherWay(finalBoss)} ({E.alternativesText(E.missionFor(E.CHALLENGE_END, 'STRENGTH'))}).
           </p>
-          <p className="font-extrabold">
-            Resting on a Boss Day costs {E.BOSS_SKIP_COST} skips ({E.BOSS_SKIP_COST * 2} for both).
-          </p>
+          <p className="font-extrabold">Resting on a Boss Day costs {E.BOSS_SKIP_COST} skips.</p>
         </RuleCard>
 
         <RuleCard emoji="⭐" title="Special Event Days 100 · 200 · 300" tone="bg-gradient-to-br from-violet-100 to-sun/60">
           <p>Pick one — your pick locks when the day is done:</p>
           <p>
-            🏃 the regular cardio (earns nothing extra, split it any way) · 😴 rest for 1 skip · ⭐ the Special Event = the day number in
-            push-ups for a flat +{E.SPECIAL_EVENT_BONUS} reserved skips. Push-ups only: it can&apos;t be split into pull-ups or squats.
+            💪 / 🏃 the regular workout (earns nothing extra, split it any way) · 😴 rest for 1 skip · ⭐ the Special Event = the day number in
+            push-ups for a flat +{E.SPECIAL_EVENT_BONUS} reserved skips. Push-ups only: nothing else can be mixed in.
           </p>
           <SpecialEventDays />
           <p className="pt-1 text-xs">A friend helped on one of these days never earns the +{E.SPECIAL_EVENT_BONUS}.</p>
@@ -281,19 +295,17 @@ export function RulesTab() {
 
         <RuleCard emoji="🏁" title="The whole year" tone="bg-violet-50">
           <p>
-            Regular path: {regular.strengthDays} strength days = <b>{E.formatCount(regular.pushups)} push-ups</b> · {regular.cardioDays} cardio days ={' '}
-            <b>{E.formatKm(regular.cardioTenths)}</b>
+            💪 Push-ups every day: <b>{totalText(daily.regular)}</b>, or {totalText(daily.withSpecials)} with all 3 Special Events.
           </p>
           <p>
-            All 3 Special Events as push-ups: {withSpecials.strengthDays} days = <b>{E.formatCount(withSpecials.pushups)} push-ups</b> ·{' '}
-            {withSpecials.cardioDays} days = <b>{E.formatKm(withSpecials.cardioTenths)}</b>
+            🔁 Every other day: <b>{totalText(alternating.regular)}</b>, or {totalText(alternating.withSpecials)} with all 3 Special Events.
           </p>
           <p>Videos stay in your group chat — this app stores 0 MB of media.</p>
           <details className="pt-1">
             <summary className="cursor-pointer font-extrabold text-violet-700">Nerdy math (how the app scores)</summary>
             <p className="pt-1 text-xs">
-              Strength: pull-ups×12 + push-ups×3 + squats ≥ target×3. Cardio: tenths×180 + plank sec×20 + jumps×9 ≥ target×180. Whole numbers
-              only, so nobody is ever short by a rounding error.
+              Push-ups×180 + pull-ups×720 + squats×60 + tenths of a km×180 + plank sec×20 + jumps×9 ≥ target×180. Whole numbers only, so nobody
+              is ever short by a rounding error.
             </p>
           </details>
         </RuleCard>

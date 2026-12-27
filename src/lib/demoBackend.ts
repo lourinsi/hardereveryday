@@ -35,6 +35,9 @@ const morningAfter = (day: E.ISODate) => E.closesAt(day) + HOUR / 12
 type SpecialChoice = 'SPECIAL' | 'REGULAR' | 'SKIP'
 
 interface Persona {
+  /** Every other day is cardio for them. The others do push-ups every day, like you. */
+  alternates?: boolean
+  /** Their usual mix on a day shown as strength, and as cardio. */
   keys: Record<E.DayType, E.ExerciseKey[]>
   skipRate: number
   /** What they do on Days 100 / 200 / 300. */
@@ -47,11 +50,11 @@ interface Persona {
 
 const PERSONAS: Record<string, Persona> = {
   leo: { keys: { STRENGTH: ['pushups'], CARDIO_CORE: ['distanceTenths'] }, skipRate: 0.05, special: 'SPECIAL' },
-  mark: { keys: { STRENGTH: ['pushups', 'pullups'], CARDIO_CORE: ['distanceTenths', 'plankSeconds'] }, skipRate: 0.04, special: 'SPECIAL' },
-  bea: { keys: { STRENGTH: ['pushups', 'squats'], CARDIO_CORE: ['jumps'] }, skipRate: 0.1, special: 'REGULAR', late: true },
+  mark: { alternates: true, keys: { STRENGTH: ['pushups', 'distanceTenths'], CARDIO_CORE: ['distanceTenths', 'plankSeconds'] }, skipRate: 0.04, special: 'SPECIAL' },
+  bea: { alternates: true, keys: { STRENGTH: ['pushups', 'squats'], CARDIO_CORE: ['jumps'] }, skipRate: 0.1, special: 'REGULAR', late: true },
   kiko: { keys: { STRENGTH: ['squats'], CARDIO_CORE: ['distanceTenths'] }, skipRate: 0.1, special: 'REGULAR', forgetful: true },
-  dave: { keys: { STRENGTH: ['pushups', 'squats'], CARDIO_CORE: ['distanceTenths', 'jumps'] }, skipRate: 0.2, special: 'SKIP', forgetful: true },
-  sam: { keys: { STRENGTH: ['squats'], CARDIO_CORE: ['plankSeconds', 'jumps'] }, skipRate: 0.15, special: 'REGULAR', late: true },
+  dave: { alternates: true, keys: { STRENGTH: ['pushups', 'squats'], CARDIO_CORE: ['distanceTenths', 'jumps'] }, skipRate: 0.2, special: 'SKIP', forgetful: true },
+  sam: { keys: { STRENGTH: ['squats', 'jumps'], CARDIO_CORE: ['plankSeconds', 'jumps'] }, skipRate: 0.15, special: 'REGULAR', late: true },
 }
 const SAVIOR_PREFERENCE = ['mark', 'leo', 'bea', 'sam', 'dave', 'kiko']
 
@@ -153,6 +156,7 @@ function seed(openedOn: E.ISODate): R.DemoDB {
     avatar_emoji: emoji,
     avatar_color: color,
     role,
+    day_plan: PERSONAS[id]?.alternates ? 'ALTERNATE' : 'STRENGTH',
     created_at: '2026-12-01T00:00:00.000Z',
   })
   const db: R.DemoDB = {
@@ -221,14 +225,15 @@ function drain(db: R.DemoDB, groupId: string, id: string, date: E.ISODate) {
 }
 
 function personaWorkout(db: R.DemoDB, groupId: string, id: string, date: E.ISODate, videoPosted = true, mode: E.DayMode = 'REGULAR') {
-  const mission = E.missionFor(date, mode)
+  const type = R.dayTypeOf(db, groupId, id, date)
+  const mission = E.missionFor(date, type, mode)
   const existing = R.findLog(db, groupId, id, date)
-  const carry = mode === 'REGULAR' ? (existing?.rescue_carry_units ?? 0) + R.reservedUnits(db, groupId, id, date) : 0
-  const total = mission.requiredUnits + carry
+  const carry = mode === 'REGULAR' ? (existing?.rescue_carry_units ?? 0) + R.reservedLoad(db, groupId, id, date) : 0
+  const total = E.finishNeed(mission, carry)
   // A persona's usual mix, limited to what the mission counts (Special Event: push-ups only).
   const usual = (PERSONAS[id]?.keys[mission.family] ?? []).filter((k) => mission.exercises.some((d) => d.key === k))
-  const values = E.autoFill(mission.family, usual.length ? usual : [mission.exercises[0].key], total)
-  R.logWorkout(db, id, { groupId, date, mode, values, markFinished: true, videoPosted })
+  const values = E.autoFill(mission.exercises, usual.length ? usual : [mission.exercises[0].key], total)
+  R.logWorkout(db, id, { groupId, date, type, mode, values, markFinished: true, videoPosted })
 }
 
 function restDay(db: R.DemoDB, groupId: string, id: string, date: E.ISODate) {
@@ -331,25 +336,26 @@ function finishHelp(db: R.DemoDB, date: E.ISODate, live: boolean) {
  * Days you jump over with Preview Date play out the way you planned them, so you stay in the game:
  * a scheduled rest is taken (when you can afford it), a saved plan is finished as planned (topped up
  * to a Regular 1× with the same exercises if it was short), and an untouched day is auto-cleared
- * (Regular, 1×). Load you promised to a friend that day comes on top. Each one counts its GC video as posted.
+ * (Regular, 1×, as strength or cardio: whichever the day is). Load you promised to a friend that day comes on top. Each one counts its GC video as posted.
  */
 function autopilotMe(db: R.DemoDB, groupId: string, date: E.ISODate) {
   if (E.isOut(R.playerOf(db, groupId, DEMO_ME).status)) return
   const log = R.findLog(db, groupId, DEMO_ME, date)
   if (log && log.status !== 'PENDING') return
   if (log?.skip_planned && takePlannedRest(db, groupId, DEMO_ME, date)) return
-  const carry = (log?.rescue_carry_units ?? 0) + R.reservedUnits(db, groupId, DEMO_ME, date)
+  const type = R.dayTypeOf(db, groupId, DEMO_ME, date)
+  const carry = (log?.rescue_carry_units ?? 0) + R.reservedLoad(db, groupId, DEMO_ME, date)
   if (log && R.logUnits(log) > 0 && R.logUnits(log) >= E.finishNeed(R.logMission(log), carry)) {
     const note = log.note ?? '⏩ Done as planned (time travel)'
     const values = E.sanitizeWorkout(R.logMission(log), R.logValues(log))
-    R.logWorkout(db, DEMO_ME, { groupId, date, mode: log.mode, values, markFinished: true, videoPosted: true, note })
+    R.logWorkout(db, DEMO_ME, { groupId, date, type, mode: log.mode, values, markFinished: true, videoPosted: true, note })
     return
   }
-  const mission = E.missionFor(date)
+  const mission = E.missionFor(date, type)
   const defs = mission.exercises
   const planned = log ? defs.filter((d) => R.logValues(log)[d.key] > 0).map((d) => d.key) : []
-  const values = E.autoFill(mission.family, planned.length ? planned : [defs[0].key], mission.requiredUnits + carry)
-  R.logWorkout(db, DEMO_ME, { groupId, date, mode: 'REGULAR', values, markFinished: true, videoPosted: true, note: '⏩ Auto-filled (time travel)' })
+  const values = E.autoFill(defs, planned.length ? planned : [defs[0].key], E.finishNeed(mission, carry))
+  R.logWorkout(db, DEMO_ME, { groupId, date, type, mode: 'REGULAR', values, markFinished: true, videoPosted: true, note: '⏩ Auto-filled (time travel)' })
 }
 
 /**
@@ -560,14 +566,14 @@ export class DemoBackend implements Backend {
   private carryToday(db: R.DemoDB) {
     for (const r of db.rescues) {
       if (r.request_date !== this.getToday() || r.status !== 'OPEN' || !r.accepted_at) continue
-      const mission = E.missionFor(r.request_date)
       for (const sid of [r.savior_1_id, r.savior_2_id]) {
         if (!sid || sid === DEMO_ME) continue
         const log = R.getOrCreateLog(db, r.group_id, sid, r.request_date)
-        const total = mission.requiredUnits + log.rescue_carry_units + R.reservedUnits(db, r.group_id, sid, r.request_date)
+        const mission = E.missionFor(r.request_date, log.day_type)
+        const total = E.finishNeed(mission, log.rescue_carry_units + R.reservedLoad(db, r.group_id, sid, r.request_date))
         if (R.logUnits(log) >= total) continue
-        const values = E.autoFill(mission.family, PERSONAS[sid].keys[mission.family], total)
-        R.logWorkout(db, sid, { groupId: r.group_id, date: r.request_date, mode: 'REGULAR', values, markFinished: true, videoPosted: true })
+        const values = E.autoFill(mission.exercises, PERSONAS[sid].keys[mission.family], total)
+        R.logWorkout(db, sid, { groupId: r.group_id, date: r.request_date, type: log.day_type, mode: 'REGULAR', values, markFinished: true, videoPosted: true })
       }
     }
   }
@@ -682,6 +688,17 @@ export class DemoBackend implements Backend {
       this.assertPlanDate(date)
       R.setSkipPlanned(db, groupId, DEMO_ME, date, planned)
     })
+  }
+
+  setDayType(groupId: string, date: E.ISODate, type: E.DayType) {
+    return this.mutate((db) => {
+      this.assertPlanDate(date)
+      R.setDayType(db, groupId, DEMO_ME, date, type)
+    })
+  }
+
+  setDayPlan(plan: E.DayPlan) {
+    return this.mutate((db) => R.setDayPlan(db, DEMO_ME, plan))
   }
 
   setVideoPosted(groupId: string, date: E.ISODate, posted: boolean) {

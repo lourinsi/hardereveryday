@@ -6,26 +6,32 @@ A mobile-first PWA checklist for a small friend group (3–5 people) doing a 365
 
 | | |
 |---|---|
-| Calendar | Odd day-of-year = 💪 Strength, even = 🏃 Cardio / Core. Skips never shift it. Every date is Asia/Manila time. |
+| Calendar | 💪 Push-ups every day: Jan 1 = 1, Jan 2 = 2, Jan 3 = 3. Every date is Asia/Manila time. |
+| 🔀 Your pick | Any day from today on can be switched to 🏃 Cardio / Core, or back, and it weighs the same: 10 push-ups = 1 km. The pick is per day and per group, and locks when the day is marked done. |
+| 🧩 Mix & match | All six exercises count on any day, whichever way it is shown: 10 push-ups are also done with 5 push-ups + 0.5 km. 1 point = 1 push-up = 3 squats = 0.1 km run/walk = 9 s plank = 20 jumps (skip rope or jumping jacks), and a pull-up is 4 points. A squat is shown as 0.33. |
+| 🔁 Workout plan | What your days start as, for each person: *Push-ups every day* (the default) or *Every other day* (odd day-of-year = Strength, even = Cardio; skips never shift it). Every day can still be switched. Changing the plan leaves days you switched yourself, or already logged something on, as they are. |
 | ⏰ When a day ends | At **4:00 AM** the next morning, so a workout at 1 AM still counts for the day before. Months go by the challenge day too: until Feb 1, 4:00 AM it is still Jan 31, with January's skips. Only Day 1 opens at midnight sharp, on Jan 1. |
-| Normal days | Strength = month × 10 + day push-ups. Cardio = month × 10 + (day − 1) tenths of a km (Jan = 0 … Dec = 11). |
-| Strength mix | 1 pull-up = 4 push-ups = 12 squats (push-up 1 pt, pull-up 4 pts, squat ⅓ pt — shown as 0.33; 3 squats = 1 pt). |
-| Cardio mix | 0.1 km run/walk = 9 s plank = 20 jumps (skip rope or jumping jacks). |
-| 🔒 Month-End Boss Days | The last 2 days of each month: target = the month's final day number (Jan 30 = 3.1 km, Jan 31 = 31 push-ups … Dec 30 = 36.5 km, Dec 31 = 365 push-ups). Resting costs 2 skips. |
-| ⭐ Special Event Days | Day 100 (Sat, Apr 10), Day 200 (Mon, Jul 19), Day 300 (Wed, Oct 27): do the regular cardio (split any way you like), rest for 1 skip, or do the day number in push-ups for a flat **+3 reserved skips**. The Special Event is push-ups only: it can't be split into pull-ups or squats. |
+| Normal days | One number a day: month × 10 + day (Jan = 0 … Dec = 11). That many push-ups, or that many tenths of a km (Feb 10 = 20 push-ups or 2.0 km). |
+| 🔒 Month-End Boss Day | The last day of each month: its number is the day of the year (Jan 31 = 31 push-ups or 3.1 km, Feb 28 = 59 … Dec 31 = 365 push-ups or 36.5 km). Resting costs 2 skips. |
+| ⭐ Special Event Days | Day 100 (Sat, Apr 10), Day 200 (Mon, Jul 19), Day 300 (Wed, Oct 27): do the regular workout (mix it any way you like), rest for 1 skip, or do the day number in push-ups for a flat **+3 reserved skips**. The Special Event is push-ups only: nothing else can be mixed in. |
 | Skips | On the 1st of every month: 4 ⏳ expiring + 1 🪙 reserved (stacks). Joining a group later, or coming back to one, gives you that month's right away, never those of earlier months. Expiring burn first, and the two can be mixed. A day left unfinished uses up free skips by itself when it closes (**auto-skip**), in that same order. Doing more than the target earns nothing: the only extra skips are a Special Event (+3 reserved), Help a Friend (+1 reserved) and a perfect month (+1 reserved). |
 | 🏅 Perfect month | Work out every day of a month yourself, from the 1st to the last, without using a skip: +1 reserved skip when the month ends. A rest day, a day a friend did for you, or joining the group after the 1st means no bonus that month. |
-| 🤝 Help a Friend | Do a friend's workout for them on any day, even if they still have skips: Solo or Co-op, strictly +1 reserved skip. The helper picks the friend and the day (today or later); the friend gets a notification and accepts or says no. Asking for help yourself already counts as a yes. Both can change their mind, before the day and on the day itself, until it's marked as helped: the friend can turn a yes into a no and a no into a yes (as long as the helper is still free), and the helper can step out and come back. A friend who still needs a helper on a coming day shows under *Help coming up* on Today. Helpers do their own Regular workout that day too, so no rest day and no Special Event for them. The helped friend keeps their skips. Finishing or resting on their own closes the request, and so does the end of the day (4:00 AM) if nobody tapped *Mark as helped*. |
+| 🤝 Help a Friend | Do a friend's workout for them on any day, even if they still have skips: Solo or Co-op, strictly +1 reserved skip. The helper picks the friend and the day (today or later); the friend gets a notification and accepts or says no. Asking for help yourself already counts as a yes. Both can change their mind, before the day and on the day itself, until it's marked as helped: the friend can turn a yes into a no and a no into a yes (as long as the helper is still free), and the helper can step out and come back. A friend who still needs a helper on a coming day shows under *Help coming up* on Today. Helpers do their own Regular workout that day too, so no rest day and no Special Event for them. They can carry it with any mix, whatever the friend's day is: 10 push-ups = 1 km here too. The helped friend keeps their skips. Finishing or resting on their own closes the request, and so does the end of the day (4:00 AM) if nobody tapped *Mark as helped*. |
 | ⏳ Missed a day | Only a day that free skips can't pay for is missed. Once a month that starts a **grace period**: 3 full days to do it late and clear it yourself, with a short note or your proof in the group chat. Days missed meanwhile are added, but the deadline stays (miss Apr 11 and it ends Apr 15, 4:00 AM). Once that month's grace is used up it is a **last chance**: only a friend can still save it, the next day. At the deadline your closest scheduled skips pay for what is left, and those days are workout days again. If they can't cover all of it they stay untouched, and you're **eliminated** (libre food 🍕). |
 | 🛟 Save a missed day | The day after a friend missed one: your own workout of today plus the one they missed, all of it or half with a second friend. Strictly +1 reserved skip, even for a Boss Day. It settles that day only. From Jan 1 on, at most 2 days a month for each person, over all their groups. |
 | 📹 Video proof | Toggle "Sent video to Group Chat!" for workouts, skips and helped days alike, however late. A missing video never puts anyone out: the day says *No video* and the 🔔 keeps reminding you. The **verified streak** counts the days in a row that have theirs. |
 | 💪 Back in | Whoever is out can go on logging for fun. Only the group's owner can bring them back: with the skips they had left, that month's grace counted as used, and a **Revived** badge for good that keeps them apart from the **Undefeated**. |
 
-Year totals at 1×: 14,337 push-ups over 183 strength days and 1,408.9 km over 182 cardio days (14,937 push-ups and 1,385.6 km if all three Special Events are done as push-ups).
+Year totals at 1×:
+
+| Workout plan | Regular days | With all three Special Events |
+|---|---|---|
+| Push-ups every day | 27,246 push-ups | 27,610 push-ups |
+| Every other day | 13,725 push-ups over 183 days and 1,352.1 km over 182 days | 14,325 push-ups and 1,328.5 km |
 
 ## Friend groups
 
-- **Each group is its own game**: its own workouts, skips (expiring, reserved and scheduled), helping, eliminations and calendar. A skip scheduled in one group never shows up in another.
+- **Each group is its own game**: its own workouts, skips (expiring, reserved and scheduled), helping, eliminations and calendar. A skip scheduled in one group never shows up in another, and neither does a day switched to cardio. The workout plan is the same in all of them.
 - **Work out once, count it twice**: when you finish a day, "Also count this for…" (on by default) marks your other group done too. Turn it off to count it in one group only, or use "Count it here too" later that day. Skips never carry over, and each group chat needs its own video.
 - You can be in **up to 2 groups** (`MAX_GROUPS` in `src/lib/types.ts` and `he_max_groups()` in `supabase/schema.sql`; change both).
 - In no group, you play in a private **Just me** space: no video check and no eliminations. It rests while you're in a group.
@@ -76,6 +82,7 @@ The demo always opens on a preview of Feb 10, 2027 so there is something to look
 | Dave (Gym Bros) | Last chance: you can save Dave's Feb 9, today only, once your own workout is done |
 | Sam (Gym Bros) | Last chance with 2/2 rescues used, so friends can't save Feb 9: at the cutoff a scheduled skip pays for it |
 
+- **Switch a day:** open it (Today, or any coming day in the Calendar) and tap *💪 Strength* or *🏃 Cardio* at the top of the mission card. To do a bit of both, tap *Mix in cardio* (or *Mix in strength*) under the day's own exercises. *Plan* above your calendar, or *Workout plan* in the Rules tab, changes what your days start as. You, Leo, Kiko and Sam have push-ups every day; Mark, Bea and Dave are on every other day.
 - **Help a friend:** tap *Help a friend* on Today or Friends, then pick who, which day, and Solo or Co-op. The 🤖 buttons on your offer let the sample friend accept it or say no. On the day itself, log the load on Today, then *Mark as helped*. To have someone to help today, use the violet demo box on the Friends tab: it undoes any sample friend's day and has them ask for help.
 - **Get helped:** Mark's offer for Feb 13 is waiting in the 🔔. Say yes or no, then change your mind there or on Today. Or tap *Ask for help* on the Today tab (it works for later days too); sample friends can answer.
 - **Jump to another day:** tap the date bar (on Today or on a day's page) for a popup of that person's calendar, with each day's workout and their skips. Tap a day to go to it.
@@ -84,22 +91,21 @@ The demo always opens on a preview of Feb 10, 2027 so there is something to look
 
 ### Testing the rules in Demo Mode
 
-Tap **Preview date** (top right) to make the app act as any 2027 date. The presets:
+Tap **Preview date** (top right) to make the app act as any 2027 date. The presets, on the default plan:
 
 | Preset | What to check |
 |---|---|
 | Jan 1 · Day 1 | 1 push-up (or 1 pull-up, or 3 squats) |
-| Jan 2 · Day 2 | 0.1 km = 0:09 plank = 20 jumps. Tick all three boxes and the split still adds up to 100% |
-| Jan 30 / Jan 31 · Jan Boss 🔒 | 3.1 km, then 31 push-ups (Push-ups + Pull-ups splits into 19 + 3). Resting costs 2 skips |
-| Feb 1 · New month 🏅 | Day 32 is cardio (1.0 km). If you used no skips in January, your ledger shows +1 for the perfect month |
-| Feb 2 · Parity flip | Day 33 is strength (12 push-ups) |
-| Apr 10 · Day 100 ⭐ | Mode switch at the top of the mission card: Regular Cardio (3.9 km) or 100 push-ups for +3 reserved skips |
-| Jul 19 · Day 200 ⭐ / Oct 27 · Day 300 ⭐ | 7.8 km or 200 push-ups; 11.6 km or 300 push-ups |
-| Dec 30 / Dec 31 · Final Boss 🔒 | 36.5 km (54:45 plank, 7,300 jumps), then 365 push-ups (92 pull-ups, 1,095 squats) |
+| Jan 2 · Day 2 | 2 push-ups. Switch it to cardio: 0.2 km = 0:18 plank = 40 jumps. Tick all three boxes and the split still adds up to 100% |
+| Jan 31 · Jan Boss 🔒 | 31 push-ups or 3.1 km. Push-ups + Pull-ups splits into 19 + 3, Push-ups + Run into 15 + 1.6 km. Resting costs 2 skips; Jan 30 is a normal day |
+| Feb 1 · New month 🏅 | Day 32 is 11 push-ups or 1.1 km. If you used no skips in January, your ledger shows +1 for the perfect month |
+| Apr 10 · Day 100 ⭐ | Three choices at the top of the mission card: Strength (40 push-ups), Cardio (4.0 km), or 100 push-ups for +3 reserved skips |
+| Jul 19 · Day 200 ⭐ / Oct 27 · Day 300 ⭐ | 79 push-ups, 7.9 km or 200 push-ups; 117 push-ups, 11.7 km or 300 push-ups |
+| Dec 31 · Final Boss 🔒 | 365 push-ups (92 pull-ups, 1,095 squats) or 36.5 km (54:45 plank, 7,300 jumps) |
 
 - Dates you jump over with a preset are played for you, the way you planned them. To see a day close the way *you* left it, use the clock instead: at **9:00 PM** the evening reminders start in the 🔔, **2:00 AM** is still the same challenge day, and at **4:05 AM** it has just closed. Finished if you saved enough, otherwise an auto-skip, otherwise missed.
 - To miss a day: *Drain my free skips*, leave the day open and go to 4:05 AM. Rest days you scheduled keep their skips, so going on to the cutoff shows one being pulled. In a grace period, try to clear the day with an empty note: it is refused.
-- In Calendar, tap any day to open it full page (the same layout as Today; a friend's day opens read-only). Plan future workouts by saving progress, or schedule a skip for an upcoming day. A scheduled skip sets aside that month's expiring skips first, then reserved ones: the badges drop right away, the wallet is charged when the day closes, and unticking it gives them back. With no skips left for a day, *Schedule skip* is disabled. Each calendar day shows its target (`10` push-ups, `1km`) or *Skip*. The URL follows along (`#calendar?date=2027-01-13&friend=you&group=barkada`), so Back returns to the month, friend and group you were on.
+- In Calendar, tap any day to open it full page (the same layout as Today; a friend's day opens read-only). Switch an upcoming day to cardio or strength, plan it by saving progress, or schedule a skip for an upcoming day. A scheduled skip sets aside that month's expiring skips first, then reserved ones: the badges drop right away, the wallet is charged when the day closes, and unticking it gives them back. With no skips left for a day, *Schedule skip* is disabled. Each calendar day shows its target (`10` push-ups, `1km`) or *Skip*. The URL follows along (`#calendar?date=2027-01-13&friend=you&group=barkada`), so Back returns to the month, friend and group you were on.
 - The Preview sheet has **Demo test controls**: the three clock buttons, *<Friend> needs help* (undoes that friend's day, gives back any skip it used and asks for help in the group on screen), *Drain my free skips* and *Reset Demo Data*.
 - The group you're viewing is a dropdown at the top of Today, Calendar and Friends.
 - Reserved skips sit in the header on every tab, next to *Scheduled*, which lists your scheduled rest days, what each will use, and any you're short for; expiring skips sit with their month (the Calendar's month card, the date bar, each member row).
@@ -120,7 +126,7 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
    As an alternative, the Connect Supabase steps (on the sign-in screen while no project is connected) can save them on one device only.
 6. Sign in, open **Friends → Create a Group** and share the invite link. Everyone signs up once, and the **first** account becomes admin. When they are all in, turn off "Allow new users to sign up" (while it is off, invite links only work for people who already have an account).
 
-**Upgrading an existing database:** re-run `schema.sql` right before deploying the new build; the two only work together, and people with the old page open need to refresh. Days that are already closed stay the way they were. If your database is from when workouts and skips were shared by all of a person's groups, re-running moves them into the group that person joined first (or "Just me" if they have none), and their other group starts fresh. Nobody is removed from a group, even if they're in more than 2. Requests for help that are open at that moment count as accepted.
+**Upgrading an existing database:** re-run `schema.sql` right before deploying the new build; the two only work together, and people with the old page open need to refresh. Days that are already closed stay the way they were. If your database is from when workouts and skips were shared by all of a person's groups, re-running moves them into the group that person joined first (or "Just me" if they have none), and their other group starts fresh. Nobody is removed from a group, even if they're in more than 2. Requests for help that are open at that moment count as accepted. If your database is from when odd days were strength and even days cardio for everyone, re-running puts everyone on push-ups every day: open days with nothing logged on them become push-ups, days with a workout on them stay what they were, and cardio on a normal day is 0.1 km more than before, so that 10 push-ups = 1 km on every date. Whoever liked it the old way picks *Every other day*. If it had 2 Boss Days a month, the second-to-last day of every month becomes a normal one, and open help on it shrinks along.
 
 **Staying small on the free tier:** the app downloads logs one month at a time, keeps them while it's open, and then only asks for rows that changed.
 
@@ -173,7 +179,7 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 
 | Path | What it is |
 |---|---|
-| `src/lib/harderEveryday.ts` | Pure 2027 rule engine and 3-checkbox auto-balancer (no React or Supabase) |
+| `src/lib/harderEveryday.ts` | Pure 2027 rule engine and checkbox auto-balancer (no React or Supabase) |
 | `src/lib/ruleSelfTest.ts`, `scripts/check-rules.ts` | Rule self-test: spec anchors, year totals, scoring, skips, Manila clock, every balancer split |
 | `src/lib/demoBackend.ts`, `src/lib/demoRules.ts` | Local Demo Mode, mirroring the SQL functions |
 | `src/lib/supabaseBackend.ts`, `src/lib/supabase.ts` | Live mode: RPC calls, realtime, connection config |

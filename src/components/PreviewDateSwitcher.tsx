@@ -1,23 +1,24 @@
 import { BellRing, FlaskConical, Moon, RotateCcw, Sunrise } from 'lucide-react'
 import * as E from '../lib/harderEveryday'
 import { cx } from '../lib/cx'
+import { dayTypeIn } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { DemoSosButtons } from './DemoSosButtons'
 import { ChunkyButton, Notice } from './ui'
 
-function presetTone(iso: E.ISODate, active: boolean) {
+function presetTone(iso: E.ISODate, type: E.DayType, active: boolean) {
   if (active) return 'border-violet-400 bg-violet-100 text-violet-900'
   const info = E.getDayInfo(iso)
   if (info.isSpecialEvent) return 'border-violet-200 bg-violet-50 text-ink'
   if (info.isBoss) return 'border-amber-pop/60 bg-amber-wash text-ink'
-  return info.dayType === 'STRENGTH' ? 'border-sky-pop/40 bg-white text-ink' : 'border-mint-pop/50 bg-white text-ink'
+  return type === 'STRENGTH' ? 'border-sky-pop/40 bg-white text-ink' : 'border-mint-pop/50 bg-white text-ink'
 }
 
 const CLOCK = new Intl.DateTimeFormat('en-US', { timeZone: E.TIMEZONE, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 /** Dev "time machine": jump the whole app to any 2027 date to test every rule today. */
 export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
-  const { previewDate, setPreviewDate, realToday, today, nowMs, demo, run, notify, snapshot, activeGroup } = useApp()
+  const { previewDate, setPreviewDate, realToday, today, nowMs, demo, run, notify, snapshot, me, activeGroup } = useApp()
   const jump = (d: E.ISODate | null) => {
     if (d && demo && d < demo.getToday()) {
       notify('Jumped back in time — later demo days keep their data. Use “Reset Demo Data” for a clean timeline.', 'info')
@@ -41,6 +42,7 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {E.PREVIEW_PRESETS.map((p) => {
           const info = E.getDayInfo(p.date)
+          const type = dayTypeIn(snapshot, me.id, p.date)
           const active = previewDate === p.date
           return (
             <button
@@ -48,7 +50,7 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
               type="button"
               onClick={() => jump(p.date)}
               aria-pressed={active}
-              className={cx('btn-press rounded-2xl border-2 px-2.5 py-2 text-left shadow-[0_3px_0_0_var(--color-line)]', presetTone(p.date, active))}
+              className={cx('btn-press rounded-2xl border-2 px-2.5 py-2 text-left shadow-[0_3px_0_0_var(--color-line)]', presetTone(p.date, type, active))}
             >
               <span className="flex items-baseline justify-between gap-1">
                 <span className="font-display text-[15px] font-semibold whitespace-nowrap">
@@ -58,7 +60,7 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
               </span>
               <span className="block text-[11px] font-extrabold tracking-wide text-ink-soft uppercase">{p.tag}</span>
               <span className="block text-xs font-bold">
-                {info.dayType === 'STRENGTH' ? '💪' : '🏃'} {E.previewHint(p.date)}
+                {type === 'STRENGTH' ? '💪' : '🏃'} {E.previewHint(p.date, type)}
               </span>
             </button>
           )

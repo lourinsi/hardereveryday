@@ -8,6 +8,7 @@ import * as E from './harderEveryday.ts'
 interface Anchor {
   date: E.ISODate
   doy: number
+  /** What the day is on the every-other-day plan. Any day can be done as the other one. */
   type: E.DayType
   boss?: boolean
   pushups?: number
@@ -20,30 +21,32 @@ interface Anchor {
 
 const ANCHORS: Anchor[] = [
   { date: '2027-01-01', doy: 1, type: 'STRENGTH', pushups: 1 },
-  { date: '2027-01-02', doy: 2, type: 'CARDIO_CORE', tenths: 1, plank: '0:09', jumps: 20 },
+  { date: '2027-01-02', doy: 2, type: 'CARDIO_CORE', tenths: 2, plank: '0:18', jumps: 40 },
   { date: '2027-01-03', doy: 3, type: 'STRENGTH', pushups: 3 },
-  { date: '2027-01-04', doy: 4, type: 'CARDIO_CORE', tenths: 3, plank: '0:27', jumps: 60 },
-  { date: '2027-01-28', doy: 28, type: 'CARDIO_CORE', tenths: 27 },
+  { date: '2027-01-04', doy: 4, type: 'CARDIO_CORE', tenths: 4, plank: '0:36', jumps: 80 },
+  { date: '2027-01-28', doy: 28, type: 'CARDIO_CORE', tenths: 28 },
   { date: '2027-01-29', doy: 29, type: 'STRENGTH', pushups: 29 },
-  { date: '2027-01-30', doy: 30, type: 'CARDIO_CORE', boss: true, tenths: 31, plank: '4:39', jumps: 620 },
+  { date: '2027-01-30', doy: 30, type: 'CARDIO_CORE', tenths: 30, plank: '4:30', jumps: 600 },
   { date: '2027-01-31', doy: 31, type: 'STRENGTH', boss: true, pushups: 31 },
-  { date: '2027-02-01', doy: 32, type: 'CARDIO_CORE', tenths: 10, plank: '1:30', jumps: 200 },
+  { date: '2027-02-01', doy: 32, type: 'CARDIO_CORE', tenths: 11, plank: '1:39', jumps: 220 },
   { date: '2027-02-02', doy: 33, type: 'STRENGTH', pushups: 12 },
-  { date: '2027-02-27', doy: 58, type: 'CARDIO_CORE', boss: true, tenths: 59 },
+  { date: '2027-02-27', doy: 58, type: 'CARDIO_CORE', tenths: 37 },
   { date: '2027-02-28', doy: 59, type: 'STRENGTH', boss: true, pushups: 59 },
-  { date: '2027-03-30', doy: 89, type: 'STRENGTH', boss: true, pushups: 90 },
-  { date: '2027-03-31', doy: 90, type: 'CARDIO_CORE', boss: true, tenths: 90 },
+  { date: '2027-03-30', doy: 89, type: 'STRENGTH', pushups: 50 },
+  { date: '2027-03-31', doy: 90, type: 'CARDIO_CORE', boss: true, tenths: 90, plank: '13:30', jumps: 1800 },
+  { date: '2027-04-29', doy: 119, type: 'STRENGTH', pushups: 59 },
+  { date: '2027-04-30', doy: 120, type: 'CARDIO_CORE', boss: true, tenths: 120 },
   { date: '2027-05-01', doy: 121, type: 'STRENGTH', pushups: 41 },
-  { date: '2027-12-28', doy: 362, type: 'CARDIO_CORE', tenths: 137 },
+  { date: '2027-12-28', doy: 362, type: 'CARDIO_CORE', tenths: 138 },
   { date: '2027-12-29', doy: 363, type: 'STRENGTH', pushups: 139 },
-  { date: '2027-12-30', doy: 364, type: 'CARDIO_CORE', boss: true, tenths: 365, plank: '54:45', jumps: 7300 },
+  { date: '2027-12-30', doy: 364, type: 'CARDIO_CORE', tenths: 140, plank: '21:00', jumps: 2800 },
   { date: '2027-12-31', doy: 365, type: 'STRENGTH', boss: true, pushups: 365, pullups: 92, squats: 1095 },
 ]
 
 const SPECIALS = [
-  { date: '2027-04-10', doy: 100, weekday: 6, tenths: 39, pushups: 100 },
-  { date: '2027-07-19', doy: 200, weekday: 1, tenths: 78, pushups: 200 },
-  { date: '2027-10-27', doy: 300, weekday: 3, tenths: 116, pushups: 300 },
+  { date: '2027-04-10', doy: 100, weekday: 6, regular: 40, pushups: 100 },
+  { date: '2027-07-19', doy: 200, weekday: 1, regular: 79, pushups: 200 },
+  { date: '2027-10-27', doy: 300, weekday: 3, regular: 117, pushups: 300 },
 ]
 
 function subsets<T>(items: readonly T[]): T[][] {
@@ -74,10 +77,11 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   // --- Spec anchors ---------------------------------------------------------
   for (const a of ANCHORS) {
     const info = E.getDayInfo(a.date)
-    const m = E.missionFor(a.date)
+    const m = E.missionFor(a.date, a.type)
     const tag = `${a.date} (D${a.doy})`
     eq(`${tag} day-of-year`, info.dayOfYear, a.doy)
-    eq(`${tag} type`, info.dayType, a.type)
+    eq(`${tag} every other day`, E.planDayType('ALTERNATE', a.date), a.type)
+    eq(`${tag} number`, info.target, a.pushups ?? a.tenths)
     eq(`${tag} boss`, info.isBoss, !!a.boss)
     eq(`${tag} skip cost`, info.skipCost, a.boss ? E.BOSS_SKIP_COST : 1)
     if (a.pushups !== undefined) {
@@ -94,89 +98,136 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
     if (a.squats !== undefined) eq(`${tag} pure squats`, E.singleExerciseTarget(m, 'squats'), a.squats)
   }
 
-  // --- True DOY parity, every day --------------------------------------------
+  // --- Plans, and one number for both ways to do a day ------------------------
+  eq('by default Jan 1, 2, 3 = 1, 2, 3 push-ups',
+    ['2027-01-01', '2027-01-02', '2027-01-03'].map((d) => E.missionHeadline(E.missionFor(d, E.planDayType('STRENGTH', d)))).join(' '),
+    '1 PUSH-UP! 2 PUSH-UPS! 3 PUSH-UPS!')
+  eq('every other day: strength, cardio, strength',
+    ['2027-01-01', '2027-01-02', '2027-01-03'].map((d) => E.missionHeadline(E.missionFor(d, E.planDayType('ALTERNATE', d)))).join(' '),
+    '1 PUSH-UP! 0.2 KM! 3 PUSH-UPS!')
   for (const iso of E.challengeDates()) {
-    const doy = E.dayOfYear(iso)
-    if (E.dayTypeOf(iso) !== (doy % 2 === 1 ? 'STRENGTH' : 'CARDIO_CORE')) failures.push(`${iso} parity`)
-    checks++
+    const strength = E.missionFor(iso, 'STRENGTH')
+    const cardio = E.missionFor(iso, 'CARDIO_CORE')
+    eq(`${iso} is strength by default`, E.planDayType('STRENGTH', iso), 'STRENGTH')
+    eq(`${iso} is strength without a plan`, E.planDayType(undefined, iso), 'STRENGTH')
+    eq(`${iso} parity`, E.planDayType('ALTERNATE', iso), E.dayOfYear(iso) % 2 === 1 ? 'STRENGTH' : 'CARDIO_CORE')
+    // 10 push-ups = 1 km: n push-ups or n tenths of a km.
+    eq(`${iso} is the same number both ways`, E.singleExerciseTarget(strength, 'pushups'), E.singleExerciseTarget(cardio, 'distanceTenths'))
+    eq(`${iso} weighs the same both ways`, strength.requiredUnits, cardio.requiredUnits)
+    eq(`${iso} load is one day`, E.loadUnits(E.loadFor(iso)), strength.requiredUnits)
+    // Strength and cardio in one workout: half the push-ups, and the rest as a run.
+    const half = Math.floor(strength.target / 2)
+    for (const m of [strength, cardio]) {
+      ok(`${iso} ${m.family}: a mix clears`, E.evaluateWorkout(m, w({ pushups: half, distanceTenths: m.target - half })).cleared)
+      ok(`${iso} ${m.family}: a mix 0.1 km short doesn't`, !E.evaluateWorkout(m, w({ pushups: half, distanceTenths: m.target - half - 1 })).cleared)
+    }
   }
+
+  eq('one Boss Day a month', E.challengeDates().filter(E.isBossDay).map((d) => d.slice(5)).join(' '), '01-31 02-28 03-31 04-30 05-31 06-30 07-31 08-31 09-30 10-31 11-30 12-31')
 
   // --- Special Event days ---------------------------------------------------
   eq('exactly 3 Special Event days', E.challengeDates().filter(E.isSpecialEventDay).length, 3)
   for (const s of SPECIALS) {
     const info = E.getDayInfo(s.date)
-    const regular = E.missionFor(s.date)
-    const special = E.missionFor(s.date, 'SPECIAL_EVENT')
+    const regular = E.missionFor(s.date, 'CARDIO_CORE')
+    const special = E.missionFor(s.date, 'CARDIO_CORE', 'SPECIAL_EVENT')
     const tag = `${s.date} (Day ${s.doy})`
     eq(`${tag} day-of-year`, info.dayOfYear, s.doy)
     eq(`${tag} weekday`, info.weekday, s.weekday)
-    eq(`${tag} is cardio by parity`, info.dayType, 'CARDIO_CORE')
+    eq(`${tag} is cardio every other day`, E.planDayType('ALTERNATE', s.date), 'CARDIO_CORE')
     eq(`${tag} not a boss day`, info.isBoss, false)
     eq(`${tag} skip cost`, info.skipCost, 1)
-    eq(`${tag} regular tenths`, regular.target, s.tenths)
+    eq(`${tag} regular tenths`, regular.target, s.regular)
+    eq(`${tag} regular push-ups`, E.missionFor(s.date, 'STRENGTH').target, s.regular)
     eq(`${tag} regular bonus`, regular.clearBonus, 0)
     eq(`${tag} special family`, special.family, 'STRENGTH')
     eq(`${tag} special push-ups`, special.target, s.pushups)
     eq(`${tag} special bonus`, special.clearBonus, 3)
-    // The Special Event can't be split: push-ups only. The Regular cardio still mixes freely.
+    // The Special Event can't be split: push-ups only. The Regular workout still mixes freely.
     eq(`${tag} special is push-ups only`, special.exercises.map((d) => d.key).join(), 'pushups')
     eq(`${tag} special equivalents`, E.missionEquivalents(special).join(' / '), `${s.pushups} push-ups`)
     ok(`${tag} ${s.pushups} push-ups clear the special`, E.evaluateWorkout(special, w({ pushups: s.pushups })).cleared)
     ok(`${tag} pull-ups don't count`, !E.evaluateWorkout(special, w({ pullups: s.pushups })).cleared)
     ok(`${tag} squats don't top up`, !E.evaluateWorkout(special, w({ pushups: s.pushups - 1, squats: 99 })).cleared)
-    eq(`${tag} sanitize drops the split`, JSON.stringify(E.sanitizeWorkout(special, w({ pushups: 60, pullups: 10, squats: 5 }))), JSON.stringify(w({ pushups: 60 })))
-    eq(`${tag} regular cardio still mixes`, regular.exercises.length, 3)
-    ok(`${tag} regular cardio split clears`, E.evaluateWorkout(regular, E.autoFill(regular.family, ['distanceTenths', 'plankSeconds', 'jumps'], regular.requiredUnits)).cleared)
+    ok(`${tag} neither does a run`, !E.evaluateWorkout(special, w({ pushups: s.pushups - 1, distanceTenths: 99 })).cleared)
+    eq(`${tag} sanitize drops the split`, JSON.stringify(E.sanitizeWorkout(special, w({ pushups: 60, pullups: 10, squats: 5, jumps: 20 }))), JSON.stringify(w({ pushups: 60 })))
+    eq(`${tag} regular still mixes all six`, regular.exercises.length, 6)
+    ok(`${tag} regular cardio split clears`, E.evaluateWorkout(regular, E.autoFill(regular.exercises, ['distanceTenths', 'plankSeconds', 'jumps'], regular.requiredUnits)).cleared)
   }
   let threw = false
   try {
-    E.missionFor('2027-04-11', 'SPECIAL_EVENT')
+    E.missionFor('2027-04-11', 'STRENGTH', 'SPECIAL_EVENT')
   } catch {
     threw = true
   }
   ok('Special Event is refused outside Days 100/200/300', threw)
 
   // --- Year totals ------------------------------------------------------------
-  const { regular, withSpecials } = E.yearTotals()
-  eq('regular push-ups', regular.pushups, 14_337)
+  const daily = E.yearTotals('STRENGTH')
+  eq('push-ups every day', daily.regular.pushups, 27_246)
+  eq('push-ups every day: strength days', daily.regular.strengthDays, 365)
+  eq('push-ups every day: no cardio', daily.regular.cardioDays + daily.regular.cardioTenths, 0)
+  eq('push-ups every day, all specials', daily.withSpecials.pushups, 27_610)
+  const { regular, withSpecials } = E.yearTotals('ALTERNATE')
+  eq('regular push-ups', regular.pushups, 13_725)
   eq('regular strength days', regular.strengthDays, 183)
-  eq('regular cardio km (tenths)', regular.cardioTenths, 14_089)
+  eq('regular cardio km (tenths)', regular.cardioTenths, 13_521)
   eq('regular cardio days', regular.cardioDays, 182)
-  eq('all-specials push-ups', withSpecials.pushups, 14_937)
+  eq('all-specials push-ups', withSpecials.pushups, 14_325)
   eq('all-specials strength days', withSpecials.strengthDays, 186)
-  eq('all-specials cardio km (tenths)', withSpecials.cardioTenths, 13_856)
+  eq('all-specials cardio km (tenths)', withSpecials.cardioTenths, 13_285)
   eq('all-specials cardio days', withSpecials.cardioDays, 179)
 
   // --- Integer scoring --------------------------------------------------------
-  eq('strength formula (thirds of a point)', E.strengthUnits(w({ pullups: 1, pushups: 1, squats: 1 })), 16)
-  eq('cardio formula', E.cardioPoints(w({ distanceTenths: 1, plankSeconds: 1, jumps: 1 })), 209)
+  eq('one of each exercise', E.workoutUnits(w({ pullups: 1, pushups: 1, squats: 1, distanceTenths: 1, plankSeconds: 1, jumps: 1 })), 720 + 180 + 60 + 180 + 20 + 9)
   eq('1 pull-up = 4 push-ups = 12 squats',
-    [E.strengthUnits(w({ pullups: 1 })), E.strengthUnits(w({ pushups: 4 })), E.strengthUnits(w({ squats: 12 }))].join(),
-    '12,12,12')
-  eq('3 squats = 1 push-up', E.strengthUnits(w({ squats: 3 })), E.strengthUnits(w({ pushups: 1 })))
-  eq('points display rounds to 2 decimals', [1, 2, 3, 46, 47, 0].map(E.formatPoints).join(), '0.33,0.67,1,15.33,15.67,0')
-  eq('strength units text', E.formatUnits('STRENGTH', 4), '1.33 pts')
-  eq('0.1 km = 9 s plank = 20 jumps',
-    [E.cardioPoints(w({ distanceTenths: 1 })), E.cardioPoints(w({ plankSeconds: 9 })), E.cardioPoints(w({ jumps: 20 }))].join(),
-    '180,180,180')
-  const d1 = E.missionFor('2027-01-01')
+    [E.workoutUnits(w({ pullups: 1 })), E.workoutUnits(w({ pushups: 4 })), E.workoutUnits(w({ squats: 12 }))].join(),
+    '720,720,720')
+  eq('10 push-ups = 1 km', E.workoutUnits(w({ pushups: 10 })), E.workoutUnits(w({ distanceTenths: 10 })))
+  eq('points display rounds to 2 decimals', [60, 120, 180, 2760, 2820, 0].map(E.formatPoints).join(), '0.33,0.67,1,15.33,15.67,0')
+  eq('units text', [E.formatUnits('STRENGTH', 240), E.formatUnits('CARDIO_CORE', 1800), E.formatUnits('CARDIO_CORE', 450)].join(), '1.33 pts,1.0 km,0.25 km')
+  eq('1 push-up = 3 squats = 0.1 km = 9 s plank = 20 jumps',
+    [w({ pushups: 1 }), w({ squats: 3 }), w({ distanceTenths: 1 }), w({ plankSeconds: 9 }), w({ jumps: 20 })].map((v) => E.workoutUnits(v)).join(),
+    '180,180,180,180,180')
+  const d1 = E.missionFor('2027-01-01', 'STRENGTH')
   ok('D1: 1 push-up clears', E.evaluateWorkout(d1, w({ pushups: 1 })).cleared)
   ok('D1: 2 squats do not clear', !E.evaluateWorkout(d1, w({ squats: 2 })).cleared)
   ok('D1: 3 squats clear', E.evaluateWorkout(d1, w({ squats: 3 })).cleared)
-  eq('D1 equivalents', E.missionEquivalents(d1).join(), '1 push-up,1 pull-up,3 squats')
-  eq('D31 squats = 3 × push-ups', E.singleExerciseTarget(E.missionFor('2027-01-31'), 'squats'), 93)
-  const d2 = E.missionFor('2027-01-02')
-  ok('D2: 9 s plank clears', E.evaluateWorkout(d2, w({ plankSeconds: 9 })).cleared)
-  ok('D2: 8 s plank does not clear', !E.evaluateWorkout(d2, w({ plankSeconds: 8 })).cleared)
-  ok('D2: 20 jumps clear', E.evaluateWorkout(d2, w({ jumps: 20 })).cleared)
-  ok('D2: 19 jumps do not clear', !E.evaluateWorkout(d2, w({ jumps: 19 })).cleared)
-  const may1 = E.missionFor('2027-05-01')
+  eq('D1 equivalents', E.missionEquivalents(d1).join(), '1 push-up,1 pull-up,3 squats,0.1 km run/walk,0:09 plank,20 jumps')
+  eq('D31 squats = 3 × push-ups', E.singleExerciseTarget(E.missionFor('2027-01-31', 'STRENGTH'), 'squats'), 93)
+  const d2 = E.missionFor('2027-01-02', 'CARDIO_CORE')
+  ok('D2: 18 s plank clears', E.evaluateWorkout(d2, w({ plankSeconds: 18 })).cleared)
+  ok('D2: 17 s plank does not clear', !E.evaluateWorkout(d2, w({ plankSeconds: 17 })).cleared)
+  ok('D2: 40 jumps clear', E.evaluateWorkout(d2, w({ jumps: 40 })).cleared)
+  ok('D2: 39 jumps do not clear', !E.evaluateWorkout(d2, w({ jumps: 39 })).cleared)
+  ok('D2 as cardio: 2 push-ups clear', E.evaluateWorkout(d2, w({ pushups: 2 })).cleared)
+  ok('D2 as cardio: 1 push-up + 0.1 km clear', E.evaluateWorkout(d2, w({ pushups: 1, distanceTenths: 1 })).cleared)
+  ok('D2 as cardio: 1 push-up + 19 jumps do not', !E.evaluateWorkout(d2, w({ pushups: 1, jumps: 19 })).cleared)
+  const d10 = E.missionFor('2027-01-10', 'STRENGTH')
+  const split = E.autoFill(d10.exercises, ['pushups', 'distanceTenths'], d10.requiredUnits)
+  eq('D10 split over push-ups and a run', E.summarizeWorkout('STRENGTH', split), '5 push-ups + 0.5 km')
+  eq('the same on a day shown as cardio', E.summarizeWorkout('CARDIO_CORE', split), '0.5 km + 5 push-ups')
+  eq('8 of them push-ups: the run makes up the rest', E.summarizeWorkout('STRENGTH', E.rebalance(d10.exercises, split, ['pushups', 'distanceTenths'], 'pushups', 8, d10.requiredUnits)), '8 push-ups + 0.2 km')
+  eq('without the run it is all push-ups', E.summarizeWorkout('STRENGTH', E.redistribute(d10.exercises, split, ['pushups'], d10.requiredUnits)), '10 push-ups')
+  eq('D31 alternatives', E.alternativesText(E.missionFor('2027-01-31', 'STRENGTH')), '8 pull-ups · 93 squats · 3.1 km run/walk · 4:39 plank · 620 jumps, or any mix')
+  eq('D30 alternatives as cardio', E.alternativesText(E.missionFor('2027-01-30', 'CARDIO_CORE')), '4:30 plank · 600 jumps · 30 push-ups · 8 pull-ups · 90 squats, or any mix')
+  const may1 = E.missionFor('2027-05-01', 'STRENGTH')
   ok('May 1: 41 push-ups clear', E.evaluateWorkout(may1, w({ pushups: 41 })).cleared)
   // No 2× farming: finishing always needs exactly 1× (plus any friend you carry), and only
   // Special Events (+3) and rescues (+1) earn skips.
   eq('finishing needs exactly 1×', E.finishNeed(may1, 0), may1.requiredUnits)
-  eq('a carried friend adds their load', E.finishNeed(may1, 82), may1.requiredUnits + 82)
-  eq('no Regular day pays a clear bonus', E.challengeDates().filter((d) => E.missionFor(d).clearBonus !== 0).length, 0)
+  eq('a carried friend adds their load', E.finishNeed(may1, E.loadFor('2027-05-01')), may1.requiredUnits * 2)
+  // A load weighs the same on a run: 41 push-ups of a friend are 4.1 km for whoever does cardio that day.
+  const may1Run = E.missionFor('2027-05-01', 'CARDIO_CORE')
+  eq('a push-up day carried on a run', E.finishNeed(may1Run, E.loadFor('2027-05-01')), E.workoutUnits(w({ distanceTenths: 82 })))
+  eq('or half on a run, half as push-ups', E.finishNeed(may1Run, E.loadFor('2027-05-01')), E.workoutUnits(w({ distanceTenths: 41, pushups: 41 })))
+  eq('a load in words', [E.formatLoad('STRENGTH', E.loadFor('2027-05-01')), E.formatLoad('CARDIO_CORE', E.loadFor('2027-05-01'))].join(), '41 pts,4.1 km')
+  eq('co-op halves of 41 push-ups', E.coopShares(E.loadFor('2027-05-01')).join('+'), '62+61')
+  eq('room for a friend: none after 1×', E.carryCapacity(may1Run, may1Run.requiredUnits, 0), 0)
+  eq('room for a friend: 1× more', E.carryCapacity(may1Run, may1Run.requiredUnits * 2, 0), E.loadUnits(E.loadFor('2027-05-01')))
+  eq('room for a friend: used by another one', E.carryCapacity(may1Run, may1Run.requiredUnits * 2, E.loadFor('2027-05-01')), 0)
+  const clearBonuses = E.challengeDates().flatMap((d) => [E.missionFor(d, 'STRENGTH'), E.missionFor(d, 'CARDIO_CORE')]).filter((m) => m.clearBonus !== 0)
+  eq('no Regular day pays a clear bonus', clearBonuses.length, 0)
   eq('km rounding matches SQL round(km*10)', E.kmToTenths(3.1), 31)
 
   // --- Skip economy ------------------------------------------------------------
@@ -195,10 +246,11 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
       .join(' ')
   eq('scheduled skips burn expiring, then reserved', forecast(['2027-01-05', '2027-01-04', '2027-01-06', '2027-01-07', '2027-01-08'], 1), '1+0 1+0 1+0 1+0 0+1')
   eq('scheduled skips use their own month', forecast(['2027-01-05', '2027-02-05'], 0, 1), '1+0 1+0')
-  eq('a scheduled Boss Day mixes both', forecast(['2027-01-30'], 1, 1), '1+1')
-  eq('an unaffordable scheduled day spends nothing', forecast(['2027-01-30', '2027-01-31'], 1, 2), '2+0 short 1')
+  eq('a scheduled Boss Day mixes both', forecast(['2027-01-31'], 1, 1), '1+1')
+  eq('an unaffordable scheduled day spends nothing', forecast(['2027-01-29', '2027-01-30', '2027-01-31'], 0, 3), '1+0 1+0 short 1')
   eq('reserved skips still to come pay for later months', forecast(['2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05'], 0), '1+0 1+0 1+0 1+0 0+1')
-  ok('boss day with 1 skip total is not affordable', !E.canAffordSkip('2027-01-30', { expiringLeft: 1, banked: 0 }))
+  ok('boss day with 1 skip total is not affordable', !E.canAffordSkip('2027-01-31', { expiringLeft: 1, banked: 0 }))
+  ok('the day before costs 1', E.canAffordSkip('2027-01-30', { expiringLeft: 1, banked: 0 }))
   ok('boss day with 1 expiring + 1 reserved is affordable', E.canAffordSkip('2027-01-31', { expiringLeft: 1, banked: 1 }))
   ok('normal day with 1 skip is affordable', E.canAffordSkip('2027-01-29', { expiringLeft: 0, banked: 1 }))
   const handedOut = (...months: string[]) => months.map((m) => ({ year_month: `2027-${m}`, banked_granted: true }))
@@ -281,9 +333,9 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('same-month expiring before reserved', pay(['2027-04-11'], '2027-04-15', 1, 1, ['2027-04-20', '2027-05-02']), '04-11:E<04-20')
   eq('April skips never pay for March', pay(['2027-03-29'], '2027-04-02', 4, 0, ['2027-04-20']), 'out')
   eq('reserved ones do', pay(['2027-03-29'], '2027-04-02', 1, 1, ['2027-04-20', '2027-04-25']), '03-29:B<04-25')
-  eq('a Boss Day takes 1 expiring + 1 reserved', pay(['2027-04-29'], '2027-05-03', 1, 1), '04-29:E 04-29:B')
-  eq('a partial skip is combined with a pulled one', pay(['2027-04-29'], '2027-05-03', 0, 2, ['2027-05-20']), '04-29:B 04-29:B<05-20')
-  eq('a pulled Boss Day pays twice', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 2, 0, ['2027-04-29']), '04-11:E<04-29 04-12:E<04-29')
+  eq('a Boss Day takes 1 expiring + 1 reserved', pay(['2027-04-30'], '2027-05-04', 1, 1), '04-30:E 04-30:B')
+  eq('a partial skip is combined with a pulled one', pay(['2027-04-30'], '2027-05-04', 0, 2, ['2027-05-20']), '04-30:B 04-30:B<05-20')
+  eq('a pulled Boss Day pays twice', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 2, 0, ['2027-04-30']), '04-11:E<04-30 04-12:E<04-30')
   eq('enough for one of two: none is touched', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 1, 0, ['2027-04-20']), 'out')
   eq('a rest day the day before the cutoff keeps its skip', pay(['2027-04-11'], '2027-04-15', 1, 0, ['2027-04-14']), 'out')
   eq('one on the cutoff day goes last', pay(['2027-04-11'], '2027-04-15', 2, 0, ['2027-04-15', '2027-04-20']), '04-11:E<04-20')
@@ -302,16 +354,17 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
 
   // --- Auto-balancer: every day × every checkbox combo × 1× / 2× (a Solo rescue load) ---
   for (const iso of E.challengeDates()) {
-    const modes: E.DayMode[] = E.isSpecialEventDay(iso) ? ['REGULAR', 'SPECIAL_EVENT'] : ['REGULAR']
-    for (const mode of modes) {
-      const m = E.missionFor(iso, mode)
+    const missions = [E.missionFor(iso, 'STRENGTH'), E.missionFor(iso, 'CARDIO_CORE')]
+    if (E.isSpecialEventDay(iso)) missions.push(E.missionFor(iso, 'STRENGTH', 'SPECIAL_EVENT'))
+    for (const m of missions) {
+      const mode = `${m.mode} ${m.family}`
       const defs = m.exercises
       for (const combo of subsets(defs)) {
         const keys = combo.map((d) => d.key)
         const finest = Math.min(...combo.map((d) => d.unitValue))
         for (const mult of [1, 2]) {
           const total = m.requiredUnits * mult
-          const v = E.autoFill(m.family, keys, total)
+          const v = E.autoFill(defs, keys, total)
           const units = E.missionUnits(m, v)
           checks++
           if (units < total || units - total >= finest) {
@@ -319,13 +372,13 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
           }
           // Nudge the first checked row up one step: others rebalance, never short.
           const first = combo[0]
-          const r = E.rebalance(m.family, v, keys, first.key, v[first.key] + first.step, total)
+          const r = E.rebalance(defs, v, keys, first.key, v[first.key] + first.step, total)
           checks++
           if (E.missionUnits(m, r) < total) failures.push(`rebalance ${iso} ${mode} [${keys}] ×${mult} fell short`)
           // Uncheck the last row: the rest absorb it.
           if (keys.length > 1) {
             const rest = keys.slice(0, -1)
-            const d = E.redistribute(m.family, { ...v, [keys[keys.length - 1]]: 0 }, rest, total)
+            const d = E.redistribute(defs, { ...v, [keys[keys.length - 1]]: 0 }, rest, total)
             checks++
             if (E.missionUnits(m, d) < total || d[keys[keys.length - 1]] !== 0) {
               failures.push(`redistribute ${iso} ${mode} [${keys}] ×${mult}`)
@@ -339,7 +392,7 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   // --- Formatting -----------------------------------------------------------------
   eq('plank 54:45', E.formatPlank(3285), '54:45')
   eq('7,300 jumps', E.formatCount(7300), '7,300')
-  eq('Dec 30 headline', E.missionHeadline(E.missionFor('2027-12-30')), '36.5 KM!')
+  eq('Dec 31 headline', E.missionHeadline(E.missionFor('2027-12-31', 'CARDIO_CORE')), '36.5 KM!')
   eq('Jan 1 headline', E.missionHeadline(d1), '1 PUSH-UP!')
   eq('parse M:SS', E.parseExerciseInput('plankSeconds', '4:39'), 279)
   eq('parse km comma', E.parseExerciseInput('distanceTenths', '3,1'), 31)
