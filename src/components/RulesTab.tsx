@@ -262,7 +262,7 @@ export function RulesTab() {
         <RuleCard emoji="📹" title="Video proof" tone="bg-rose-50">
           <p>Toggle “Sent video to Group Chat!” for every day: workouts, skips and helped days alike.</p>
           <p>
-            <b>A missing video never puts you out.</b> The day says “No video” and your 🔔 reminds you until you tick it off, however late.
+            <b>A missing video never puts you out.</b> The day says “No video” and your 🔔 reminds you from 9:00 PM until you tick it off, however late.
           </p>
           <p>
             <b>Verified streak</b> 📹 = days in a row with their video. The first one without it starts the count over.

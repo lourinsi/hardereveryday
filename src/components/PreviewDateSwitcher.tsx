@@ -1,4 +1,4 @@
-import { FlaskConical, Moon, RotateCcw, Sunrise } from 'lucide-react'
+import { BellRing, FlaskConical, Moon, RotateCcw, Sunrise } from 'lucide-react'
 import * as E from '../lib/harderEveryday'
 import { cx } from '../lib/cx'
 import { useApp } from '../state/appContext'
@@ -89,6 +89,9 @@ export function PreviewDateSwitcher({ onDone }: { onDone?: () => void }) {
             It is <b>{CLOCK.format(nowMs)}</b> in the demo, and the challenge day is <b>{E.formatShortDate(today)}</b>. Days end at {E.CUTOFF}. See for yourself:
           </p>
           <div className="flex flex-wrap gap-2">
+            <ChunkyButton size="sm" tone="white" onClick={() => travel(() => demo.goToEvening())}>
+              <BellRing className="size-4" /> 9:00 PM (reminders start)
+            </ChunkyButton>
             <ChunkyButton size="sm" tone="white" onClick={() => travel(() => demo.goToLateNight())}>
               <Moon className="size-4" /> 2:00 AM (still {E.formatShortDate(today)})
             </ChunkyButton>

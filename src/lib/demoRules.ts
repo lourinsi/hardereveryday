@@ -5,7 +5,7 @@
  */
 import * as E from './harderEveryday'
 import { newInviteCode, normalizeInviteCode } from './invite'
-import { heldSkips as heldFor, isInvolved, newLog, newPlayer, plannedRests } from './selectors'
+import { hasFullLoad, heldSkips as heldFor, isInvolved, newLog, newPlayer, plannedRests, workedOut } from './selectors'
 import {
   BackendError,
   type ActionResult,
@@ -126,10 +126,6 @@ export function logValues(log: DailyLog): E.WorkoutValues {
 
 export const logMission = (log: DailyLog) => E.missionForValues(log.log_date, log.mode, logValues(log))
 export const logUnits = (log: DailyLog) => E.missionUnits(logMission(log), logValues(log))
-/** he_load_done — the whole workout, plus any friend's load they promised. */
-const loadDone = (log: DailyLog) => logUnits(log) >= E.finishNeed(logMission(log), log.rescue_carry_units)
-/** he_worked_out — on the day itself: finished, or enough saved to count as finished once the day closes. */
-const workedOut = (log: DailyLog) => (log.status === 'PENDING' ? !log.skip_planned && loadDone(log) : E.isDoneOnTime(log))
 
 const sameGame = (p: { group_id: string; user_id: string }) => (x: { group_id: string; user_id: string }) =>
   x.group_id === p.group_id && x.user_id === p.user_id
@@ -548,6 +544,8 @@ export function leaveGroup(db: DemoDB, callerId: string, groupId: string) {
   if (!inGroup(db, groupId, callerId) || isPersonal(db, groupId)) throw new BackendError('You are not in this group')
   removeMembership(db, groupId, callerId)
   const left = db.groupMembers.filter((m) => m.group_id === groupId)
+  const detail = { name: accountOf(db, callerId).display_name }
+  notify(db, 'MEMBER_LEFT', groupId, callerId, memberIds(db, groupId), null, null, detail)
   if (left.length === 0) {
     keepWorkouts(db, groupId)
     const elsewhere = (x: { group_id: string }) => x.group_id !== groupId
@@ -559,7 +557,9 @@ export function leaveGroup(db: DemoDB, callerId: string, groupId: string) {
     db.transactions = db.transactions.filter(elsewhere)
     db.notifications = db.notifications.filter(elsewhere)
   } else if (!left.some((m) => m.role === 'owner')) {
-    left.reduce((a, b) => (b.joined_at < a.joined_at ? b : a)).role = 'owner'
+    const owner = left.reduce((a, b) => (b.joined_at < a.joined_at ? b : a))
+    owner.role = 'owner'
+    notify(db, 'NEW_OWNER', groupId, callerId, [owner.user_id], null, null, detail)
   }
 }
 
@@ -581,6 +581,7 @@ export function removeGroupMember(db: DemoDB, callerId: string, groupId: string,
   if (userId === callerId) throw new BackendError('Use Leave group to remove yourself')
   if (!inGroup(db, groupId, userId)) throw new BackendError('That person is not in this group')
   removeMembership(db, groupId, userId)
+  notify(db, 'MEMBER_LEFT', groupId, userId, memberIds(db, groupId, callerId), null, null, { name: accountOf(db, userId).display_name })
 }
 
 /** he_require_rescue_mates — savior and target must both be in the rescue's group. */
@@ -1085,7 +1086,7 @@ function closeUnfinished(db: DemoDB, p: GroupPlayer, log: DailyLog) {
     log.updated_at = nowIso(db)
   } else if (log.skip_planned && E.canAffordSkip(day, walletState(db, g, u, day))) {
     spendSkip(db, p, day, 'skip')
-  } else if (loadDone(log)) {
+  } else if (hasFullLoad(log)) {
     finishLog(db, log, logMission(log)) // a rest day they can't afford, but the whole workout was saved
   } else if (freeSkips(db, p, day) >= E.skipCostOf(day)) {
     const plan = spendSkip(db, p, day, 'auto_skip')
@@ -1114,7 +1115,11 @@ export function catchUp(db: DemoDB) {
     .map((p) => ({ p, from: E.minDate(E.addDays(p.settled_through, 2), today) }))
   if (due.length === 0) return
   // Help is for the day itself, or for a missed day until the end of the next one.
-  for (const r of db.rescues) if (r.status === 'OPEN' && r.request_date < E.addDays(today, r.late ? -1 : 0)) r.status = 'CANCELLED'
+  for (const r of db.rescues) {
+    if (r.status !== 'OPEN' || r.request_date >= E.addDays(today, r.late ? -1 : 0)) continue
+    r.status = 'CANCELLED'
+    notify(db, 'HELP_EXPIRED', r.group_id, r.target_user_id, [r.savior_1_id, r.savior_2_id], r.request_date, r.id)
+  }
   for (let morning = due.map((x) => x.from).reduce(E.minDate); morning <= today; morning = E.addDays(morning, 1)) {
     for (const { p, from } of due) if (morning >= from) settlePlayer(db, p, false, morning)
   }

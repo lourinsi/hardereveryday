@@ -65,6 +65,8 @@ const DAY_MS = 86_400_000
 const ROLLOVER_MS = 4 * 60 * 60 * 1000
 /** The cutoff in words. */
 export const CUTOFF = '4:00 AM'
+/** The evening reminders start at 9:00 PM in Manila: this long before the day closes. */
+export const EVENING_MS = 7 * 60 * 60 * 1000
 
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -272,6 +274,9 @@ export const msUntilRollover = (nowMs: number = Date.now()) => closesAt(getEffec
 
 /** Between midnight and 4:00 AM: the calendar has moved on, the challenge day hasn't. */
 export const isLateNight = (nowMs: number = Date.now()) => manilaDate(nowMs) > getEffectiveToday(nowMs)
+
+/** From 9:00 PM until the challenge day closes: time to remind whoever isn't done yet. */
+export const isEvening = (nowMs: number = Date.now()) => msUntilRollover(nowMs) <= EVENING_MS
 
 export const msUntilLaunch = (nowMs: number = Date.now()) => Math.max(0, LAUNCH_INSTANT_MS - nowMs)
 

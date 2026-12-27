@@ -8,6 +8,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import * as E from './harderEveryday'
+import { turnOffPush } from './push'
 import {
   BackendError,
   NOTIFICATION_ROWS,
@@ -134,14 +135,14 @@ export class SupabaseBackend implements Backend {
         const ahead = `status.eq.OPEN,request_date.gte.${E.getEffectiveToday()}`
         return q.or(months.length > 0 ? `${ahead},and(request_date.gte.${months[0]}-01,request_date.lte.${monthEnd(months[months.length - 1])})` : ahead)
       }),
-      this.client.from('app_config').select('preview_mode').maybeSingle(),
+      this.client.from('app_config').select('*').maybeSingle(),
       this.client.from('notifications').select('*').order('id', { ascending: false }).limit(NOTIFICATION_ROWS),
       this.rpc<PlayerVideos[]>('video_stats', { p_today: this.today }),
     ])
     const [groupMembers, players, accounts, wallets, rescues, config, bell, videos] = small
     if (bell.error) throw fail('notifications: ', bell.error)
     const cache = await this.refresh(groups.map((g) => g.id).sort().join(), months)
-    const previewMode = Boolean((config.data as { preview_mode?: boolean } | null)?.preview_mode)
+    const settings = config.data as { preview_mode?: boolean; push_public_key?: string | null } | null
     return {
       meId: this.userId,
       groups,
@@ -154,7 +155,8 @@ export class SupabaseBackend implements Backend {
       transactions: [...cache.ledger.values()],
       notifications: (bell.data ?? []) as AppNotification[],
       videos,
-      previewWindowOpen: previewMode || E.getEffectiveToday() < E.CHALLENGE_START,
+      previewWindowOpen: Boolean(settings?.preview_mode) || E.getEffectiveToday() < E.CHALLENGE_START,
+      pushKey: settings?.push_public_key ?? null,
       months: [...cache.months],
     }
   }
@@ -321,6 +323,14 @@ export class SupabaseBackend implements Backend {
     await this.rpc('mark_notifications_read', { p_up_to: upToId })
   }
 
+  async savePushSubscription({ endpoint, keys }: PushSubscriptionJSON) {
+    await this.rpc('save_push_subscription', { p_endpoint: endpoint, p_p256dh: keys?.p256dh, p_auth: keys?.auth })
+  }
+
+  async removePushSubscription(endpoint: string) {
+    await this.rpc('remove_push_subscription', { p_endpoint: endpoint })
+  }
+
   async updateProfile(patch: ProfilePatch) {
     await this.rpc('update_profile', {
       p_display_name: patch.display_name ?? null,
@@ -362,6 +372,8 @@ export class SupabaseBackend implements Backend {
   }
 
   async signOut() {
+    // My notifications are not for whoever signs in here next.
+    await turnOffPush(this).catch((err: unknown) => console.warn('Turning off phone notifications failed', err))
     await this.client.auth.signOut()
   }
 }

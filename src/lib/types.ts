@@ -169,6 +169,7 @@ export type NotificationKind =
   | 'HELP_LEFT'
   | 'HELP_CANCELLED'
   | 'HELP_DONE'
+  | 'HELP_EXPIRED'
   | 'HELP_SKIP'
   | 'THANK_YOU'
   | 'SPECIAL_CLEARED'
@@ -181,6 +182,8 @@ export type NotificationKind =
   | 'ELIMINATED'
   | 'REINSTATED'
   | 'MEMBER_JOINED'
+  | 'MEMBER_LEFT'
+  | 'NEW_OWNER'
 
 /** What a notification has to say besides who and when. */
 export interface NotificationDetail {
@@ -191,6 +194,8 @@ export interface NotificationDetail {
   sources?: ISODate[]
   /** The day whose 4:00 AM is the cutoff. */
   deadline?: ISODate
+  /** Whoever left the group: their profile can't be looked up any more. */
+  name?: string
 }
 
 /** Something that happened, for one person's bell. */
@@ -243,6 +248,8 @@ export interface World {
   videos: PlayerVideos[]
   /** Server allows logging any 2027 date (always true pre-launch). */
   previewWindowOpen: boolean
+  /** The server's public key for phone notifications; null = it can't send any. */
+  pushKey: string | null
   /** Months ("2027-06") whose logs and rescues are loaded; null = the whole year. */
   months: readonly string[] | null
 }
@@ -324,6 +331,9 @@ export interface Backend {
   confirmThankYou(requestId: string, fb: boolean, ig: boolean): Promise<void>
   /** I have seen my bell, up to and including this notification. */
   markNotificationsRead(upToId: number): Promise<void>
+  /** Send my phone notifications to this device too, or no longer. */
+  savePushSubscription(device: PushSubscriptionJSON): Promise<void>
+  removePushSubscription(endpoint: string): Promise<void>
   updateProfile(patch: ProfilePatch): Promise<void>
   /** By group vote. Group owner (or an app admin in the group) only. */
   eliminateMember(groupId: string, userId: string): Promise<void>

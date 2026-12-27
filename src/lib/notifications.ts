@@ -5,13 +5,18 @@
  */
 import * as E from './harderEveryday'
 import {
+  badgeFor,
   cutoffPlan,
   daysWithoutVideo,
   declinedOffers,
   findLogIn,
   hasAllHelpers,
+  hasFullLoad,
   helpersOf,
+  isInvolved,
   isWaiting,
+  lacksSkipsFor,
+  missionOfLog,
   monthSkips,
   myGroups,
   owedDays,
@@ -20,10 +25,14 @@ import {
   rescueForTarget,
   rescuesReceived,
   savableDay,
+  scheduledSkips,
   scopeToGroup,
+  skipSpendText,
   skipsUsedText,
   stillIn,
+  unitsOfLog,
   walletOf,
+  workedOut,
 } from './selectors'
 import type { AppNotification, RescueRequest, Snapshot, World } from './types'
 
@@ -47,6 +56,13 @@ export interface BellItem {
   offer?: RescueRequest
 }
 
+/** Special Events, Boss Days and the start ring the bell this many days before, and on the day itself. */
+const EVENT_LEADS = [0, 1, 3, 7]
+/** Verified days in a row worth a mention, the day before they are reached. */
+const STREAK_MILESTONES = [7, 30, 50, 100, 200, 300, 365]
+/** How many days ahead a scheduled rest day you can't pay for is brought up. */
+const SHORT_SKIP_DAYS = 7
+
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** "Apr 11", "Apr 11 and Apr 12", "Apr 11, Apr 12 and 3 more". */
@@ -64,6 +80,12 @@ export function dayPhrase(date: E.ISODate, today: E.ISODate): string {
     [E.addDays(today, -1), 'yesterday'],
   ])
   return near.get(date) ?? `on ${E.formatWeekdayDate(date)}`
+}
+
+/** "today", "tomorrow", else "in 5 days (Sat, Apr 10)". */
+function countdown(date: E.ISODate, today: E.ISODate): string {
+  const wait = E.diffDays(today, date)
+  return wait > 1 ? `in ${wait} days (${E.formatWeekdayDate(date)})` : dayPhrase(date, today)
 }
 
 const monthName = (date: E.ISODate) => E.MONTH_NAMES[E.parseISODate(date).monthIndex]
@@ -111,6 +133,10 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
       return { icon: '👌', text: `${who} doesn't need help ${day} any more` }
     case 'HELP_DONE':
       return { icon: '🎉', text: `${r ? namesOf(s, helpersOf(r)) : who} did your workout ${day}`, tab: 'today' }
+    case 'HELP_EXPIRED':
+      if (r?.late) return { icon: '⌛', text: `Nobody did the other half of ${who}'s missed ${E.formatShortDate(date)}, so it wasn't saved` }
+      if (r && !r.accepted_at) return { icon: '⌛', text: `${who} didn't answer your offer to help ${day} in time` }
+      return { icon: '⌛', text: `Your help for ${who} ${day} wasn't marked as helped by ${E.CUTOFF}, so it didn't count` }
     case 'HELP_SKIP':
       return { icon: '🪙', text: `${who} gave you the +${E.RESCUE_BONUS} reserved skip for helping ${day}`, tab: 'today' }
     case 'THANK_YOU':
@@ -151,13 +177,21 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
       return { icon: '💪', text: mine ? "You're back in the game, as Revived!" : `${who} is back in the game, as Revived` }
     case 'MEMBER_JOINED':
       return { icon: '👋', text: `${who} joined the group` }
+    case 'MEMBER_LEFT':
+      return { icon: '🚪', text: `${n.detail?.name ?? 'A friend'} is no longer in the group` }
+    case 'NEW_OWNER':
+      return { icon: '👑', text: `${n.detail?.name ?? 'The owner'} left, so you own the group now: inviting, removing and bringing people back is up to you` }
   }
 }
 
 type Reminder = Omit<BellItem, 'groupId' | 'unread'>
 
-/** What needs me in one group: offers to answer, promises to keep, videos and thank-yous still owed, skips about to expire. */
-function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean): Reminder[] {
+/**
+ * What needs me in one group: offers to answer, promises to keep, videos and thank-yous still owed, skips about to expire.
+ * In the `evening` also what isn't done yet today. `doneIn` names another group where someone worked out today: that
+ * counts here as well once the day closes.
+ */
+function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: boolean, doneIn: (userId: string) => string | undefined): Reminder[] {
   const items: Reminder[] = []
   const add = (section: 'TODO' | 'SOON', x: Omit<Reminder, 'section' | 'tab'> & { tab?: BellItem['tab'] }) => items.push({ tab: 'today', ...x, section })
   const me = s.meId
@@ -222,68 +256,141 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean): Reminder[
   }
 
   const log = findLogIn(s, me, today)
+  const settled = E.isSettledStatus(log?.status)
+  const elsewhere = doneIn(me)
+  const rests = scheduledSkips(s, me, today)
+  for (const x of rests) {
+    if (E.diffDays(today, x.date) > SHORT_SKIP_DAYS || (x.date === today && elsewhere)) continue
+    if (x.affordable) {
+      if (x.date === tomorrow) add('SOON', { key: `rest:${x.date}`, icon: '😴', text: `Rest day tomorrow, as you planned. It uses ${skipSpendText(x)}`, date: x.date })
+    } else if (!hasFullLoad(findLogIn(s, me, x.date))) {
+      const text = `You're ${plural(x.short, 'skip')} short for your rest day ${dayPhrase(x.date, today)}. Without ${x.short === 1 ? 'it' : 'them'} you have to work out`
+      add('TODO', { key: `short:${x.date}`, icon: '⚠️', text, date: x.date })
+    }
+  }
+
   if (hasChat) {
     const older = daysWithoutVideo(s, today)
     if (older.length > 0) {
       add('TODO', { key: 'videos', icon: '📹', text: `No GC video yet for ${dayList(older)}. Send it and tick it off to keep your streak`, date: older[older.length - 1] })
     }
-    const settled = E.isSettledStatus(log?.status)
-    if (log && !log.video_posted && (settled || log.skip_planned)) {
-      add('TODO', { key: `video:${today}`, icon: '📹', text: `${settled ? 'Your day is done' : "You're resting today"}. Send your GC video before ${E.CUTOFF}`, date: today })
+    const streak = (s.profiles.find((p) => p.id === me)?.videos.streak ?? 0) + 1
+    if (E.isInChallenge(today) && !log?.video_posted && STREAK_MILESTONES.includes(streak)) {
+      add('SOON', { key: `streak:${today}`, icon: '🔥', text: `Today's GC video makes it ${streak} verified days in a row`, date: today })
     }
     const wallet = walletOf(s, me, today)
-    if (E.isInChallenge(today) && !settled && log?.status !== 'MISSED' && wallet.hasWallet && !E.canAffordSkip(today, wallet) && !rescueForTarget(s, me, today)) {
+    const open = !settled && log?.status !== 'MISSED' && !log?.skip_planned && !elsewhere && !workedOut(log)
+    // In the evening the reminder to finish says so.
+    if (!evening && E.isInChallenge(today) && open && wallet.hasWallet && !E.canAffordSkip(today, wallet) && !rescueForTarget(s, me, today)) {
       add('TODO', { key: `sos:${today}`, icon: '🆘', text: `You don't have the skips to rest today. Work out or ask for help before ${E.CUTOFF}`, date: today })
     }
   }
+  if (evening && E.isInChallenge(today) && log?.status !== 'MISSED') {
+    const resting = rests.some((x) => x.date === today && x.affordable)
+    if (settled || (resting && !elsewhere)) {
+      if (hasChat && !log?.video_posted) {
+        add('TODO', { key: `video:${today}`, icon: '📹', text: `${settled ? 'Your day is done' : "You're resting today"}. Send your GC video before ${E.CUTOFF}`, date: today })
+      }
+    } else if (elsewhere) {
+      if (hasChat) add('TODO', { key: `count:${today}`, icon: '📹', text: `You already worked out in ${elsewhere}. Count it here too, and send this group its own GC video`, date: today })
+    } else if (!log?.skip_planned && !rescueForTarget(s, me, today)?.accepted_at) {
+      add('TODO', { key: `finish:${today}`, icon: '⏰', text: unfinishedText(s, today, hasChat), date: today })
+    }
+    // Friends who would miss the day, with nobody on it yet.
+    const atRisk = s.profiles.filter((p) => {
+      const r = rescueForTarget(s, p.id, today)
+      const covered = r && (hasAllHelpers(r) || isInvolved(r, me))
+      return p.id !== me && badgeFor(s, p, today, today) === 'SOS' && !covered && !doneIn(p.id) && !workedOut(findLogIn(s, p.id, today))
+    })
+    if (atRisk.length > 0) {
+      const ids = atRisk.map((p) => p.id)
+      const [isnt, doesnt] = ids.length > 1 ? ["aren't", "don't"] : ["isn't", "doesn't"]
+      const text = `${namesOf(s, ids)} ${isnt} done today and ${doesnt} have the skips to rest. Give them a nudge or a hand before ${E.CUTOFF}`
+      add('SOON', { key: `nudge:${today}:${ids.join()}`, icon: '📣', actorId: ids[0], text, date: today, tab: 'friends' })
+    }
+  }
 
-  // The last days of the month: what is about to pay off, or to run out.
+  // The last days of the month: what is about to pay off, or to run out. Rings once more on the very last one.
   if (E.isInChallenge(today)) {
     const left = E.monthDates(today).filter((d) => d >= today)
     const open = left.filter((d) => !E.isSettledStatus(findLogIn(s, me, d)?.status)).length
     const { free } = monthSkips(s, me, today, today)
+    const stage = `${E.yearMonthOf(today)}:${left.length === 1 ? 'last' : 'soon'}`
     if (left.length <= 5 && open > 0) {
       if (perfectMonth(s, me, today, today) === 'ON_TRACK') {
         const text = `${plural(open, 'workout')} to go for a perfect ${monthName(today)}: +${E.PERFECT_MONTH_BONUS} reserved skip if you don't rest`
-        add('SOON', { key: `perfect:${E.yearMonthOf(today)}`, icon: '🏅', text, date: today })
+        add('SOON', { key: `perfect:${stage}`, icon: '🏅', text, date: today })
       } else if (free > 0) {
         const text = `${plural(free, 'expiring skip')} left. ${free === 1 ? 'It is' : 'They are'} gone after ${E.formatShortDate(left[left.length - 1])}`
-        add('SOON', { key: `expiring:${E.yearMonthOf(today)}`, icon: '⏳', text, date: today })
+        add('SOON', { key: `expiring:${stage}`, icon: '⏳', text, date: today })
       }
     }
   }
   return items
 }
 
-/** Big days ahead. They are the same in every group, so they are listed once. */
+/** The evening's word on a workout that isn't finished: how far I am, and what it costs to leave it at that. */
+function unfinishedText(s: Snapshot, today: E.ISODate, hasChat: boolean): string {
+  const log = findLogIn(s, s.meId, today)
+  if (workedOut(log)) return `You've logged all of today's workout. Tap FINISHED${hasChat ? ' and send your GC video' : ' to close your day'}`
+  const mission = log ? missionOfLog(log) : E.missionFor(today)
+  const units = log ? unitsOfLog(log) : 0
+  const amount = (n: number) => E.formatUnits(mission.family, n)
+  const soFar =
+    units > 0
+      ? `You're at ${amount(units)} of ${amount(E.finishNeed(mission, log?.rescue_carry_units ?? 0))} today`
+      : `Today's workout isn't done yet: ${E.targetText(mission.family, mission.target)}`
+  // This month's skips are still on their way.
+  if (!walletOf(s, s.meId, today).hasWallet) return `${soFar}. Finish before ${E.CUTOFF}`
+  if (!lacksSkipsFor(s, s.meId, today, today)) return `${soFar}. Finish before ${E.CUTOFF}, or it uses up ${plural(E.skipCostOf(today), 'skip')}`
+  return `${soFar}. You don't have the free skips to rest: finish${hasChat ? ' or ask for help' : ''} before ${E.CUTOFF}, or it's a missed day`
+}
+
+/** Big days: a week, 3 days and a day ahead, and on the day itself. They are the same in every group, so they are listed once. */
 function bigDays(s: Snapshot, today: E.ISODate): Reminder[] {
   const items: Reminder[] = []
-  /** From `lead` days before. Shown again on the day itself, even if you saw it coming. */
-  const add = (id: string, icon: string, date: E.ISODate, lead: number, text: (day: string) => string) => {
+  const isDone = (date: E.ISODate) => E.isSettledStatus(findLogIn(s, s.meId, date)?.status)
+  /** Stays listed from the first notice on, and counts as new again at each of the next ones. */
+  const add = (id: string, icon: string, date: E.ISODate, text: (when: string) => string) => {
     const wait = E.diffDays(today, date)
-    if (wait < 0 || wait > lead) return
-    items.push({ section: 'SOON', key: `${id}:${wait === 0 ? 'today' : 'soon'}`, icon, text: text(dayPhrase(date, today)), date, tab: 'today' })
+    const lead = EVENT_LEADS.find((n) => wait <= n)
+    if (wait < 0 || lead === undefined || isDone(date)) return
+    items.push({ section: 'SOON', key: `${id}:${lead}`, icon, text: text(countdown(date, today)), date, tab: 'today' })
   }
-  const first = E.missionFor(E.CHALLENGE_START)
-  if (today < E.CHALLENGE_START) add('start', '🚀', E.CHALLENGE_START, 3, (day) => `The challenge starts ${day} with ${E.targetText(first.family, first.target)}`)
+  const targetOn = (date: E.ISODate) => {
+    const { family, target } = E.missionFor(date)
+    return E.targetText(family, target)
+  }
+
+  add('start', '🚀', E.CHALLENGE_START, (when) => `The challenge starts ${when} with ${targetOn(E.CHALLENGE_START)}`)
   for (const doy of E.SPECIAL_EVENT_DAYS) {
-    const date = E.dateFromDayOfYear(doy)
-    if (E.isSettledStatus(findLogIn(s, s.meId, date)?.status)) continue
-    add(`special:${doy}`, '⭐', date, 3, (day) => `Day ${doy} Special Event ${day}: ${doy} push-ups for +${E.SPECIAL_EVENT_BONUS} reserved skips`)
+    add(`special:${doy}`, '⭐', E.dateFromDayOfYear(doy), (when) => `Day ${doy} Special Event ${when}: ${doy} push-ups for +${E.SPECIAL_EVENT_BONUS} reserved skips`)
   }
-  const boss = E.isInChallenge(today) && E.monthDates(today).find((d) => E.isBossDay(d))
+  if (!E.isInChallenge(today)) return items
+
+  // The next Boss Day I haven't done. The first of the two speaks for both.
+  const bosses = E.monthDates(today).filter(E.isBossDay)
+  const boss = bosses.find((d) => d >= today && !isDone(d))
   if (boss) {
-    const { family, target } = E.missionFor(boss)
-    add(`boss:${boss}`, '🔒', boss, 2, (day) => `Boss Days start ${day} with ${E.targetText(family, target)}. Resting costs ${E.BOSS_SKIP_COST} skips a day`)
+    const name = boss >= E.addDays(E.CHALLENGE_END, -1) ? 'Final Boss Day' : 'Boss Day'
+    const [, second] = bosses
+    const both = boss !== second
+    const loads = both ? `${targetOn(boss)}, then ${targetOn(second)}` : targetOn(boss)
+    add(`boss:${boss}`, '🔒', boss, (when) => `${both ? `${name}s start` : name} ${when}: ${loads}. Resting costs ${E.BOSS_SKIP_COST} skips${both ? ' a day' : ''}`)
+  }
+  if (today.endsWith('-01') && today !== E.CHALLENGE_START && stillIn(s, s.meId)) {
+    const text = `${monthName(today)} is here: ${E.EXPIRING_SKIPS_PER_MONTH} new expiring skips and +${E.BANKED_SKIPS_PER_MONTH} reserved. It starts with ${targetOn(today)}`
+    items.push({ section: 'SOON', key: `month:${today}`, icon: '🗓️', text, date: today, tab: 'today' })
   }
   return items
 }
 
 /**
  * Everything in my bell: what needs me first, then what's coming up, then the news. `activeGroupId` is
- * the game on screen, and `seen` holds the keys of reminders I have already looked at.
+ * the game on screen, and `seen` holds the keys of reminders I have already looked at. From 9:00 PM on (`evening`)
+ * it also reminds me of what isn't done yet today.
  */
-export function bellItems(w: World, today: E.ISODate, activeGroupId: string, seen: ReadonlySet<string>): BellItem[] {
+export function bellItems(w: World, today: E.ISODate, activeGroupId: string, seen: ReadonlySet<string>, evening: boolean): BellItem[] {
   const groups = myGroups(w)
   const games = groups.length > 0 ? groups : [personalSpace(w)].filter((g) => g !== undefined)
   const snapshots = new Map(games.map((g) => [g.id, scopeToGroup(w, g.id)]))
@@ -292,11 +399,13 @@ export function bellItems(w: World, today: E.ISODate, activeGroupId: string, see
     return { ...x, key, groupId, unread: x.section === 'TODO' || !seen.has(key) }
   }
   const items: BellItem[] = []
+  const worked = w.logs.filter((l) => l.log_date === today && workedOut(l))
   for (const g of games) {
     const s = snapshots.get(g.id)!
+    const doneIn = (userId: string) => games.find((x) => x.id !== g.id && worked.some((l) => l.user_id === userId && l.group_id === x.id))?.name
     // Out of that game: nothing left to do in it.
     if (!stillIn(s, w.meId)) continue
-    items.push(...remindersIn(s, today, !g.personal_of).map((x) => remind(x, g.id)))
+    items.push(...remindersIn(s, today, !g.personal_of, evening, doneIn).map((x) => remind(x, g.id)))
     for (const r of declinedOffers(s, w.meId, today)) {
       items.push({
         key: `no:${r.id}`,

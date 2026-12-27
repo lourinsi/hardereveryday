@@ -246,6 +246,16 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('launch instant', E.msUntilLaunch(Date.UTC(2026, 11, 31, 16, 0, 0)), 0)
   eq('Day 1 closes Jan 2 at 4:00 AM', E.closesAt('2027-01-01'), at('2027-01-02', '04:00:00'))
   eq('Day 1 lasts 28 hours', E.formatClock(E.msUntilRollover(at('2027-01-01', '00:00:00'))), '28:00:00')
+  for (const [date, time, evening] of [
+    ['2027-01-01', '00:30:00', false], // Day 1 has only just begun
+    ['2027-01-01', '21:00:00', true],
+    ['2027-02-10', '04:00:00', false],
+    ['2027-02-10', '20:59:59', false],
+    ['2027-02-10', '21:00:00', true],
+    ['2027-02-11', '03:59:59', true],
+  ] as const) {
+    eq(`${date} ${time} is in the evening`, E.isEvening(at(date, time)), evening)
+  }
   eq('every other day lasts 24', E.formatClock(E.msUntilRollover(at('2027-01-02', '04:00:00'))), '24:00:00')
   eq('2 hours left at 2:00 AM', E.formatClock(E.msUntilRollover(at('2027-04-12', '02:00:00'))), '02:00:00')
 

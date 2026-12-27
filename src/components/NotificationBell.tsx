@@ -1,10 +1,13 @@
 import { Bell } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { cx } from '../lib/cx'
+import { isEvening } from '../lib/harderEveryday'
 import { bellItems, timeAgo, type BellItem } from '../lib/notifications'
+import { refreshPush } from '../lib/push'
 import { readSeenReminders, storeSeenReminders, useApp } from '../state/appContext'
 import { AnswerOffer } from './AnswerOffer'
 import { Avatar } from './Avatar'
+import { PhoneNotifications } from './PhoneNotifications'
 import { Popover } from './ui'
 
 const SECTIONS: { id: BellItem['section']; title: string }[] = [
@@ -52,12 +55,18 @@ function BellRow({ item, onOpen }: { item: BellItem; onOpen: () => void }) {
 
 /** Header bell, for all my groups: what needs me, what's coming up, and what happened. Closing it marks it as read. */
 export function NotificationBell() {
-  const { world, snapshot, me, today, backend, demo, reload, setActiveGroup, setSelectedDate, setTab } = useApp()
+  const { world, snapshot, me, today, nowMs, backend, demo, reload, setActiveGroup, setSelectedDate, setTab } = useApp()
   const [open, setOpen] = useState(false)
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set(demo ? [] : readSeenReminders(me.id)))
   const anchor = useRef<HTMLButtonElement>(null)
-  const items = useMemo(() => bellItems(world, today, snapshot.groupId, seen), [world, today, snapshot.groupId, seen])
+  const evening = isEvening(nowMs)
+  const items = useMemo(() => bellItems(world, today, snapshot.groupId, seen, evening), [world, today, snapshot.groupId, seen, evening])
   const count = items.filter((x) => x.unread).length
+
+  const { pushKey } = world
+  useEffect(() => {
+    if (pushKey) refreshPush(backend, pushKey).catch((err: unknown) => console.warn('Refreshing phone notifications failed', err))
+  }, [backend, pushKey])
 
   const close = () => {
     setOpen(false)
@@ -101,7 +110,7 @@ export function NotificationBell() {
           <div className="px-2 pt-1.5 pb-2 font-display text-base font-semibold">🔔 Notifications</div>
           {items.length === 0 ? (
             <p className="px-2 pb-2 text-sm font-bold text-ink-soft">
-              Nothing yet. Friends offering you a hand, missed days, Special Events, Boss Days and news from your groups show up here.
+              Nothing yet. Friends offering you a hand, missed days, Special Events, Boss Days, 9 PM reminders and news from your groups show up here.
             </p>
           ) : (
             <div className="max-h-[60dvh] space-y-3 overflow-y-auto">
@@ -121,6 +130,7 @@ export function NotificationBell() {
               })}
             </div>
           )}
+          {pushKey && <PhoneNotifications publicKey={pushKey} />}
         </Popover>
       )}
     </>

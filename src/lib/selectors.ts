@@ -156,10 +156,18 @@ export function unitsOfLog(log: DailyLog): number {
   return E.missionUnits(missionOfLog(log), valuesOfLog(log))
 }
 
+/** The whole workout is saved, with the load carried for friends. Twin of he_load_done. */
+export const hasFullLoad = (log: DailyLog | undefined) =>
+  !!log && unitsOfLog(log) >= E.finishNeed(missionOfLog(log), log.rescue_carry_units)
+
+/** Worked out on the day itself: finished, or enough saved to count as finished once the day closes. Twin of he_worked_out. */
+export const workedOut = (log: DailyLog | undefined) =>
+  log?.status === 'PENDING' ? !log.skip_planned && hasFullLoad(log) : E.isDoneOnTime(log)
+
 /**
  * What rest days scheduled from `from` on have set aside, soonest first. Scheduling takes nothing out of a wallet: a rest
  * day is paid when it closes. `since` is the day they joined, or came back: a later month without a wallet is yet to
- * bring its skips, an earlier one they were away for has none. Twin of he_held_skips.
+ * bring its skips. An earlier one they were away for has none, and neither has one that is over by `from`. Twin of he_held_skips.
  */
 export function heldSkips(
   planned: readonly E.ISODate[],
@@ -174,7 +182,7 @@ export function heldSkips(
     const ym = E.yearMonthOf(E.toISODate(E.CHALLENGE_YEAR, m, 1))
     const w = wallets.find((x) => x.year_month === ym)
     if (w) return { expiringLeft: w.expiring_skips_left, reservedToCome: w.banked_granted && ym > E.yearMonthOf(from) ? E.BANKED_SKIPS_PER_MONTH : 0 }
-    return ym < E.yearMonthOf(since)
+    return ym < E.yearMonthOf(E.maxDate(since, from))
       ? { expiringLeft: 0, reservedToCome: 0 }
       : { expiringLeft: E.EXPIRING_SKIPS_PER_MONTH, reservedToCome: E.BANKED_SKIPS_PER_MONTH }
   })

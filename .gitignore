@@ -23,5 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
+# Supabase CLI
+supabase/.temp
+
 # Google OAuth client secret: never commit
 /google/

@@ -41,11 +41,22 @@ The 🔔 in the header covers all your groups, on every tab. Tapping a notificat
 
 | Section | What's in it | On the badge |
 |---|---|---|
-| Needs you | Missed days to sort out and until when, an offer to help you (*Accept* / *No thanks*), help you promised for today, a co-op still missing its second helper, a GC video or thank-you Story you owe, a co-op's +1 to give away, no skips left today | Until it's done |
-| Coming up | A friend's missed day you can save today, Special Events (from 3 days before), Boss Days (2 days), help planned for tomorrow, the last 5 days of a month (a perfect month in reach, or skips about to expire), the start of the challenge | Until you've seen it |
-| Latest | Answers to your offers, your own answers (with a button to change your mind), friends asking for help, joining in or stepping out, thank-you Stories, Special Events and perfect months, auto-skips, a grace period or last chance that started, a scheduled skip pulled for a missed day, a friend saving yours, eliminations, comebacks, new members | Until you've seen it |
+| Needs you | Missed days to sort out and until when, an offer to help you (*Accept* / *No thanks*), help you promised for today, a co-op still missing its second helper, a GC video of an earlier day or a thank-you Story you owe, a co-op's +1 to give away, no skips left today, a rest day in the coming week you're short of skips for. **From 9:00 PM:** today's workout if it isn't finished (how far you are, and what leaving it costs), and today's GC video | Until it's done |
+| Coming up | Special Events, Boss Days and the start of the challenge: 7 days, 3 days and 1 day before, and on the day itself. A friend's missed day you can save today, help or a rest day planned for tomorrow, a new month, the last 5 days of a month (a perfect month in reach, or skips about to expire), a video streak about to reach 7, 30, 50, 100, 200, 300 or 365 days. **From 9:00 PM:** friends who aren't done and don't have the skips to rest | Until you've seen it. Big days count as new again at each notice, the end of a month on its last day |
+| Latest | Answers to your offers, your own answers (with a button to change your mind), friends asking for help, joining in or stepping out, help that ran out of time, thank-you Stories, Special Events and perfect months, auto-skips, a grace period or last chance that started, a scheduled skip pulled for a missed day, a friend saving yours, eliminations, comebacks, members joining or leaving, becoming the group's owner | Until you've seen it |
 
-It lives in the app: nothing is sent to your phone while the app is closed.
+**📱 On your phone, even while the app is closed:** turn on *Phone notifications* at the bottom of the 🔔, on each device you want them on. Only what can't wait is sent, one message for all your groups:
+
+| When (Manila) | What |
+|---|---|
+| 8:00 AM | Special Events, Boss Days and the start of the challenge: 7 days, 3 days and 1 day before, and on the day itself |
+| 9:00 PM | Your day isn't finished: how far you are, and what leaving it costs. Or it is, and a group chat still needs your video |
+| 11:00 PM | The same once more, if that's still so |
+
+- **iPhone:** needs iOS 16.4 or later, and the app on the Home Screen (Safari → Share → *Add to Home Screen*). Open it from there, then turn them on.
+- **Android and computers:** Chrome, Edge or Firefox. Browsers inside other apps, such as Messenger's, can't do it: the bell says so.
+- Signing out turns them off on that device. Demo Mode has none, and they go by the real clock, never the Preview date.
+- The switch only shows up once the server can send them: see [Phone notifications](#phone-notifications) below.
 
 ## Quick start (Demo Mode)
 
@@ -86,10 +97,10 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 | Jul 19 · Day 200 ⭐ / Oct 27 · Day 300 ⭐ | 7.8 km or 200 push-ups; 11.6 km or 300 push-ups |
 | Dec 30 / Dec 31 · Final Boss 🔒 | 36.5 km (54:45 plank, 7,300 jumps), then 365 push-ups (92 pull-ups, 1,095 squats) |
 
-- Dates you jump over with a preset are played for you, the way you planned them. To see a day close the way *you* left it, use the clock instead: **2:00 AM** is still the same challenge day, and at **4:05 AM** it has just closed. Finished if you saved enough, otherwise an auto-skip, otherwise missed.
+- Dates you jump over with a preset are played for you, the way you planned them. To see a day close the way *you* left it, use the clock instead: at **9:00 PM** the evening reminders start in the 🔔, **2:00 AM** is still the same challenge day, and at **4:05 AM** it has just closed. Finished if you saved enough, otherwise an auto-skip, otherwise missed.
 - To miss a day: *Drain my free skips*, leave the day open and go to 4:05 AM. Rest days you scheduled keep their skips, so going on to the cutoff shows one being pulled. In a grace period, try to clear the day with an empty note: it is refused.
 - In Calendar, tap any day to open it full page (the same layout as Today; a friend's day opens read-only). Plan future workouts by saving progress, or schedule a skip for an upcoming day. A scheduled skip sets aside that month's expiring skips first, then reserved ones: the badges drop right away, the wallet is charged when the day closes, and unticking it gives them back. With no skips left for a day, *Schedule skip* is disabled. Each calendar day shows its target (`10` push-ups, `1km`) or *Skip*. The URL follows along (`#calendar?date=2027-01-13&friend=you&group=barkada`), so Back returns to the month, friend and group you were on.
-- The Preview sheet has **Demo test controls**: the two clock buttons, *<Friend> needs help* (undoes that friend's day, gives back any skip it used and asks for help in the group on screen), *Drain my free skips* and *Reset Demo Data*.
+- The Preview sheet has **Demo test controls**: the three clock buttons, *<Friend> needs help* (undoes that friend's day, gives back any skip it used and asks for help in the group on screen), *Drain my free skips* and *Reset Demo Data*.
 - The group you're viewing is a dropdown at the top of Today, Calendar and Friends.
 - Reserved skips sit in the header on every tab, next to *Scheduled*, which lists your scheduled rest days, what each will use, and any you're short for; expiring skips sit with their month (the Calendar's month card, the date bar, each member row).
 - Your avatar (top right on every tab) opens *My profile*: name, avatar, color and *Sign out*.
@@ -113,6 +124,17 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 
 **Staying small on the free tier:** the app downloads logs one month at a time, keeps them while it's open, and then only asks for rows that changed.
 
+### Phone notifications
+
+Optional: without this the app works the same, only the switch in the 🔔 stays hidden. `npm run push:keys` prints everything below with your own project and a new key filled in.
+
+1. Run the current `supabase/schema.sql`, if you haven't yet.
+2. **Edge Functions → Secrets**: add `VAPID_PRIVATE_KEY`, the key that signs the notifications. Never commit it.
+3. Deploy the function in `supabase/functions/send-push` with the Supabase CLI. Or paste it in the dashboard as a new function called `send-push`, and turn off *Verify JWT* for it.
+4. Run the printed SQL. It turns on `pg_cron` and `pg_net`, calls the function at 8 AM, 9 PM and 11 PM (and 10 and 20 minutes later, in case one failed), and once right away: that saves the public key, which makes the switch appear.
+
+Nothing arrives? `select * from net._http_response order by created desc limit 5;` shows what the function answered (`sent`, `gone` = phones that turned it off, `failed`), and its own logs say why. `select cron.unschedule('send-push');` stops all of it.
+
 ### Testing live before launch
 
 - Until Jan 1, 2027 00:00 (Asia/Manila) the server accepts any 2027 date, so the group can use Preview date with real accounts. Open two browsers to watch realtime sync.
@@ -122,7 +144,7 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 
 ### How days close
 
-There is no server cron. The first request after 4:00 AM, from any member, closes everything that is over for everyone (`he_catch_up`, which every function starts with; the app also calls `close_overdue_days()` when it opens). It goes by the date alone, morning by morning, so it makes no difference how late that is. For each day, in this order:
+This needs no server cron. The first request after 4:00 AM, from any member, closes everything that is over for everyone (`he_catch_up`, which every function starts with; the app also calls `close_overdue_days()` when it opens). It goes by the date alone, morning by morning, so it makes no difference how late that is. For each day, in this order:
 
 1. Enough logged, here or in another of that person's groups → finished, the same as tapping FINISHED (the Special Event still pays its +3).
 2. The deadline for days missed before, if this is it: free skips and then the closest scheduled skips pay for all of them, or that person is out.
@@ -156,6 +178,8 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 | `src/lib/demoBackend.ts`, `src/lib/demoRules.ts` | Local Demo Mode, mirroring the SQL functions |
 | `src/lib/supabaseBackend.ts`, `src/lib/supabase.ts` | Live mode: RPC calls, realtime, connection config |
 | `src/lib/notifications.ts` | What the 🔔 shows: the wording of events, and the reminders worked out from the date |
+| `src/lib/push.ts`, `public/sw.js` | Phone notifications on the device: signing up, showing them, opening the right day |
+| `supabase/functions/send-push/` | Sends the phone notifications. What is due is decided in `schema.sql` (`he_due_pushes`) |
 | `src/lib/invite.ts` | Invite codes and the `?join=` link |
 | `src/state/` | App state: clock, Preview date, active group, tabs, toasts |
 | `src/components/` | UI for the Today, Calendar, Friends and Rules tabs |
@@ -172,3 +196,4 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 | `npm run lint` | Run oxlint |
 | `npm run test:rules` | Check the rule engine against the spec in Node |
 | `npm run test:schema` | Scan `supabase/schema.sql` for unpaired `$$` or stray single `$` |
+| `npm run push:keys` | Make a key for phone notifications and print how to set them up |

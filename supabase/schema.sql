@@ -51,6 +51,8 @@
 -- them can change their mind until the workout is done or the day is over.
 -- NOTIFICATIONS (the bell): the functions below write one row per person told (he_notify). Reminders
 -- that only follow from the date, such as a Special Event coming up, are worked out by the app.
+-- PHONE NOTIFICATIONS (optional; the setup is in the README): a cron job wakes the send-push Edge Function at 8:00 AM,
+-- 9:00 PM and 11:00 PM in Manila. claim_pushes tells it what to send to which phones, and hands out everything only once.
 --
 -- UPGRADING from the version where skips and workouts were shared by all your groups: re-running
 -- this file moves each person's data into the group they joined first ("Just me" if they have
@@ -517,7 +519,8 @@ create table if not exists public.notifications (
   actor_id   uuid references public.profiles (id) on delete cascade,          -- who it is about
   request_id uuid references public.rescue_requests (id) on delete cascade,
   log_date   date,
-  -- what the words need besides: {"expiring", "reserved"} skips used, "sources" (rest days they came from), "deadline"
+  -- what the words need besides: {"expiring", "reserved"} skips used, "sources" (rest days they came from), "deadline",
+  -- "name" (whoever left: their profile can't be read any more)
   detail     jsonb,
   created_at timestamptz not null default now(),
   read_at    timestamptz
@@ -535,6 +538,7 @@ alter table public.notifications add constraint notifications_kind_check check (
   'HELP_LEFT',       -- to the friend and the other helper: a helper stepped out
   'HELP_CANCELLED',  -- to the helpers: a no after a yes, or the friend did the day without them
   'HELP_DONE',       -- to the friend: their workout is done
+  'HELP_EXPIRED',    -- to the helpers: the day closed before the help was marked as done, or before the friend answered
   'HELP_SKIP',       -- to a helper: they got the +1 reserved skip
   'THANK_YOU',       -- to the helpers: the friend posted both Stories
   'SPECIAL_CLEARED', -- to the others: someone did a Special Event
@@ -546,8 +550,28 @@ alter table public.notifications add constraint notifications_kind_check check (
   'RESCUED',         -- to the person: a friend saved their missed day
   'ELIMINATED',      -- to everyone
   'REINSTATED',      -- to everyone: the owner brought someone back
-  'MEMBER_JOINED'    -- to the others
+  'MEMBER_JOINED',   -- to the others
+  'MEMBER_LEFT',     -- to the others: someone left, or the owner removed them
+  'NEW_OWNER'        -- to whoever owns the group now that the owner has left
 ));
+
+-- Phones that get notifications, one row per browser. Nobody can read them: see save_push_subscription and claim_pushes.
+create table if not exists public.push_subscriptions (
+  endpoint   text primary key check (endpoint like 'https://%' and char_length(endpoint) <= 2000),
+  user_id    uuid not null references public.profiles (id) on delete cascade,
+  p256dh     text not null check (char_length(p256dh) <= 200), -- the browser's keys: only it can read what is sent
+  auth       text not null check (char_length(auth) <= 100),
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subscriptions_by_user on public.push_subscriptions (user_id);
+
+-- What was sent to whom, so nothing is sent twice.
+create table if not exists public.push_log (
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  key     text not null, -- 'evening:2027-02-10', 'late:2027-02-10', 'special:100:7', 'boss:2027-01-30:3', 'start:1'
+  sent_at timestamptz not null default now(),
+  primary key (user_id, key)
+);
 
 -- single-row app config
 create table if not exists public.app_config (
@@ -558,6 +582,8 @@ create table if not exists public.app_config (
   strength_unit_scale int not null default 3
 );
 alter table public.app_config add column if not exists strength_unit_scale int not null default 2;
+-- Set by the send-push function. While it is empty, the app doesn't offer phone notifications.
+alter table public.app_config add column if not exists push_public_key text;
 insert into public.app_config (id) values (true) on conflict (id) do nothing;
 
 -- Row helpers: which family scores a stored log, and how many units it holds.
@@ -867,6 +893,11 @@ alter table public.groups            enable row level security;
 alter table public.group_members     enable row level security;
 alter table public.group_players     enable row level security;
 alter table public.notifications     enable row level security;
+alter table public.push_subscriptions enable row level security;
+alter table public.push_log           enable row level security;
+
+-- No policies either: only the functions touch these two.
+revoke all on public.push_subscriptions, public.push_log from anon, authenticated;
 
 -- Table-level revokes also drop any column grants left by earlier versions.
 revoke all on public.profiles, public.monthly_wallets, public.daily_logs, public.rescue_requests,
@@ -1765,8 +1796,13 @@ begin
   if public.he_today() < date '2027-01-01' or not exists (select 1 from public.he_due_players()) then return; end if;
   perform pg_advisory_xact_lock(hashtext('harder-everyday:close-days'));
   -- Help is for the day itself, or for a missed day until the end of the next one.
-  update public.rescue_requests set status = 'CANCELLED'
-   where status = 'OPEN' and request_date < public.he_today() - case when late then 1 else 0 end;
+  for rec in
+    update public.rescue_requests set status = 'CANCELLED'
+     where status = 'OPEN' and request_date < public.he_today() - case when late then 1 else 0 end
+    returning *
+  loop
+    perform public.he_notify('HELP_EXPIRED', rec.group_id, rec.target_user_id, array[rec.savior_1_id, rec.savior_2_id], rec.request_date, rec.id);
+  end loop;
   for rec in
     select p.group_id, p.user_id, morning::date as morning
       from public.he_due_players() d
@@ -1777,6 +1813,142 @@ begin
     perform public.he_settle_player(rec.group_id, rec.user_id, false, rec.morning);
   end loop;
 end $$;
+
+-- ---- Phone notifications ----------------------------------------------------
+-- Twins of the reminders in src/lib/notifications.ts, in one message for all of someone's groups.
+
+-- "31 push-ups", "3.1 km": the Regular workout of a day. Twin of targetText.
+create or replace function public.he_target_text(p_date date)
+returns text language sql immutable set search_path = ''
+as $$
+  select case when public.he_day_type(p_date) = 'STRENGTH'
+    then public.he_regular_target(p_date) || case when public.he_regular_target(p_date) = 1 then ' push-up' else ' push-ups' end
+    else to_char(public.he_regular_target(p_date) / 10.0, 'FM9990.0') || ' km' end
+$$;
+
+-- What someone still has to do on a day before it closes: the workout, or only the group chat videos. No row when all is done.
+create or replace function public.he_evening_push(p_user uuid, p_day date)
+returns table (title text, body text) language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  g        record;
+  v_log    public.daily_logs;
+  v_cost   int := public.he_skip_cost(p_day);
+  v_open   int := 0;
+  v_best   int := 0;             -- how far they are, in the group where they are furthest
+  v_so_far text;
+  v_short  text[] := '{}';       -- groups where they don't have the skips to rest
+  v_videos text[] := '{}';       -- groups that still need a video
+begin
+  if p_day not between date '2027-01-01' and date '2027-12-31' then return; end if;
+  v_so_far := 'Today''s workout isn''t done yet: ' || public.he_target_text(p_day);
+  for g in
+    select p.group_id, gr.name, gr.personal_of is not null as personal
+      from public.group_players p join public.groups gr on gr.id = p.group_id
+     where p.user_id = p_user and p.status <> 'ELIMINATED' and public.he_in_play(p.group_id, p_user)
+     order by gr.created_at, gr.id
+  loop
+    select * into v_log from public.daily_logs l where l.group_id = g.group_id and l.user_id = p_user and l.log_date = p_day;
+    if v_log.status = 'MISSED' then continue; end if;
+    if v_log.status in ('CLEARED', 'SPECIAL_CLEARED', 'SKIPPED', 'SAVED')
+       -- finished as soon as the day closes: enough is saved here, or it was done in another group
+       or exists (select 1 from public.daily_logs l where l.user_id = p_user and l.log_date = p_day and public.he_worked_out(l))
+       -- a scheduled rest day they can pay for
+       or exists (select 1 from public.he_held_skips(g.group_id, p_user, p_day) h where h.day = p_day) then
+      if not g.personal and not coalesce(v_log.video_posted, false) then v_videos := v_videos || g.name; end if;
+    elsif not exists (select 1 from public.rescue_requests r
+                       where r.group_id = g.group_id and r.target_user_id = p_user and r.request_date = p_day and r.status = 'OPEN'
+                         and r.accepted_at is not null and r.savior_1_id is not null and (r.mode = 'SOLO' or r.savior_2_id is not null)) then
+      v_open := v_open + 1;
+      if public.he_free_skips(g.group_id, p_user, p_day) < v_cost then v_short := v_short || g.name; end if;
+      if v_log.log_date is not null and public.he_log_units(v_log) > v_best then
+        v_best := public.he_log_units(v_log);
+        v_so_far := 'You''re at ' || public.he_fmt_units(public.he_log_family(v_log), v_best) || ' of '
+          || public.he_fmt_units(public.he_log_family(v_log),
+               public.he_mission_units(p_day, v_log.mode, public.he_log_family(v_log)) + v_log.rescue_carry_units) || ' today';
+      end if;
+    end if;
+  end loop;
+
+  if v_open > 0 then
+    title := '⏰ You''re not done today';
+    body := v_so_far || '. Finish before 4:00 AM, or it '
+      || case when cardinality(v_short) = 0 then 'uses up ' || v_cost || case when v_cost = 1 then ' skip' else ' skips' end
+              when cardinality(v_short) < v_open then 'is a missed day in ' || array_to_string(v_short, ' and ')
+              else 'is a missed day' end
+      || case when cardinality(v_videos) > 0 then '. ' || array_to_string(v_videos, ' and ') || ' still needs your GC video too' else '' end;
+    return next;
+  elsif cardinality(v_videos) > 0 then
+    title := '📹 Your GC video is missing';
+    body := 'Send it to ' || array_to_string(v_videos, ' and ') || ' before 4:00 AM, and tick it off in the app';
+    return next;
+  end if;
+end $$;
+
+-- Special Events, Boss Days and the start of the challenge: 7 days, 3 days and 1 day before, and on the day itself.
+create or replace function public.he_event_pushes(p_user uuid, p_day date)
+returns table (key text, title text, body text, event_day date) language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_last  date := (date_trunc('month', p_day::timestamp) + interval '1 month' - interval '1 day')::date;
+  v_both  boolean;
+  v_final boolean := extract(month from p_day) = 12;
+  v_when  text;
+  v_wait  int;
+begin
+  -- Only for whoever is still in the game somewhere.
+  if not exists (select 1 from public.group_players p
+                  where p.user_id = p_user and p.status <> 'ELIMINATED' and public.he_in_play(p.group_id, p_user)) then return; end if;
+  for event_day in
+    select d from unnest(array[date '2027-01-01', date '2027-04-10', date '2027-07-19', date '2027-10-27']) d
+    union
+    select d from unnest(array[v_last - 1, v_last]) d where p_day between date '2027-01-01' and date '2027-12-31'
+    order by 1
+  loop
+    v_wait := event_day - p_day;
+    v_both := event_day = v_last - 1;
+    -- The first Boss Day speaks for both, so the second is only announced on the day itself.
+    continue when v_wait not in (0, 1, 3, 7) or (public.he_is_boss(event_day) and not v_both and v_wait > 0);
+    continue when exists (select 1 from public.daily_logs l
+                           where l.user_id = p_user and l.log_date = event_day and l.status in ('CLEARED', 'SPECIAL_CLEARED', 'SKIPPED', 'SAVED'));
+    v_when := case v_wait when 0 then 'today' when 1 then 'tomorrow'
+                          else 'in ' || v_wait || ' days (' || to_char(event_day, 'Dy, Mon FMDD') || ')' end;
+    if event_day = date '2027-01-01' then
+      key := 'start:' || v_wait;
+      title := '🚀 The challenge starts ' || v_when;
+      body := 'Day 1 is ' || public.he_target_text(event_day);
+    elsif public.he_is_special_event(event_day) then
+      key := 'special:' || extract(doy from event_day) || ':' || v_wait;
+      title := '⭐ Day ' || extract(doy from event_day) || ' Special Event ' || v_when;
+      body := extract(doy from event_day) || ' push-ups for +3 reserved skips';
+    else
+      key := 'boss:' || event_day || ':' || v_wait;
+      title := '🔒 ' || case when v_final then 'Final ' else '' end || case when v_both then 'Boss Days start ' else 'Boss Day ' end || v_when;
+      body := public.he_target_text(event_day) || case when v_both then ', then ' || public.he_target_text(v_last) else '' end
+        || '. Resting costs ' || public.he_skip_cost(event_day) || ' skips' || case when v_both then ' a day' else '' end;
+    end if;
+    return next;
+  end loop;
+end $$;
+
+-- Everything due at a moment, for everyone with a phone to send it to. Event days from 8:00 AM to noon. From 9:00 PM on what
+-- isn't done yet, and once more from 11:00 PM on.
+create or replace function public.he_due_pushes(p_now timestamptz)
+returns table (user_id uuid, key text, title text, body text, url text, tag text)
+language sql stable security definer set search_path = ''
+as $$
+  with clock as (
+    select d.today, (p_now at time zone 'Asia/Manila') - d.today::timestamp as since_midnight
+      from (select public.he_effective_today(p_now) as today) d
+  ), people as (select distinct s.user_id from public.push_subscriptions s)
+  select p.user_id, e.key, e.title, e.body, '/#calendar?date=' || e.event_day || '&friend=you', split_part(e.key, ':', 1)
+    from clock c, people p, public.he_event_pushes(p.user_id, c.today) e
+   where c.since_midnight >= interval '8 hours' and c.since_midnight < interval '12 hours'
+  union all
+  select p.user_id, case when c.since_midnight >= interval '23 hours' then 'late:' else 'evening:' end || c.today, e.title, e.body, '/#today', 'evening'
+    from clock c, people p, public.he_evening_push(p.user_id, c.today) e
+   where c.since_midnight >= interval '21 hours'
+$$;
 
 -- -----------------------------------------------------------------------------
 -- 8. Client RPCs (SECURITY DEFINER, auth.uid(), FOR UPDATE row locks)
@@ -1835,7 +2007,9 @@ end $$;
 create or replace function public.leave_group(p_group_id uuid)
 returns void language plpgsql security definer set search_path = ''
 as $$
-declare v_me public.profiles;
+declare
+  v_me    public.profiles;
+  v_owner uuid;
 begin
   v_me := public.he_me();
   perform 1 from public.groups where id = p_group_id for update;
@@ -1843,6 +2017,8 @@ begin
     raise exception 'You are not in this group';
   end if;
   perform public.he_end_membership(p_group_id, v_me.id);
+  perform public.he_notify('MEMBER_LEFT', p_group_id, v_me.id, public.he_members(p_group_id), null, null,
+    jsonb_build_object('name', v_me.display_name));
   if not exists (select 1 from public.group_members where group_id = p_group_id) then
     perform public.he_copy_workout(l.user_id, l.log_date, p_group_id, g.id)
        from public.daily_logs l join public.groups g on g.personal_of = l.user_id
@@ -1860,7 +2036,9 @@ begin
     update public.group_members set role = 'owner'
      where group_id = p_group_id
        and user_id = (select m.user_id from public.group_members m
-                       where m.group_id = p_group_id order by m.joined_at, m.user_id limit 1);
+                       where m.group_id = p_group_id order by m.joined_at, m.user_id limit 1)
+    returning user_id into v_owner;
+    perform public.he_notify('NEW_OWNER', p_group_id, v_me.id, array[v_owner], null, null, jsonb_build_object('name', v_me.display_name));
   end if;
 end $$;
 
@@ -1903,6 +2081,8 @@ begin
   if p_user_id = (select auth.uid()) then raise exception 'Use Leave group to remove yourself'; end if;
   if not public.he_in_group(p_group_id, p_user_id) then raise exception 'That person is not in this group'; end if;
   perform public.he_end_membership(p_group_id, p_user_id);
+  perform public.he_notify('MEMBER_LEFT', p_group_id, p_user_id, public.he_members(p_group_id, (select auth.uid())), null, null,
+    (select jsonb_build_object('name', p.display_name) from public.profiles p where p.id = p_user_id));
 end $$;
 
 -- ---- Skips, workouts and rescues ----------------------------------------------
@@ -2587,6 +2767,51 @@ as $$
    where user_id = (select auth.uid()) and id <= p_up_to and read_at is null
 $$;
 
+-- ---- Phone notifications ----------------------------------------------------
+-- Send them to this browser too. One that someone else was signed in on before is yours from now on.
+create or replace function public.save_push_subscription(p_endpoint text, p_p256dh text, p_auth text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare v_me public.profiles;
+begin
+  v_me := public.he_me();
+  insert into public.push_subscriptions (endpoint, user_id, p256dh, auth) values (p_endpoint, v_me.id, p_p256dh, p_auth)
+  on conflict (endpoint) do update set user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth;
+end $$;
+
+create or replace function public.remove_push_subscription(p_endpoint text)
+returns void language sql security definer set search_path = ''
+as $$ delete from public.push_subscriptions where endpoint = p_endpoint and user_id = (select auth.uid()) $$;
+
+-- For the send-push function only: what is due now and hasn't been sent, one row per phone. It counts as sent from here on,
+-- so calling this again, or twice at once, sends nothing again. p_public_key is what browsers need to sign up.
+create or replace function public.claim_pushes(p_public_key text)
+returns table (user_id uuid, key text, title text, body text, url text, tag text, endpoint text, p256dh text, auth text, ttl int)
+language sql volatile security definer set search_path = ''
+as $$
+  update public.app_config set push_public_key = p_public_key where id and push_public_key is distinct from p_public_key;
+  select public.he_catch_up();
+  with due as materialized (select * from public.he_due_pushes(now())),
+  claimed as (
+    insert into public.push_log (user_id, key) select d.user_id, d.key from due d
+    on conflict do nothing returning push_log.user_id, push_log.key
+  )
+  select d.user_id, d.key, d.title, d.body, d.url, d.tag, s.endpoint, s.p256dh, s.auth,
+         -- not delivered by the time the day closes: too late to be of use
+         extract(epoch from (public.he_today() + 1 + time '04:00') at time zone 'Asia/Manila' - now())::int
+    from due d
+    join claimed c on c.user_id = d.user_id and c.key = d.key
+    join public.push_subscriptions s on s.user_id = d.user_id
+$$;
+
+-- And how that went: phones that are gone, and [{user_id, key}] that reached no phone and can be claimed again.
+create or replace function public.settle_pushes(p_gone text[], p_retry jsonb)
+returns void language sql security definer set search_path = ''
+as $$
+  delete from public.push_subscriptions where endpoint = any(p_gone);
+  delete from public.push_log l using jsonb_to_recordset(p_retry) as r(user_id uuid, key text) where l.user_id = r.user_id and l.key = r.key;
+$$;
+
 -- Own display info (name / emoji / color). Table checks validate the values.
 create or replace function public.update_profile(p_display_name text, p_avatar_emoji text, p_avatar_color text)
 returns void language plpgsql security definer set search_path = ''
@@ -2703,10 +2928,18 @@ begin
     'public.he_new_invite_code()',
     'public.he_require_owner(uuid)',
     'public.he_exit_group_rescues(uuid, uuid)',
-    'public.he_end_membership(uuid, uuid)'
+    'public.he_end_membership(uuid, uuid)',
+    'public.he_target_text(date)',
+    'public.he_evening_push(uuid, date)',
+    'public.he_event_pushes(uuid, date)',
+    'public.he_due_pushes(timestamptz)',
+    'public.claim_pushes(text)',
+    'public.settle_pushes(text[], jsonb)'
   ] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
+  -- The Edge Function's key.
+  grant execute on function public.claim_pushes(text), public.settle_pushes(text[], jsonb) to service_role;
 
   foreach f in array array[
     'public.ensure_wallets_for_month(text)',
@@ -2734,6 +2967,8 @@ begin
     'public.award_coop_skip(uuid, uuid)',
     'public.confirm_thank_you(uuid, boolean, boolean)',
     'public.mark_notifications_read(bigint)',
+    'public.save_push_subscription(text, text, text)',
+    'public.remove_push_subscription(text)',
     'public.update_profile(text, text, text)',
     'public.close_overdue_days()',
     'public.reinstate_member(uuid, uuid)',

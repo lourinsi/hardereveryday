@@ -479,6 +479,11 @@ export class DemoBackend implements Backend {
     if (today !== this.getToday()) this.travel(today ? sameTimeOn(today, this.now()) : Date.now(), true)
   }
 
+  /** 9:00 PM today, when the evening reminders start. */
+  goToEvening() {
+    this.travel(E.closesAt(this.getToday()) - E.EVENING_MS, false)
+  }
+
   /** 2:00 AM tonight: the calendar has moved on, the challenge day hasn't. */
   goToLateNight() {
     this.travel(E.closesAt(this.getToday()) - 2 * HOUR, false)
@@ -624,6 +629,7 @@ export class DemoBackend implements Backend {
         .slice(0, NOTIFICATION_ROWS),
       videos: R.videoStats(db, today).filter(mine),
       previewWindowOpen: true,
+      pushKey: null,
       months: null,
     })
   }
@@ -807,6 +813,15 @@ export class DemoBackend implements Backend {
 
   removeGroupMember(groupId: string, userId: string) {
     return this.mutate((db) => R.removeGroupMember(db, DEMO_ME, groupId, userId))
+  }
+
+  // No server, so nothing to send phone notifications (pushKey is null).
+  savePushSubscription() {
+    return Promise.resolve()
+  }
+
+  removePushSubscription() {
+    return Promise.resolve()
   }
 
   signOut() {
