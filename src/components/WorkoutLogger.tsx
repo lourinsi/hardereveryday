@@ -1,5 +1,5 @@
 import { ChevronDown, Link2, Link2Off, Save, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { myDayIn, valuesOfLog } from '../lib/selectors'
@@ -19,6 +19,17 @@ const MIX_IN: Record<E.DayType, { icon: string; name: string; rate: string }> = 
   STRENGTH: { icon: '💪', name: 'strength', rate: '1 push-up = 0.1 km' },
   CARDIO_CORE: { icon: '🏃', name: 'cardio', rate: '0.1 km = 1 push-up' },
 }
+
+/** Numbers I haven't saved, per group and day: they are still there after a look at another page, unless what is saved has changed. */
+interface Draft {
+  path: MissionPath
+  values: E.WorkoutValues
+  checked: E.ExerciseKey[]
+  autoSplit: boolean
+  /** What was saved then. */
+  base: string
+}
+const drafts = new Map<string, Draft>()
 
 /**
  * Mission card + checkbox auto-balancer + action row. Owns the live
@@ -60,7 +71,7 @@ export function WorkoutLogger({
   /** Whose log this is, when it isn't yours: shown read-only. */
   ownerName?: string
 }) {
-  const { backend, run, notify, celebrate, today, snapshot, world, activeGroup, otherGroups, setDayType } = useApp()
+  const { backend, run, busy, notify, celebrate, today, snapshot, world, activeGroup, otherGroups, setDayType } = useApp()
   const planning = info.date > today
   const committedLoad = log?.rescue_carry_units ?? 0
   const load = committedLoad + reservedLoad
@@ -68,9 +79,15 @@ export function WorkoutLogger({
   const saved = valuesOfLog(log)
   const savedPath = pathOfMission(savedMission)
   const savedSig = JSON.stringify(saved)
-  const [path, setPath] = useState<MissionPath>(savedPath)
-  const [values, setValues] = useState<E.WorkoutValues>(saved)
-  const [checked, setChecked] = useState<E.ExerciseKey[]>(() => checkedFrom(saved))
+  const draftKey = [snapshot.meId, snapshot.groupId, info.date].join('|')
+  const base = `${savedPath}|${savedSig}`
+  const [draft] = useState(() => {
+    const kept = editable ? drafts.get(draftKey) : undefined
+    return kept?.base === base ? kept : undefined
+  })
+  const [path, setPath] = useState<MissionPath>(draft?.path ?? savedPath)
+  const [values, setValues] = useState<E.WorkoutValues>(draft?.values ?? saved)
+  const [checked, setChecked] = useState<E.ExerciseKey[]>(() => draft?.checked ?? checkedFrom(saved))
   const [synced, setSynced] = useState({ path: savedPath, sig: savedSig })
   if (savedPath !== synced.path || savedSig !== synced.sig) {
     setSynced({ path: savedPath, sig: savedSig })
@@ -96,7 +113,7 @@ export function WorkoutLogger({
   const mission = missionOfPath(info.date, path)
   const family = mission.family
   const special = mission.mode === 'SPECIAL_EVENT'
-  const [autoSplit, setAutoSplit] = useState(true)
+  const [autoSplit, setAutoSplit] = useState(draft?.autoSplit ?? true)
   // Rescue loads ride on the Regular workout only (Special Event can't carry a friend).
   const target = E.finishNeed(mission, special ? 0 : load)
   const units = E.missionUnits(mission, values)
@@ -104,6 +121,11 @@ export function WorkoutLogger({
   const canFinishNow = canFinish && editable && !log?.skip_planned && units >= needToFinish
   const clean = E.sanitizeWorkout(mission, values)
   const dirty = path !== savedPath || JSON.stringify(clean) !== JSON.stringify(E.sanitizeWorkout(mission, saved))
+  useEffect(() => {
+    if (!editable) return
+    if (dirty) drafts.set(draftKey, { path, values, checked, autoSplit, base })
+    else drafts.delete(draftKey)
+  }, [editable, dirty, draftKey, path, values, checked, autoSplit, base])
   // A Special Event is push-ups only: one row, nothing to split.
   const defs = mission.exercises
   const single = defs.length === 1
@@ -332,10 +354,10 @@ export function WorkoutLogger({
               size="lg"
               tone={special ? 'violet' : 'coral'}
               className="relative flex-1 overflow-hidden"
-              disabled={!canFinishNow}
+              disabled={busy || !canFinishNow}
               onClick={() => void save(true)}
             >
-              <span className="shine pointer-events-none absolute inset-0" />
+              {canFinishNow && <span className="shine pointer-events-none absolute inset-0" />}
               <span aria-hidden="true">{special ? '🌟' : '🎉'}</span>
               {finished ? 'UPDATE MY LOG' : special ? 'FINISHED! CLAIM +3 SKIPS' : forFun ? 'FINISHED! (JUST FOR FUN)' : 'FINISHED! MARK AS DONE'}
             </ChunkyButton>
@@ -372,7 +394,7 @@ export function WorkoutLogger({
               <button
                 type="button"
                 onClick={() => void save(false)}
-                disabled={!dirty || units === 0}
+                disabled={busy || !dirty}
                 className="btn-press inline-flex items-center gap-1.5 rounded-full border-2 border-line-strong bg-white px-3.5 py-1.5 text-sm font-extrabold text-ink shadow-[0_3px_0_0_var(--color-line)] disabled:opacity-50"
               >
                 <Save className="size-4" /> Save Partial Progress

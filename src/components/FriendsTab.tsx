@@ -5,7 +5,7 @@ import { badgeFor, findLogIn, isOwner, lacksVideo, missionOfLog, reservedBreakdo
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
-import { BADGE_META, dayMeta } from './badgeMeta'
+import { BADGE_META, dayMeta, dayWords } from './badgeMeta'
 import { DayLoading } from './DayLoading'
 import { CommentText } from './DayComment'
 import { DemoSosButtons } from './DemoSosButtons'
@@ -80,7 +80,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
           </span>
         ) : log?.status === 'SKIPPED' ? (
           <span>
-            {dayMeta(log)?.icon} {log.resolved_via === 'auto_skip' ? 'Auto-skipped' : log.resolved_via === 'pulled_scheduled_skip' ? 'Missed, a scheduled skip paid for it' : 'Rest day'}
+            {dayMeta(log)?.icon} {dayWords(log)}
             {log.expiring_skips_used + log.banked_skips_used > 0 && ` · ${skipsUsedText(log.expiring_skips_used, log.banked_skips_used)}`}
           </span>
         ) : log?.status === 'SAVED' ? (
@@ -126,6 +126,8 @@ const STANDINGS: { title: string; has: (p: Profile) => boolean }[] = [
 export function FriendsTab() {
   const { snapshot, demo, selectedDate, setSelectedDate, today, activeGroup, isLoaded } = useApp()
   const home = E.clampToChallenge(today)
+  // Before Jan 1 and after Dec 31, today isn't one of the days.
+  const homeName = home === today ? 'today' : home > today ? 'Day 1' : 'the last day'
   if (!activeGroup) return <NoGroupCard />
   return (
     <div className="space-y-6">
@@ -136,7 +138,7 @@ export function FriendsTab() {
         </button>
         <button type="button" onClick={() => setSelectedDate(home)} className="text-center">
           <div className="font-display text-xl font-semibold tracking-wide uppercase">{E.formatWeekdayDate(selectedDate)}</div>
-          <div className="text-xs font-extrabold text-ink-soft">{selectedDate === home ? 'Today' : 'Tap for today'}</div>
+          <div className="text-xs font-extrabold text-ink-soft">{selectedDate !== home ? `Tap for ${homeName}` : home === today ? 'Today' : home > today ? 'Day 1' : 'Last day'}</div>
         </button>
         <button type="button" aria-label="Next day" disabled={selectedDate >= E.CHALLENGE_END} onClick={() => setSelectedDate(E.addDays(selectedDate, 1))} className="grid size-10 place-items-center rounded-full bg-white shadow-[0_3px_0_0_var(--color-line)] disabled:opacity-30">
           <ChevronRight className="size-6" strokeWidth={3} />

@@ -3,11 +3,15 @@ import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
 import { dayList, dayPhrase, namesOf } from '../lib/notifications'
 import {
+  doneElsewhere,
+  endingOf,
   findLogIn,
   graceUsed,
   hasAllHelpers,
+  helpWillCount,
   helpersOf,
   helpingOn,
+  isOpenLate,
   isWaiting,
   lacksSkipsFor,
   lacksVideo,
@@ -25,6 +29,21 @@ import type { DailyLog, Profile, RescueRequest } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Mascot } from './Mascot'
 import { ChunkyButton, Notice, Sheet, Toggle } from './ui'
+
+/** What a day without a workout came to: a rest day, one that skips covered at 4:00 AM, or a missed one paid for later. */
+function restedAs(log: DailyLog, today: E.ISODate, sources: readonly E.ISODate[]): [title: string, text?: string] {
+  const [skip, covers] = log.expiring_skips_used + log.banked_skips_used > 1 ? ['free skips', 'cover'] : ['a free skip', 'covers']
+  switch (log.resolved_via) {
+    case 'auto_skip':
+      return ['Auto-skipped ⏰', `Not done by ${E.CUTOFF}, so ${skip} ${isOpenLate(log, today) ? `${covers} it for now` : 'paid for it'}`]
+    case 'pulled_scheduled_skip':
+      return ['Missed, but covered 🪝', `${sources.length > 0 ? `The skip${sources.length > 1 ? 's' : ''} scheduled for ${dayList(sources)}` : 'A skip scheduled for later'} paid for it`]
+    case 'missed_skip':
+      return ['Missed, but covered 🪙', 'Paid for with a skip afterwards']
+    default:
+      return ['Rest day 😴']
+  }
+}
 
 /**
  * Banner for a settled / special day: mine, or a friend's (read-only, from the Calendar's Date View).
@@ -44,7 +63,7 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
       label="Sent video to Group Chat!"
     />
   )
-  const noVideo = canPost && !!log && lacksVideo(log) && activeGroup && <p className="text-xs font-bold text-ink-soft">📹 No video yet. It keeps your verified streak going.</p>
+  const noVideo = canPost && !!log && lacksVideo(log) && !isOpenLate(log, today) && activeGroup && <p className="text-xs font-bold text-ink-soft">📹 No video yet. It keeps your verified streak going.</p>
 
   // Days before someone was knocked out still show what they did.
   if (E.isOut(person.status) && (!person.eliminated_date || person.eliminated_date <= date)) {
@@ -71,13 +90,8 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
   if (!log) return null
   if (log.status === 'SKIPPED') {
     const used = log.expiring_skips_used + log.banked_skips_used > 0 ? skipsUsedText(log.expiring_skips_used, log.banked_skips_used) : null
-    const pulled = log.resolved_via === 'pulled_scheduled_skip'
     const sources = snapshot.logs.filter((l) => l.user_id === person.id && l.pulled_for === date).map((l) => l.log_date)
-    const [title, text] = pulled
-      ? ['Missed, but covered 🪝', `${sources.length > 0 ? `The skip scheduled for ${dayList(sources.sort())}` : 'A skip scheduled for later'} paid for it`]
-      : log.resolved_via === 'auto_skip'
-        ? ['Auto-skipped ⏰', `Not done by ${E.CUTOFF}, so free skips paid for it`]
-        : ['Rest day 😴', null]
+    const [title, text] = restedAs(log, today, sources.sort())
     return (
       <section className="card flex flex-col items-center gap-3 p-5 text-center">
         <Mascot mood="sleepy" className="size-24" />
@@ -119,7 +133,7 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
     const title = special
       ? `DAY ${E.dayOfYear(date)} SPECIAL EVENT CLEARED! +3 reserved skips`
       : later
-        ? 'Cleared in the grace period'
+        ? 'Cleared, logged late'
         : log.resolved_via === 'elsewhere'
           ? 'Worked out in another group'
           : 'CLEARED! Day done.'
@@ -147,21 +161,25 @@ export function PulledSkipNotice({ log, person }: { log: DailyLog; person: Profi
 
 /** Where the help I'm getting that day stands. The card itself is on the same page. */
 function MyHelpLine({ r }: { r: RescueRequest }) {
-  const { snapshot, activeGroup } = useApp()
+  const { snapshot, world, today, activeGroup } = useApp()
   const helpers = namesOf(snapshot, helpersOf(r))
+  const isToday = r.request_date === today
+  const done = isToday && helpWillCount(snapshot, r, (id) => doneElsewhere(world, snapshot.groupId, id, today))
   const text = isWaiting(r)
     ? `${helpers} offered to do this workout for you. Say yes or no above.`
     : !r.savior_1_id
       ? `You asked ${activeGroup?.name ?? 'your group'} for help. You get a 🔔 when someone takes it.`
       : hasAllHelpers(r)
-        ? `${helpers} will do this workout for you.`
+        ? done
+          ? `${helpers} did this workout for you. It counts by itself at ${E.CUTOFF}.`
+          : `${helpers} will do this workout for you.${isToday ? ` It counts if they log it before ${E.CUTOFF}.` : ''}`
         : `${helpers} is in, but this co-op still needs a second helper.`
   return <p className="text-sm font-extrabold text-sky-ink">🤝 {text}</p>
 }
 
 /** Use-a-skip / ask-for-help card for a PENDING day. */
 export function SkipCard({ date }: { date: E.ISODate }) {
-  const { snapshot, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet } = useApp()
+  const { snapshot, world, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet } = useApp()
   const [confirm, setConfirm] = useState(false)
   const info = E.getDayInfo(date)
   const wallet = walletOf(snapshot, me.id, date)
@@ -254,7 +272,13 @@ export function SkipCard({ date }: { date: E.ISODate }) {
   if (!wallet.hasWallet) return null
 
   if (plan.affordable) {
-    const held = scheduledSkips(snapshot, me.id, today).reduce((n, x) => n + (x.affordable ? x.cost : 0), 0)
+    const planned = scheduledSkips(snapshot, me.id, today)
+    const held = planned.reduce((n, x) => n + (x.affordable ? x.cost : 0), 0)
+    // Resting today can take the skips that rest days I scheduled are counting on.
+    const left = scheduledSkips(snapshot, me.id, today, date).filter((x) => x.affordable)
+    const broken = planned.filter((x) => x.affordable && !left.some((y) => y.date === x.date)).map((x) => x.date)
+    // With every skip set aside, leaving today open isn't covered.
+    const uncovered = !sos && !doneElsewhere(world, snapshot.groupId, me.id, date) && ['MISSED', 'OUT'].includes(endingOf(snapshot, me, today))
     return (
       <section className="card flex flex-col items-center gap-3 p-4 sm:flex-row">
         <div className="flex-1 text-center sm:text-left">
@@ -265,6 +289,9 @@ export function SkipCard({ date }: { date: E.ISODate }) {
             {info.isSpecialEvent && ' · earns 0 (the Special Event earns +3)'} · you have {wallet.expiringLeft} expiring + {wallet.banked} reserved
             {held > 0 && ` · ${held} set aside for rest days you scheduled`}
           </p>
+          {uncovered && (
+            <p className="mt-1 text-sm font-extrabold text-sos-ink">⚠️ No skip is free to cover today by itself: if it isn&apos;t done by {E.CUTOFF}, it&apos;s a missed day.</p>
+          )}
           {sos && <MyHelpLine r={sos} />}
         </div>
         <div className="flex flex-wrap justify-center gap-2">
@@ -272,7 +299,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
             {info.isBoss && <Lock className="size-4 text-amber-ink" />} Use {info.skipCost} skip{info.skipCost > 1 ? 's' : ''}
           </ChunkyButton>
           {activeGroup && !sos && (
-            <ChunkyButton tone="white" onClick={ask}>
+            <ChunkyButton tone="white" disabled={busy} onClick={ask}>
               🤝 Ask for help
             </ChunkyButton>
           )}
@@ -286,6 +313,11 @@ export function SkipCard({ date }: { date: E.ISODate }) {
               {plan.fromExpiring > 0 && <li>⏳ {plan.fromExpiring} expiring skip{plan.fromExpiring > 1 ? 's' : ''} (burn first)</li>}
               {plan.fromBanked > 0 && <li>🪙 {plan.fromBanked} reserved skip{plan.fromBanked > 1 ? 's' : ''}</li>}
             </ul>
+            {broken.length > 0 && (
+              <Notice tone="sos" icon={<span className="text-xl">⚠️</span>} title={`That leaves no skip for ${dayList(broken)}`}>
+                You scheduled {broken.length > 1 ? 'those rest days' : 'that rest day'}. Rest today, and you have to work out then, unless you earn more skips.
+              </Notice>
+            )}
             {perfectMonth(snapshot, me.id, date, today) === 'ON_TRACK' && (
               <p className="text-sm font-extrabold text-amber-ink">
                 🏅 You haven&apos;t used a skip this month. Resting gives up the +{E.PERFECT_MONTH_BONUS} reserved skip for a perfect{' '}
@@ -304,6 +336,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
               <ChunkyButton
                 tone="sky"
                 className="flex-1"
+                disabled={busy}
                 onClick={() => void run(() => backend.spendSkip(snapshot.groupId, date), (r) => r.message).then(() => setConfirm(false))}
               >
                 Rest 😴
@@ -330,7 +363,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
         {activeGroup && ` If it closes unfinished at ${E.CUTOFF}, ${ifMissed}.`}
       </p>
       {!sos && activeGroup && (
-        <ChunkyButton tone="sos" onClick={ask}>
+        <ChunkyButton tone="sos" disabled={busy} onClick={ask}>
           Ask {activeGroup.emoji} {activeGroup.name} for help
         </ChunkyButton>
       )}

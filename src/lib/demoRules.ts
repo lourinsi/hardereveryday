@@ -5,7 +5,22 @@
  */
 import * as E from './harderEveryday'
 import { newInviteCode, normalizeInviteCode } from './invite'
-import { hasFullLoad, heldSkips as heldFor, isInvolved, newLog, newPlayer, plannedRests, workedOut } from './selectors'
+import {
+  countsAtClose,
+  enoughSaved,
+  freeAtClose,
+  hasAllHelpers,
+  hasFullLoad,
+  heldSkips as heldFor,
+  helpersOf,
+  isInvolved,
+  isOpenLate,
+  newLog,
+  newPlayer,
+  plannedRests,
+  shareOf,
+  workedOut,
+} from './selectors'
 import {
   BackendError,
   type ActionResult,
@@ -266,6 +281,12 @@ function finishLog(db: DemoDB, log: DailyLog, mission: E.Mission): ActionResult 
   return { status: log.status, specialBonus: E.SPECIAL_EVENT_BONUS }
 }
 
+/** he_finish_saved — the day closes, and what is saved counts: a Special Event that isn't complete as the Regular workout. */
+function finishSaved(db: DemoDB, log: DailyLog) {
+  if (!hasFullLoad(log)) applyTargets(log, E.missionFor(log.log_date, log.day_type))
+  finishLog(db, log, logMission(log))
+}
+
 /** log_workout(p_group_id, p_date, p_day_type, …, p_jumps, p_is_special_event, …, p_mark_finished, p_also_group_ids) */
 export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): ActionResult {
   const { groupId } = input
@@ -322,22 +343,30 @@ export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): 
 /**
  * he_copy_workout — count a workout in another of the same person's groups too. Only an unsettled day is
  * filled in; its video check-in stays unticked, since each group has its own chat. When days close this
- * happens by itself (settlePlayer).
+ * happens by itself (countWorkout).
  */
 export function copyWorkout(db: DemoDB, userId: string, date: E.ISODate, from: string, to: string): boolean {
   if (from === to || !inGroup(db, to, userId) || E.isOut(playerOf(db, to, userId).status)) return false
   const src = findLog(db, from, userId, date)
-  if (!src || !workedOut(src)) return false
+  if (!src || !countsAtClose(src)) return false
   const dst = getOrCreateLog(db, to, userId, date)
   if (dst.status !== 'PENDING') return false
-  if (src.mode === 'SPECIAL_EVENT' && isHelping(db, to, userId, date)) return false
-  const mission = logMission(src)
+  const mission = hasFullLoad(src) ? logMission(src) : E.missionFor(date, src.day_type)
+  if (mission.mode === 'SPECIAL_EVENT' && isHelping(db, to, userId, date)) return false
   dst.day_type = src.day_type
   applyTargets(dst, mission)
   const { pushups, pullups, squats, distance_km, plank_seconds, jumps } = src
   Object.assign(dst, { pushups, pullups, squats, distance_km, plank_seconds, jumps, skip_planned: false })
   finishLog(db, dst, mission)
   return true
+}
+
+/**
+ * he_bring_workout — someone's groups changed, and they can't see the one they worked out in today any more ("Just me"
+ * rests while they are in a group). The workout comes along to all they are in.
+ */
+function bringWorkout(db: DemoDB, userId: string, from: string) {
+  for (const m of db.groupMembers.filter((x) => x.user_id === userId)) copyWorkout(db, userId, todayIn(db), from, m.group_id)
 }
 
 const assertFreeToRest = (db: DemoDB, groupId: string, userId: string, date: E.ISODate) => {
@@ -520,8 +549,11 @@ export function createGroup(db: DemoDB, callerId: string, name: string, emoji: s
     created_at: nowIso(db),
     personal_of: null,
   }
+  const solo = db.groups.find((x) => x.personal_of === callerId)
   db.groups.push(g)
   addMember(db, g.id, callerId, 'owner')
+  addWallet(db, playerOf(db, g.id, callerId), todayIn(db))
+  if (solo) bringWorkout(db, callerId, solo.id)
   return g
 }
 
@@ -535,6 +567,8 @@ export function joinGroupByCode(db: DemoDB, callerId: string, rawCode: string): 
   addMember(db, g.id, callerId, 'member')
   notify(db, 'MEMBER_JOINED', g.id, callerId, memberIds(db, g.id, callerId), null)
   settlePlayer(db, playerOf(db, g.id, callerId), true, todayIn(db))
+  const solo = db.groups.find((x) => x.personal_of === callerId)
+  if (solo) bringWorkout(db, callerId, solo.id)
   return g
 }
 
@@ -543,13 +577,16 @@ function exitGroupRescues(db: DemoDB, groupId: string, userId: string) {
   for (const r of db.rescues) if (r.group_id === groupId && r.status === 'OPEN' && isInvolved(r, userId)) leaveRescue(db, r, userId)
 }
 
-/** he_end_membership — whoever is in no group after this plays "Just me" again, from today on. */
+/** he_end_membership — whoever is in no group after this plays "Just me" again, from today on. A workout they did here today comes along. */
 function removeMembership(db: DemoDB, groupId: string, userId: string) {
   exitGroupRescues(db, groupId, userId)
   db.groupMembers = db.groupMembers.filter((m) => !(m.group_id === groupId && m.user_id === userId))
-  if (groupCount(db, userId) > 0) return
-  const solo = db.players.find((p) => p.user_id === userId && isPersonal(db, p.group_id))
-  if (solo) solo.settled_through = E.maxDate(solo.settled_through, E.minDate(E.addDays(todayIn(db), -1), E.CHALLENGE_END))
+  const solo = db.players.find((p) => p.user_id === userId && isPersonal(db, p.group_id)) // the sample friends have none
+  if (solo && groupCount(db, userId) === 0) {
+    solo.settled_through = E.maxDate(solo.settled_through, E.minDate(E.addDays(todayIn(db), -1), E.CHALLENGE_END))
+    addWallet(db, solo, todayIn(db))
+  }
+  bringWorkout(db, userId, groupId)
 }
 
 /** A day worked out somewhere else: it costs nothing in this game, and earns nothing either. */
@@ -558,17 +595,14 @@ function settleElsewhere(db: DemoDB, log: DailyLog, finishedAt: string) {
   Object.assign(log, { status: 'CLEARED', resolved_via: 'elsewhere', skip_planned: false, finished_at: finishedAt, updated_at: nowIso(db) })
 }
 
-/** The workouts in a group that goes away still happened: "Just me" keeps today's as its own, and the days before as worked out elsewhere. */
+/** The workouts in a group that goes away still happened: "Just me" keeps the days before today as worked out elsewhere. Today's came along already. */
 function keepWorkouts(db: DemoDB, groupId: string) {
   const today = todayIn(db)
-  for (const l of db.logs.filter((x) => x.group_id === groupId && x.log_date <= today)) {
+  for (const l of db.logs.filter((x) => x.group_id === groupId && x.log_date < today && (E.isWorkoutDone(x.status) || countsAtClose(x)))) {
     const solo = db.groups.find((g) => g.personal_of === l.user_id)
     if (!solo) continue // the sample friends have none
-    if (l.log_date === today) copyWorkout(db, l.user_id, today, groupId, solo.id)
-    else if (E.isWorkoutDone(l.status) || workedOut(l)) {
-      const kept = getOrCreateLog(db, solo.id, l.user_id, l.log_date)
-      if (kept.status === 'PENDING' || kept.status === 'MISSED') settleElsewhere(db, kept, l.finished_at ?? l.updated_at)
-    }
+    const kept = getOrCreateLog(db, solo.id, l.user_id, l.log_date)
+    if (kept.status === 'PENDING' || kept.status === 'MISSED') settleElsewhere(db, kept, l.finished_at ?? l.updated_at)
   }
 }
 
@@ -609,12 +643,15 @@ export function regenerateInviteCode(db: DemoDB, callerId: string, groupId: stri
   return g
 }
 
+/** remove_group_member — they can't see this group any more, so they are told in their own space. */
 export function removeGroupMember(db: DemoDB, callerId: string, groupId: string, userId: string) {
-  ownedGroup(db, callerId, groupId)
+  const { name } = ownedGroup(db, callerId, groupId)
   if (userId === callerId) throw new BackendError('Use Leave group to remove yourself')
   if (!inGroup(db, groupId, userId)) throw new BackendError('That person is not in this group')
   removeMembership(db, groupId, userId)
   notify(db, 'MEMBER_LEFT', groupId, userId, memberIds(db, groupId, callerId), null, null, { name: accountOf(db, userId).display_name })
+  const solo = db.groups.find((g) => g.personal_of === userId)
+  if (solo) notify(db, 'REMOVED', solo.id, null, [userId], null, null, { name })
 }
 
 /** he_require_rescue_mates — savior and target must both be in the rescue's group. */
@@ -822,7 +859,8 @@ function assertCanCarry(db: DemoDB, groupId: string, saviorId: string, date: E.I
   }
 }
 
-function commitCarry(db: DemoDB, saviorId: string, r: RescueRequest, share: number) {
+/** he_require_carry — the helper's own workout is done, with this load on top, and whatever else they promised that day. */
+function requireCarry(db: DemoDB, saviorId: string, r: RescueRequest) {
   const p = accountOf(db, saviorId)
   assertRescueMates(db, r, saviorId)
   assertActive(db, playerOf(db, r.group_id, saviorId))
@@ -830,12 +868,11 @@ function commitCarry(db: DemoDB, saviorId: string, r: RescueRequest, share: numb
   const log = getOrCreateLog(db, r.group_id, saviorId, r.request_date)
   const others = log.rescue_carry_units + reservedLoad(db, r.group_id, saviorId, r.request_date, r.id)
   // Below 0 when their own 1× isn't done yet: that is part of what's still missing.
-  const missing = E.loadUnits(share) - E.carryCapacity(logMission(log), logUnits(log), others)
+  const missing = E.loadUnits(shareOf(r, saviorId)) - E.carryCapacity(logMission(log), logUnits(log), others)
   if (missing > 0) {
     const who = p.id === 'me' ? 'You need' : `${p.display_name} needs`
     throw new BackendError(`${who} ${E.formatUnits(log.day_type, missing)} more to carry this load`)
   }
-  return log
 }
 
 /** Saved players get SAVED on the Regular track — never the +3 Special Event bonus. */
@@ -868,23 +905,35 @@ function settleCarry(db: DemoDB, log: DailyLog, share: number) {
   log.updated_at = nowIso(db)
 }
 
+/**
+ * he_finish_help — the friend's day is saved, and the load is part of what the helpers did. A solo helper gets the +1 right
+ * away; in a co-op the friend picks. Whoever didn't tap it is told. `by` null: nobody did, the day just closed.
+ */
+function finishHelp(db: DemoDB, r: RescueRequest, by: string | null) {
+  const { group_id: g, target_user_id: friend, request_date: date } = r
+  const helpers = helpersOf(r)
+  markSaved(db, r)
+  for (const id of helpers) settleCarry(db, getOrCreateLog(db, g, id, date), shareOf(r, id))
+  r.status = 'COMPLETED'
+  r.completed_at = nowIso(db)
+  const others = helpers.filter((id) => id !== by)
+  if (r.mode === 'SOLO') {
+    playerOf(db, g, helpers[0]).banked_skips += E.RESCUE_BONUS
+    addTx(db, g, helpers[0], date, 'BANKED', E.RESCUE_BONUS, 'RESCUE_SOLO', r.id)
+    r.skip_recipient_id = helpers[0]
+    notify(db, 'HELP_SKIP', g, friend, others, date, r.id)
+  } else notify(db, 'HELP_COUNTED', g, friend, others, date, r.id)
+  if (by !== friend) notify(db, 'HELP_DONE', g, by ?? helpers[0], [friend], date, r.id)
+}
+
 /** complete_rescue_solo — savior did own 1× + target's 1× → strictly +1 reserved to the savior. */
 export function completeRescueSolo(db: DemoDB, callerId: string, requestId: string): ActionResult {
   const r = rescueOf(db, requestId)
   if (r.status !== 'OPEN' || r.late || r.mode !== 'SOLO' || !r.savior_1_id) throw new BackendError('Nobody has offered to help yet')
   assertParticipant(r, callerId)
   assertAccepted(r)
-  const log = commitCarry(db, r.savior_1_id, r, r.savior_1_share_units)
-  markSaved(db, r)
-  settleCarry(db, log, r.savior_1_share_units)
-  playerOf(db, r.group_id, r.savior_1_id).banked_skips += E.RESCUE_BONUS
-  addTx(db, r.group_id, r.savior_1_id, r.request_date, 'BANKED', E.RESCUE_BONUS, 'RESCUE_SOLO', r.id)
-  r.skip_recipient_id = r.savior_1_id
-  r.status = 'COMPLETED'
-  r.completed_at = nowIso(db)
-  // Tell whichever of the two didn't tap it.
-  if (callerId === r.target_user_id) notify(db, 'HELP_SKIP', r.group_id, callerId, [r.savior_1_id], r.request_date, r.id)
-  else notify(db, 'HELP_DONE', r.group_id, callerId, [r.target_user_id], r.request_date, r.id)
+  requireCarry(db, r.savior_1_id, r)
+  finishHelp(db, r, callerId)
   return { message: 'You helped a friend! +1 reserved skip' }
 }
 
@@ -896,14 +945,9 @@ export function completeRescueCoop(db: DemoDB, callerId: string, requestId: stri
   }
   assertParticipant(r, callerId)
   assertAccepted(r)
-  const l1 = commitCarry(db, r.savior_1_id, r, r.savior_1_share_units)
-  const l2 = commitCarry(db, r.savior_2_id, r, r.savior_2_share_units)
-  markSaved(db, r)
-  settleCarry(db, l1, r.savior_1_share_units)
-  settleCarry(db, l2, r.savior_2_share_units)
-  r.status = 'COMPLETED'
-  r.completed_at = nowIso(db)
-  if (callerId !== r.target_user_id) notify(db, 'HELP_DONE', r.group_id, callerId, [r.target_user_id], r.request_date, r.id)
+  requireCarry(db, r.savior_1_id, r)
+  requireCarry(db, r.savior_2_id, r)
+  finishHelp(db, r, callerId)
   return { message: 'Co-op complete! The helped friend picks who gets the +1 skip' }
 }
 
@@ -968,26 +1012,25 @@ function addWallet(db: DemoDB, p: GroupPlayer, day: E.ISODate) {
   p.banked_skips += E.BANKED_SKIPS_PER_MONTH
   addTx(db, p.group_id, p.user_id, `${ym}-01`, 'EXPIRING', E.EXPIRING_SKIPS_PER_MONTH, 'MONTHLY_EXPIRING')
   addTx(db, p.group_id, p.user_id, `${ym}-01`, 'BANKED', E.BANKED_SKIPS_PER_MONTH, 'MONTHLY_BANKED')
+  if (!E.isSeptGiftDay(`${ym}-01`)) return
+  p.banked_skips += E.SEPT_GIFT_SKIPS
+  addTx(db, p.group_id, p.user_id, `${ym}-01`, 'BANKED', E.SEPT_GIFT_SKIPS, 'SEPT_MIDWAY_GIFT')
+}
+
+const restsOf = (db: DemoDB, p: GroupPlayer) => plannedRests(db.logs.filter((l) => l.group_id === p.group_id), p.user_id)
+
+function memberSince(db: DemoDB, p: GroupPlayer): E.ISODate {
+  const joined = db.groupMembers.find(sameGame(p))?.joined_at
+  return joined ? E.getEffectiveToday(Date.parse(joined)) : todayIn(db)
 }
 
 /** he_held_skips — what rest days scheduled from `from` on have set aside. */
-function heldSkips(db: DemoDB, p: GroupPlayer, from: E.ISODate) {
-  const joined = db.groupMembers.find(sameGame(p))?.joined_at
-  const since = joined ? E.getEffectiveToday(Date.parse(joined)) : todayIn(db)
-  const planned = plannedRests(db.logs.filter((l) => l.group_id === p.group_id), p.user_id)
-  return heldFor(planned, walletsOf(db, p), p.banked_skips, from, since).filter((x) => x.affordable)
-}
+const heldSkips = (db: DemoDB, p: GroupPlayer, from: E.ISODate) =>
+  heldFor(restsOf(db, p), walletsOf(db, p), p.banked_skips, from, memberSince(db, p)).filter((x) => x.affordable)
 
 /** he_free_skips — what can pay for a day when it closes, without what later rest days have set aside. */
-export function freeSkips(db: DemoDB, p: GroupPlayer, date: E.ISODate): number {
-  const next = E.addDays(date, 1)
-  const held = heldSkips(db, p, next)
-  const ym = E.yearMonthOf(date)
-  const wallets = walletsOf(db, p)
-  const expiring = held.reduce((n, x) => n - (E.yearMonthOf(x.date) === ym ? x.fromExpiring : 0), walletIn(db, p, ym)?.expiring_skips_left ?? 0)
-  const reserved = held.reduce((n, x) => n - x.fromBanked, E.bankedOn(next, p.banked_skips, wallets))
-  return expiring + Math.min(E.bankedOn(date, p.banked_skips, wallets), Math.max(0, reserved))
-}
+export const freeSkips = (db: DemoDB, p: GroupPlayer, date: E.ISODate): number =>
+  freeAtClose(restsOf(db, p), walletsOf(db, p), p.banked_skips, date, memberSince(db, p))
 
 /** Missed days someone still has to sort out, oldest first. */
 const owedLogs = (db: DemoDB, p: GroupPlayer) =>
@@ -1052,9 +1095,8 @@ function endGrace(db: DemoDB, p: GroupPlayer, at: E.ISODate) {
       rest.updated_at = nowIso(db)
     }
     const spent = { expiring: used('EXPIRING'), reserved: used('BANKED') }
-    settleAsSkip(db, log, sources.length > 0 ? 'pulled_scheduled_skip' : 'auto_skip', spent)
-    if (sources.length > 0) notify(db, 'SKIP_PULLED', g, null, [u], log.log_date, null, { ...spent, sources })
-    else notify(db, 'AUTO_SKIP', g, null, [u], log.log_date, null, spent)
+    settleAsSkip(db, log, sources.length > 0 ? 'pulled_scheduled_skip' : 'missed_skip', spent)
+    notify(db, 'SKIP_PULLED', g, null, [u], log.log_date, null, sources.length > 0 ? { ...spent, sources } : spent)
   }
   backIfClear(db, p)
 }
@@ -1069,6 +1111,59 @@ function awardPerfectMonth(db: DemoDB, p: GroupPlayer, last: E.ISODate) {
 }
 
 /**
+ * he_count_workout — a day that is over counts as worked out if enough was saved for it: here, or in another of their groups.
+ * A complete Special Event goes first. `away`: see settlePlayer.
+ */
+function countWorkout(db: DemoDB, p: GroupPlayer, day: E.ISODate, away: boolean) {
+  const { group_id: g, user_id: u } = p
+  const log = getOrCreateLog(db, g, u, day)
+  if (log.status !== 'PENDING') return
+  if (!workedOut(log)) {
+    const isEvent = (l: DailyLog) => l.mode === 'SPECIAL_EVENT' && hasFullLoad(l)
+    const [from] = db.logs
+      .filter((l) => l.user_id === u && l.log_date === day && l.group_id !== g && (countsAtClose(l) || (away && E.isWorkoutDone(l.status))))
+      .filter((l) => isEvent(l) || !countsAtClose(log))
+      .sort((a, b) => Number(isEvent(b)) - Number(isEvent(a)) || a.group_id.localeCompare(b.group_id))
+    if (from && away) settleElsewhere(db, log, nowIso(db))
+    else if (from) copyWorkout(db, u, day, from.group_id, g)
+  }
+  if (log.status === 'PENDING' && countsAtClose(log)) finishSaved(db, log)
+}
+
+/** he_has_carried — a helper's workout of a day that is over had this load on top. What else they promised doesn't matter any more. */
+function hasCarried(db: DemoDB, saviorId: string, r: RescueRequest): boolean {
+  const log = findLog(db, r.group_id, saviorId, r.request_date)
+  return log?.status === 'CLEARED' && log.mode === 'REGULAR' && logUnits(log) >= E.finishNeed(logMission(log), log.rescue_carry_units + shareOf(r, saviorId))
+}
+
+/**
+ * he_close_help — help for days that are over, before those close for anyone. What was agreed on counts by itself once the
+ * helpers did the load, so nobody has to remember to say so. Whatever else is still open is off, and both sides are told.
+ */
+function closeHelp(db: DemoDB, morning: E.ISODate) {
+  const over = db.rescues
+    .filter((r) => r.status === 'OPEN' && r.request_date < E.addDays(morning, r.late ? -1 : 0))
+    .sort((a, b) => a.request_date.localeCompare(b.request_date) || (a.accepted_at ?? '~').localeCompare(b.accepted_at ?? '~') || a.id.localeCompare(b.id))
+  for (const r of over) {
+    if (r.status !== 'OPEN') continue // called off with the one before
+    const { group_id: g, target_user_id: friend, request_date: date } = r
+    const agreed = r.accepted_at !== null && !r.late
+    if (agreed) {
+      // Everyone's own workout first. A friend who did theirs after all calls the help off with it.
+      for (const id of [friend, ...helpersOf(r)]) countWorkout(db, playerOf(db, g, id), date, false)
+    }
+    if (r.status !== 'OPEN') continue
+    if (agreed && hasAllHelpers(r) && findLog(db, g, friend, date)?.status === 'PENDING' && helpersOf(r).every((id) => hasCarried(db, id, r))) {
+      finishHelp(db, r, null)
+      continue
+    }
+    r.status = 'CANCELLED'
+    notify(db, 'HELP_EXPIRED', g, friend, helpersOf(r), date, r.id)
+    if (agreed && r.savior_1_id) notify(db, 'HELP_FAILED', g, r.savior_1_id, [friend], date, r.id)
+  }
+}
+
+/**
  * he_settle_player — close someone's days in one group before `today`, each the way it was at its own 4:00 AM: worked out
  * here or in another of their groups; then the cutoff of days they missed before; a scheduled rest; free skips; or MISSED.
  * `away`: they are only now back in this group. The clock never stopped. A day they worked out anywhere else, or cleared
@@ -1076,26 +1171,16 @@ function awardPerfectMonth(db: DemoDB, p: GroupPlayer, last: E.ISODate) {
  */
 export function settlePlayer(db: DemoDB, p: GroupPlayer, away: boolean, today: E.ISODate) {
   if (today < E.CHALLENGE_START || E.isOut(p.status)) return
-  const { group_id: g, user_id: u } = p
   let day = E.addDays(p.settled_through, 1)
   if (!away) addWallet(db, p, day)
   for (; day < today && day <= E.CHALLENGE_END && !E.isOut(p.status); day = E.addDays(day, 1)) {
     const next = E.addDays(day, 1)
     if (!away || E.yearMonthOf(next) === E.yearMonthOf(today)) addWallet(db, p, next)
-    const log = getOrCreateLog(db, g, u, day)
-    if (workedOut(log)) {
-      if (log.status === 'PENDING') finishLog(db, log, logMission(log))
-    } else if (log.status === 'PENDING') {
-      // The Special Event first, if one of them has it.
-      const [from] = db.logs
-        .filter((l) => l.user_id === u && l.log_date === log.log_date && l.group_id !== g && (workedOut(l) || (away && E.isWorkoutDone(l.status))))
-        .sort((a, b) => Number(a.mode === 'REGULAR') - Number(b.mode === 'REGULAR') || a.group_id.localeCompare(b.group_id))
-      if (from && away) settleElsewhere(db, log, nowIso(db))
-      else if (from) copyWorkout(db, u, day, from.group_id, g)
-    }
+    countWorkout(db, p, day, away)
 
     if (p.grace_deadline_date && p.grace_deadline_date <= next) endGrace(db, p, next)
 
+    const log = getOrCreateLog(db, p.group_id, p.user_id, day)
     if (log.status === 'PENDING') closeUnfinished(db, p, log)
     if (next.endsWith('-01')) awardPerfectMonth(db, p, day)
     p.settled_through = day
@@ -1115,8 +1200,8 @@ function closeUnfinished(db: DemoDB, p: GroupPlayer, log: DailyLog) {
     log.updated_at = nowIso(db)
   } else if (log.skip_planned && E.canAffordSkip(day, walletState(db, g, u, day))) {
     spendSkip(db, p, day, 'skip')
-  } else if (hasFullLoad(log)) {
-    finishLog(db, log, logMission(log)) // a rest day they can't afford, but the whole workout was saved
+  } else if (enoughSaved(log)) {
+    finishSaved(db, log) // a rest day they can't afford, but enough was saved for the workout
   } else if (freeSkips(db, p, day) >= E.skipCostOf(day)) {
     const plan = spendSkip(db, p, day, 'auto_skip')
     notify(db, 'AUTO_SKIP', g, null, [u], day, null, { expiring: plan.fromExpiring, reserved: plan.fromBanked })
@@ -1143,32 +1228,41 @@ export function catchUp(db: DemoDB) {
     .sort((a, b) => a.group_id.localeCompare(b.group_id) || a.user_id.localeCompare(b.user_id))
     .map((p) => ({ p, from: E.minDate(E.addDays(p.settled_through, 2), today) }))
   if (due.length === 0) return
-  // Help is for the day itself, or for a missed day until the end of the next one.
-  for (const r of db.rescues) {
-    if (r.status !== 'OPEN' || r.request_date >= E.addDays(today, r.late ? -1 : 0)) continue
-    r.status = 'CANCELLED'
-    notify(db, 'HELP_EXPIRED', r.group_id, r.target_user_id, [r.savior_1_id, r.savior_2_id], r.request_date, r.id)
-  }
   for (let morning = due.map((x) => x.from).reduce(E.minDate); morning <= today; morning = E.addDays(morning, 1)) {
+    closeHelp(db, morning)
     for (const { p, from } of due) if (morning >= from) settlePlayer(db, p, false, morning)
   }
 }
 
-/** self_clear_grace_day(p_group_id, p_date, p_note, p_proof_posted) */
+/**
+ * self_clear_grace_day(p_group_id, p_date, p_note, p_proof_posted) — they did the workout, it just wasn't logged by 4:00 AM. For
+ * a missed day in the grace period, and for one that a skip covers for now: that skip comes back.
+ */
 export function selfClearGraceDay(db: DemoDB, groupId: string, userId: string, date: E.ISODate, rawNote: string, proofPosted: boolean) {
   const p = playerOf(db, groupId, userId)
-  if (p.status === 'LAST_CHANCE') throw new BackendError('You have no grace period left that month: only a friend can save this day')
+  const day = findLog(db, groupId, userId, date)
+  const covered = isOpenLate(day, todayIn(db)) ? day : null
+  if (!covered && p.status === 'LAST_CHANCE') throw new BackendError('That month has no grace period left: only a skip or a friend can still save this day')
   assertActive(db, p)
   const note = rawNote.trim()
   if (!proofPosted && note.length < E.GRACE_NOTE_MIN) {
     throw new BackendError(`Write a short note (at least ${E.GRACE_NOTE_MIN} characters), or tick that your proof is posted`)
   }
-  const log = owedLogs(db, p).find((l) => l.log_date === date)
+  const log = covered ?? owedLogs(db, p).find((l) => l.log_date === date)
   if (!log) throw new BackendError("That day doesn't need clearing")
+  if (covered) {
+    const w = walletIn(db, p, E.yearMonthOf(date))
+    if (w) w.expiring_skips_left += log.expiring_skips_used
+    p.banked_skips += log.banked_skips_used
+    addTx(db, groupId, userId, date, 'EXPIRING', log.expiring_skips_used, 'SKIP_RETURNED')
+    addTx(db, groupId, userId, date, 'BANKED', log.banked_skips_used, 'SKIP_RETURNED')
+  }
   applyTargets(log, E.missionFor(date, log.day_type))
   Object.assign(log, {
     status: 'CLEARED',
     resolved_via: 'grace_self',
+    expiring_skips_used: 0,
+    banked_skips_used: 0,
     grace_note: note.slice(0, 280) || null,
     video_posted: log.video_posted || proofPosted,
     finished_at: nowIso(db),
@@ -1176,6 +1270,67 @@ export function selfClearGraceDay(db: DemoDB, groupId: string, userId: string, d
   })
   closeOwnRequest(db, log)
   backIfClear(db, p)
+}
+
+/** keep_auto_skip(p_group_id, p_date) — they rested that day, so the skip that covers it for now is spent. */
+export function keepAutoSkip(db: DemoDB, groupId: string, userId: string, date: E.ISODate) {
+  assertActive(db, playerOf(db, groupId, userId))
+  const log = findLog(db, groupId, userId, date)
+  if (!log || !isOpenLate(log, todayIn(db))) throw new BackendError('That day is settled already')
+  log.resolved_via = 'skip'
+  log.updated_at = nowIso(db)
+}
+
+/**
+ * pay_missed_day(p_group_id, p_date, p_cancel) — a skip for a missed day, before its cutoff: free ones, and those of the
+ * scheduled rest days in `cancel`, which are normal workout days again.
+ */
+export function payMissedDay(db: DemoDB, groupId: string, userId: string, date: E.ISODate, cancel: readonly E.ISODate[]) {
+  const p = playerOf(db, groupId, userId)
+  assertActive(db, p)
+  const log = owedLogs(db, p).find((l) => l.log_date === date)
+  if (!log) throw new BackendError("That day doesn't need a skip any more")
+  const today = todayIn(db)
+  const rests = cancel.map((d) => findLog(db, groupId, userId, d))
+  if (!rests.every((l) => l?.status === 'PENDING' && l.skip_planned && l.log_date >= today)) {
+    throw new BackendError("One of those rest days isn't scheduled any more")
+  }
+  const w = walletIn(db, p, E.yearMonthOf(date))
+  const plan = E.payForMissed(
+    E.fundsForMissed({
+      missed: date,
+      reserved: E.bankedOn(today, p.banked_skips, walletsOf(db, p)),
+      expiringLeft: w?.expiring_skips_left ?? 0,
+      scheduled: heldSkips(db, p, today),
+    }),
+    cancel,
+  )
+  if (!plan.affordable) throw new BackendError(`You're ${plan.short} skip${plan.short === 1 ? '' : 's'} short for that day`)
+  if (w) w.expiring_skips_left -= plan.fromExpiring
+  p.banked_skips -= plan.fromBanked
+  const reason = E.skipCostOf(date) > 1 ? 'SKIP_BOSS_DAY' : 'SKIP_DAY'
+  addTx(db, groupId, userId, date, 'EXPIRING', -plan.fromExpiring, reason)
+  addTx(db, groupId, userId, date, 'BANKED', -plan.fromBanked, reason)
+  for (const rest of rests) if (rest) Object.assign(rest, { skip_planned: false, updated_at: nowIso(db) })
+  settleAsSkip(db, log, 'missed_skip', { expiring: plan.fromExpiring, reserved: plan.fromBanked })
+  closeOwnRequest(db, log)
+  backIfClear(db, p)
+}
+
+/** ask_to_save(p_group_id, p_date) — ask the group to save the day I missed yesterday. Everyone's bell rings, once. */
+export function askToSave(db: DemoDB, groupId: string, userId: string, date: E.ISODate) {
+  if (isPersonal(db, groupId)) throw new BackendError('Pick a group to ask for help in')
+  const p = playerOf(db, groupId, userId)
+  assertActive(db, p)
+  const log = owedLogs(db, p).find((l) => l.log_date === date)
+  if (!log || date !== E.addDays(todayIn(db), -1)) throw new BackendError('A missed day can only be saved on the day after it, until 4:00 AM')
+  if (rescuesReceived(db, userId, E.yearMonthOf(date)) >= E.MAX_RESCUES_PER_MONTH) {
+    throw new BackendError(`${E.MAX_RESCUES_PER_MONTH}/${E.MAX_RESCUES_PER_MONTH} monthly rescues used`)
+  }
+  if (log.save_asked_at) return
+  log.save_asked_at = nowIso(db)
+  log.updated_at = nowIso(db)
+  notify(db, 'HELP_ASKED', groupId, userId, memberIds(db, groupId, userId), date)
 }
 
 /** rescue_missed_day(p_group_id, p_target_user_id, p_date, p_mode) — a friend's missed day, on the day after it. Calling this says my part is done. */

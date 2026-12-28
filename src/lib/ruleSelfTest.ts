@@ -268,7 +268,7 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   for (const status of ['SKIPPED', 'SAVED', 'MISSED', 'PENDING', undefined] as const) {
     ok(`one ${status ?? 'missing'} day breaks a perfect month`, !E.isPerfectMonth('2027-04-30', month(status && { status, resolved_via: null })))
   }
-  for (const resolved_via of ['grace_self', 'elsewhere'] as const) {
+  for (const resolved_via of ['grace_self', 'missed_skip', 'elsewhere'] as const) {
     ok(`one day cleared by ${resolved_via} breaks a perfect month`, !E.isPerfectMonth('2027-04-30', month({ status: 'CLEARED', resolved_via })))
   }
   eq('February has 28 dates', E.monthDates('2027-02-10').length, 28)
@@ -337,10 +337,32 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('a partial skip is combined with a pulled one', pay(['2027-04-30'], '2027-05-04', 0, 2, ['2027-05-20']), '04-30:B 04-30:B<05-20')
   eq('a pulled Boss Day pays twice', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 2, 0, ['2027-04-30']), '04-11:E<04-30 04-12:E<04-30')
   eq('enough for one of two: none is touched', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 1, 0, ['2027-04-20']), 'out')
-  eq('a rest day the day before the cutoff keeps its skip', pay(['2027-04-11'], '2027-04-15', 1, 0, ['2027-04-14']), 'out')
-  eq('one on the cutoff day goes last', pay(['2027-04-11'], '2027-04-15', 2, 0, ['2027-04-15', '2027-04-20']), '04-11:E<04-20')
+  eq('a rest day on the cutoff day goes after later ones', pay(['2027-04-11'], '2027-04-15', 2, 0, ['2027-04-15', '2027-04-20']), '04-11:E<04-20')
   eq('but it goes', pay(['2027-04-11'], '2027-04-15', 1, 0, ['2027-04-15']), '04-11:E<04-15')
+  eq('one on the day that is closing goes last of all', pay(['2027-04-11'], '2027-04-15', 2, 0, ['2027-04-14', '2027-04-15']), '04-11:E<04-15')
+  eq('but it goes too', pay(['2027-04-11'], '2027-04-15', 1, 0, ['2027-04-14']), '04-11:E<04-14')
+  eq('one that is over by then can not', pay(['2027-04-11'], '2027-04-15', 1, 0, ['2027-04-13']), 'out')
   eq('skips a later month will add can not pay now', pay(['2027-04-11'], '2027-04-15', 0, 0, ['2027-05-20']), 'out')
+
+  eq('a day a skip covers can be logged late for 3 full days', E.lateUntil('2027-01-05'), '2027-01-09')
+  eq('exactly as long as grace', E.challengeDates().filter((d) => E.lateUntil(d) !== E.missedWindow(d, false).deadline).length, 0)
+
+  /** Paying for a missed day by hand, with some rest days cancelled. April has `left` expiring skips, the other months none. */
+  const byHand = (missed: E.ISODate, left: number, reserved: number, rests: E.ISODate[] = [], cancelled: E.ISODate[] = []) => {
+    const months = Array.from({ length: 12 }, (_, m) => ({ expiringLeft: m === 3 ? left : 0, reservedToCome: m > 3 ? 1 : 0 }))
+    const scheduled = E.forecastSkips(rests, reserved, months)
+    const plan = E.payForMissed(E.fundsForMissed({ missed, reserved, expiringLeft: missed.startsWith('2027-04') ? left : 0, scheduled }), cancelled)
+    return plan.affordable ? `${plan.fromExpiring}+${plan.fromBanked}` : `short ${plan.short}`
+  }
+  eq('by hand: expiring before reserved', byHand('2027-04-11', 1, 1), '1+0')
+  eq('by hand: no skips at all', byHand('2027-04-11', 0, 0), 'short 1')
+  eq('by hand: what a rest day has set aside is not free', byHand('2027-04-11', 1, 0, ['2027-04-20']), 'short 1')
+  eq('by hand: until that rest day is cancelled', byHand('2027-04-11', 1, 0, ['2027-04-20'], ['2027-04-20']), '1+0')
+  eq('by hand: free ones go first, so nothing has to be cancelled', byHand('2027-04-11', 1, 1, ['2027-04-20']), '0+1')
+  eq("by hand: April's expiring skips never pay for March", byHand('2027-03-29', 1, 0, ['2027-04-20'], ['2027-04-20']), 'short 1')
+  eq('by hand: a Boss Day needs both kinds here', byHand('2027-04-30', 1, 1, ['2027-05-20']), 'short 1')
+  eq('by hand: and gets them', byHand('2027-04-30', 1, 1, ['2027-05-20'], ['2027-05-20']), '1+1')
+  eq('by hand: a rest day that waits for next month has nothing to give yet', byHand('2027-04-11', 0, 0, ['2027-05-20'], ['2027-05-20']), 'short 1')
 
   // --- Verified videos ------------------------------------------------------------
   const videos = (days: string, today: E.ISODate) => {

@@ -39,6 +39,7 @@ export function newLog(groupId: string, userId: string, date: E.ISODate, type: E
     comment: null,
     resolved_via: null,
     grace_note: null,
+    save_asked_at: null,
     pulled_for: null,
     expiring_skips_used: 0,
     banked_skips_used: 0,
@@ -138,7 +139,6 @@ export function scopeToGroup(w: World, groupId: string): Snapshot {
     logs: w.logs.filter((l) => l.group_id === groupId && ids.has(l.user_id)),
     rescues: w.rescues.filter((x) => x.group_id === groupId),
     transactions: w.transactions.filter((t) => t.group_id === groupId),
-    previewWindowOpen: w.previewWindowOpen,
     months: w.months,
   }
 }
@@ -179,13 +179,33 @@ export const workedOut = (log: DailyLog | undefined) =>
   log?.status === 'PENDING' ? !log.skip_planned && hasFullLoad(log) : E.isDoneOnTime(log)
 
 /**
+ * Enough is saved for the day to count once it closes: the whole workout, or on the Special Event at least the Regular one. It
+ * counts as that then, without the bonus. Twin of he_enough_saved.
+ */
+export function enoughSaved(log: DailyLog): boolean {
+  const regular = E.missionFor(log.log_date, log.day_type)
+  return hasFullLoad(log) || (log.mode === 'SPECIAL_EVENT' && E.missionUnits(regular, valuesOfLog(log)) >= E.finishNeed(regular, log.rescue_carry_units))
+}
+
+/** Worked out on the day itself, or it will count as that when the day closes. Twin of he_counts. */
+export const countsAtClose = (log: DailyLog | undefined): boolean =>
+  workedOut(log) || (log?.status === 'PENDING' && !log.skip_planned && enoughSaved(log))
+
+/** A day that closed unfinished and that a free skip covers for now: logging it late brings the skip back. Twin of he_open_late. */
+export const isOpenLate = (log: DailyLog | undefined, today: E.ISODate): boolean =>
+  !!log && log.status === 'SKIPPED' && log.resolved_via === 'auto_skip' && today < E.lateUntil(log.log_date)
+
+/** The skips of a month, as far as they matter for what is free. */
+type MonthOfSkips = Pick<MonthlyWallet, 'year_month' | 'expiring_skips_left' | 'banked_granted'>
+
+/**
  * What rest days scheduled from `from` on have set aside, soonest first. Scheduling takes nothing out of a wallet: a rest
  * day is paid when it closes. `since` is the day they joined, or came back: a later month without a wallet is yet to
  * bring its skips. An earlier one they were away for has none, and neither has one that is over by `from`. Twin of he_held_skips.
  */
 export function heldSkips(
   planned: readonly E.ISODate[],
-  wallets: readonly MonthlyWallet[],
+  wallets: readonly MonthOfSkips[],
   banked: number,
   from: E.ISODate,
   since: E.ISODate,
@@ -201,6 +221,17 @@ export function heldSkips(
       : { expiringLeft: E.EXPIRING_SKIPS_PER_MONTH, reservedToCome: E.BANKED_SKIPS_PER_MONTH }
   })
   return E.forecastSkips(dates, E.bankedOn(from, banked, wallets), months)
+}
+
+/** What can pay for `date` when it closes, without what later rest days have set aside. Twin of he_free_skips. */
+export function freeAtClose(planned: readonly E.ISODate[], wallets: readonly MonthOfSkips[], banked: number, date: E.ISODate, since: E.ISODate): number {
+  const next = E.addDays(date, 1)
+  const held = heldSkips(planned, wallets, banked, next, since).filter((x) => x.affordable)
+  const ym = E.yearMonthOf(date)
+  const left = wallets.find((w) => w.year_month === ym)?.expiring_skips_left ?? 0
+  const expiring = held.reduce((n, x) => n - (E.yearMonthOf(x.date) === ym ? x.fromExpiring : 0), left)
+  const reserved = held.reduce((n, x) => n - x.fromBanked, E.bankedOn(next, banked, wallets))
+  return expiring + Math.min(E.bankedOn(date, banked, wallets), Math.max(0, reserved))
 }
 
 /** The skips someone can use on `date`. */
@@ -332,6 +363,56 @@ export function cutoffPlan(s: Snapshot, p: Profile, today: E.ISODate): E.OwedCre
   })
 }
 
+/** How today ends for someone if nothing changes before 4:00 AM. OUT: the cutoff of days they still owe, with nothing to pay for them. */
+export type Ending = 'DONE' | 'REST' | 'SKIP' | 'MISSED' | 'OUT'
+
+/** By the rules that close the day (he_settle_player), as far as this group goes: a workout done in another one counts here too. */
+export function endingOf(s: Snapshot, p: Profile, today: E.ISODate): Ending {
+  const tomorrow = E.addDays(today, 1)
+  const log = findLogIn(s, p.id, today)
+  const credits = p.grace_deadline_date === tomorrow ? cutoffPlan(s, p, today) : []
+  if (!credits) return 'OUT'
+  if (log?.status === 'MISSED') return 'MISSED'
+  if (E.isSettledStatus(log?.status) || countsAtClose(log)) return 'DONE'
+
+  // The skips as they are by then: the days they owe are paid for, and a month that begins has brought its own.
+  const paid = (c: E.OwedCredit, ym: string) => c.bucket === 'EXPIRING' && E.yearMonthOf(c.missed) === ym
+  const wallets: MonthOfSkips[] = s.wallets
+    .filter((w) => w.user_id === p.id)
+    .map((w) => ({ ...w, expiring_skips_left: w.expiring_skips_left - credits.filter((c) => paid(c, w.year_month)).length }))
+  let banked = p.banked_skips - credits.filter((c) => c.bucket === 'BANKED').length
+  for (const day of [today, tomorrow]) {
+    const ym = E.yearMonthOf(day)
+    if (!E.isInChallenge(day) || wallets.some((w) => w.year_month === ym)) continue
+    wallets.push({ year_month: ym, expiring_skips_left: E.EXPIRING_SKIPS_PER_MONTH, banked_granted: true })
+    banked += E.BANKED_SKIPS_PER_MONTH
+  }
+  const pulled = E.pulledDays(credits)
+  const planned = plannedRests(s.logs, p.id).filter((d) => !pulled.includes(d))
+  const expiringLeft = wallets.find((w) => w.year_month === E.yearMonthOf(today))?.expiring_skips_left ?? 0
+  if (planned.includes(today) && E.canAffordSkip(today, { expiringLeft, banked: E.bankedOn(today, banked, wallets) })) return 'REST'
+  if (log && enoughSaved(log)) return 'DONE' // a rest day they can't afford
+  return freeAtClose(planned, wallets, banked, today, today) >= E.skipCostOf(today) ? 'SKIP' : 'MISSED'
+}
+
+/** Days of someone's that closed unfinished and that a skip covers for now, oldest first. */
+export const lateDays = (s: Snapshot, userId: string, today: E.ISODate): E.ISODate[] =>
+  stillIn(s, userId)
+    ? s.logs
+        .filter((l) => l.user_id === userId && isOpenLate(l, today))
+        .map((l) => l.log_date)
+        .sort()
+    : []
+
+/** What can pay for a missed day of theirs right now: the free skips, and those their scheduled rest days have set aside. */
+export const fundsFor = (s: Snapshot, userId: string, today: E.ISODate, missed: E.ISODate): E.MissedFunds =>
+  E.fundsForMissed({
+    missed,
+    reserved: walletOf(s, userId, today).banked,
+    expiringLeft: walletOf(s, userId, missed).expiringLeft,
+    scheduled: scheduledSkips(s, userId, today),
+  })
+
 /** Whether the one grace period of the month `date` is in has been used. */
 export const graceUsed = (s: Snapshot, userId: string, date: E.ISODate) =>
   !!s.wallets.find((w) => w.user_id === userId && w.year_month === E.yearMonthOf(date))?.grace_used
@@ -339,6 +420,10 @@ export const graceUsed = (s: Snapshot, userId: string, date: E.ISODate) =>
 /** Missed days friends saved for someone in the month of `date`, over all their groups. */
 export const rescuesReceived = (s: Snapshot, userId: string, date: E.ISODate) =>
   s.wallets.find((w) => w.user_id === userId && w.year_month === E.yearMonthOf(date))?.rescues_received ?? 0
+
+/** Whether friends can still save this missed day of someone's: only on the day after it, and not more often than the month allows. */
+export const canBeSaved = (s: Snapshot, userId: string, missed: E.ISODate, today: E.ISODate) =>
+  missed === E.addDays(today, -1) && rescuesReceived(s, userId, missed) < E.MAX_RESCUES_PER_MONTH
 
 /** The missed day of a friend that can be saved today: yesterday's. */
 export function savableDay(s: Snapshot, p: Profile, today: E.ISODate): E.ISODate | null {
@@ -354,10 +439,13 @@ export function whyNotSave(s: Snapshot, p: Profile, day: E.ISODate, today: E.ISO
   return null
 }
 
-/** My settled days that have no group chat video yet, oldest first. Workouts from a time I was away from the group don't need one here. */
+/**
+ * My settled days that have no group chat video yet, oldest first. Workouts from a time I was away from the group don't need
+ * one here, and a day a skip covers for now is asked about first (lateDays).
+ */
 export const daysWithoutVideo = (s: Snapshot, today: E.ISODate): E.ISODate[] =>
   s.logs
-    .filter((l) => l.user_id === s.meId && l.log_date < today && lacksVideo(l))
+    .filter((l) => l.user_id === s.meId && l.log_date < today && lacksVideo(l) && !isOpenLate(l, today))
     .map((l) => l.log_date)
     .sort()
 
@@ -439,6 +527,28 @@ export function upcomingHelp(s: Snapshot, today: E.ISODate, except: E.ISODate, u
     .sort((a, b) => a.request_date.localeCompare(b.request_date))
 }
 
+/**
+ * Whether help that was agreed on counts once the day closes, as things stand: each helper's workout holds this load on top of
+ * their own 1×, and of what they promised others before. `elsewhere` finds a workout they did in another group, which counts
+ * here too by then. Twin of he_has_carried.
+ */
+export const helpWillCount = (s: Snapshot, r: RescueRequest, elsewhere: (userId: string) => DailyLog | undefined): boolean =>
+  hasAllHelpers(r) &&
+  helpersOf(r).every((id) => {
+    const here = findLogIn(s, id, r.request_date)
+    const counts = (log: DailyLog | undefined) => log?.status === 'CLEARED' || countsAtClose(log)
+    const log = counts(here) || (here && here.status !== 'PENDING') ? here : elsewhere(id)
+    if (!log || log.mode !== 'REGULAR' || !counts(log)) return false
+    const first = myOpenClaims(s, id, r.request_date).filter((q) => q.id !== r.id && (q.accepted_at ?? '') < (r.accepted_at ?? ''))
+    return unitsOfLog(log) >= E.finishNeed(missionOfLog(log), [r, ...first].reduce((n, q) => n + shareOf(q, id), here?.rescue_carry_units ?? 0))
+  })
+
+/** A workout someone did that day in another of my groups: it counts in this one as well once the day closes. */
+export const doneElsewhere = (w: World, groupId: string, userId: string, date: E.ISODate): DailyLog | undefined =>
+  w.logs
+    .filter((l) => l.user_id === userId && l.log_date === date && l.group_id !== groupId && countsAtClose(l))
+    .sort((a, b) => Number(workedOut(b)) - Number(workedOut(a)))[0]
+
 /** Load promised to friends that day and still to be done. */
 export function reservedLoadOf(s: Snapshot, userId: string, date: E.ISODate): number {
   return myOpenClaims(s, userId, date).reduce((sum, r) => sum + shareOf(r, userId), 0)
@@ -464,9 +574,8 @@ export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISOD
   const help = rescueForTarget(s, p.id, date)
   const agreed = help?.status === 'OPEN' && help.accepted_at
   if (!E.isInChallenge(date) || date > today) return agreed ? 'HELP' : 'READY'
-  // No wallet at all: this month's skips are just about to be added (a group joined a moment ago).
-  const wallet = walletOf(s, p.id, date)
-  if (date === today && wallet.hasWallet && !E.canAffordSkip(date, wallet)) return 'SOS'
+  // SOS: no skip would cover the day. The ones set aside for later rest days don't.
+  if (date === today && ['MISSED', 'OUT'].includes(endingOf(s, p, today))) return 'SOS'
   return agreed ? 'HELP' : 'NOT_YET'
 }
 
@@ -502,8 +611,9 @@ export function whyNotHelp(s: Snapshot, p: Profile, date: E.ISODate, today: E.IS
 
 export const isDoneBadge = (b: Badge) => b === 'CLEARED' || b === 'SPECIAL' || b === 'RESTING' || b === 'SAVED'
 
-export function doneCount(s: Snapshot, date: E.ISODate, today: E.ISODate) {
-  const members = s.profiles.filter((p) => !E.isOut(p.status) || (p.eliminated_date ?? '9999') > date)
+/** How many of the group are done that day, with me or without. */
+export function doneCount(s: Snapshot, date: E.ISODate, today: E.ISODate, withMe: boolean) {
+  const members = s.profiles.filter((p) => (withMe || p.id !== s.meId) && (!E.isOut(p.status) || (p.eliminated_date ?? '9999') > date))
   return { done: members.filter((p) => isDoneBadge(badgeFor(s, p, date, today))).length, total: members.length }
 }
 

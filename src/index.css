@@ -55,8 +55,8 @@
     75% { transform: rotate(8deg); }
   }
   @keyframes shine {
-    0% { background-position: -200% 0; }
-    100% { background-position: 200% 0; }
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
   }
   @keyframes toast-in {
     0% { transform: translateY(-16px) scale(0.95); opacity: 0; }
@@ -67,8 +67,8 @@
     100% { transform: translateY(0); opacity: 1; }
   }
   @keyframes pulse-soft {
-    0%, 100% { box-shadow: 0 0 0 0 rgb(248 113 113 / 0.45); }
-    50% { box-shadow: 0 0 0 8px rgb(248 113 113 / 0); }
+    0%, 100% { opacity: 0; }
+    50% { opacity: 1; }
   }
 }
 
@@ -134,10 +134,30 @@
   text-shadow: 0 0.09em 0 rgb(43 35 64 / 0.22);
 }
 
+/* A glint that keeps sweeping over an absolute box. Only moved, never painted again, so it costs next to nothing. */
 @utility shine {
-  background-image: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / 0.55) 45%, transparent 60%);
-  background-size: 200% 100%;
-  animation: var(--animate-shine);
+  overflow: hidden;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / 0.55) 45%, transparent 60%);
+    transform: translateX(-100%);
+    animation: var(--animate-shine);
+  }
+}
+
+/* A soft red ring that keeps pulsing around a relative box. Only faded, for the same reason. */
+@utility pulse-ring {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: inherit;
+    box-shadow: 0 0 0 5px rgb(248 113 113 / 0.35);
+    pointer-events: none;
+    animation: var(--animate-pulse-soft);
+  }
 }
 
 @utility no-scrollbar {

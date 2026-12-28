@@ -109,15 +109,13 @@ export function MissionCard({
 }) {
   const strength = mission.family === 'STRENGTH'
   const special = mission.mode === 'SPECIAL_EVENT'
-  const own = mission.requiredUnits
-  const ownUnits = Math.max(0, units - carryUnits)
-  const percent = own > 0 ? (ownUnits * 100) / own : 0
-  const goal = own + carryUnits
+  const goal = mission.requiredUnits + carryUnits
+  const percent = goal > 0 ? (units * 100) / goal : 0
   const amount = (u: number) => (strength ? E.formatPoints(u) : E.formatKmUnits(u))
   // A Special Event is one exercise (push-ups): no mix & match, so count reps instead of points.
   const only = mission.exercises.length === 1 ? mission.exercises[0] : null
-  const unitWord = only && strength ? only.label.toUpperCase() : strength ? 'POINTS' : 'KM'
-  const status = percent >= 100 ? (special ? 'SPECIAL CLEARED!' : 'CLEARED!') : 'TO GO'
+  const unitWord = only && strength ? only.label.toUpperCase() : !strength ? 'KM' : amount(goal) === '1' ? 'POINT' : 'POINTS'
+  const status = percent >= 100 ? (special ? 'SPECIAL CLEARED!' : 'CLEARED!') : 'DONE'
   return (
     <section
       className={cx(
@@ -147,7 +145,7 @@ export function MissionCard({
           <p className="relative mt-1 text-center text-[15px] font-semibold text-ink">
             Mix &amp; match strength and cardio to reach{' '}
             <b className="font-extrabold">
-              {strength ? `${E.formatCount(mission.target)} points` : E.formatKm(mission.target)}
+              {strength ? `${E.formatCount(mission.target)} point${mission.target === 1 ? '' : 's'}` : E.formatKm(mission.target)}
             </b>
             !
           </p>

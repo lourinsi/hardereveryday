@@ -11,7 +11,7 @@ import { HelpFriendButton } from './RescueSheet'
 import { ChunkyButton } from './ui'
 
 function LaunchHero() {
-  const { me, nowMs, setPreviewDate, setTab } = useApp()
+  const { me, nowMs, demo, setTab } = useApp()
   const t = E.splitDuration(E.msUntilLaunch(nowMs))
   const { regular } = E.yearTotals(me.day_plan)
   const cells: [number, string][] = [
@@ -40,11 +40,14 @@ function LaunchHero() {
       <p className="mt-1 text-xs font-bold text-ink-soft">
         Any day can be 💪 strength, 🏃 cardio or a mix, 10 push-ups = 1 km · the last day of every month is a 🔒 Boss Day · Days 100 / 200 / 300 are ⭐ Special Events
       </p>
+      <p className="mt-3 text-sm font-bold">You can plan ahead already: open any day to schedule a rest day, or to pick 💪 strength or 🏃 cardio.</p>
       <div className="mt-4 flex flex-col justify-center gap-2 sm:flex-row">
-        <ChunkyButton tone="coral" onClick={() => setPreviewDate('2027-01-01')}>
-          <FlaskConical className="size-5" /> Try Day 1 now (preview)
-        </ChunkyButton>
-        <ChunkyButton tone="white" onClick={() => setTab('calendar')}>
+        {demo && (
+          <ChunkyButton tone="coral" onClick={() => demo.setToday(E.CHALLENGE_START)}>
+            <FlaskConical className="size-5" /> Try Day 1 now (preview)
+          </ChunkyButton>
+        )}
+        <ChunkyButton tone={demo ? 'white' : 'coral'} onClick={() => setTab('calendar')}>
           <CalendarDays className="size-5" /> Browse 2027
         </ChunkyButton>
       </div>
@@ -53,14 +56,14 @@ function LaunchHero() {
 }
 
 export function TodayTab() {
-  const { me, today, previewDate, selectedDate, snapshot } = useApp()
+  const { me, today, selectedDate, snapshot } = useApp()
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-2">
         <GroupSwitcher />
         <VideoStreak person={me} mini className="py-1.5!" />
       </div>
-      {today < E.CHALLENGE_START && !previewDate && <LaunchHero />}
+      {today < E.CHALLENGE_START && <LaunchHero />}
       <DayView key={snapshot.groupId} dateStr={selectedDate} selectedUserId={me.id} liveBanner={false} />
       <FriendsStrip date={selectedDate} />
       <HelpFriendButton date={selectedDate} />

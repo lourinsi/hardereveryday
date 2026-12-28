@@ -65,7 +65,7 @@ export function FriendSheet({ profile, date, onClose }: { profile: Profile; date
                     <span>
                       {dayMeta(l)?.icon} {E.formatWeekdayDate(l.log_date)}
                       {l.resolved_via === 'auto_skip' && ' · auto'}
-                      {l.resolved_via === 'pulled_scheduled_skip' && ' · missed'}
+                      {(l.resolved_via === 'pulled_scheduled_skip' || l.resolved_via === 'missed_skip') && ' · missed'}
                     </span>
                     <span className="text-right text-ink-soft">{skipsUsedText(l.expiring_skips_used, l.banked_skips_used)}</span>
                   </li>

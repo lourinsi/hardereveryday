@@ -13,7 +13,7 @@ import { SectionTitle } from './ui'
 export function FriendsStrip({ date, includeMe = false, title = 'Friends progress' }: { date: ISODate; includeMe?: boolean; title?: string }) {
   const { snapshot, today, activeGroup } = useApp()
   const [helping, setHelping] = useState<Profile | null>(null)
-  const { done, total } = doneCount(snapshot, date, today)
+  const { done, total } = doneCount(snapshot, date, today, includeMe)
   const people = snapshot.profiles.filter((p) => includeMe || p.id !== snapshot.meId)
   if (!activeGroup) return <NoGroupCard />
   return (

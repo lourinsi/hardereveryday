@@ -1,3 +1,4 @@
+import { WifiOff } from 'lucide-react'
 import { useState } from 'react'
 import { useApp } from '../state/appContext'
 import { BottomNav } from './BottomNav'
@@ -10,7 +11,7 @@ import { Header } from './Header'
 import { RulesTab } from './RulesTab'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
 import { TodayTab } from './TodayTab'
-import { ChunkyButton, Sheet } from './ui'
+import { ChunkyButton, Notice, Sheet } from './ui'
 
 function DemoBanner() {
   const { backend, demo, notify } = useApp()
@@ -78,6 +79,24 @@ function DemoBanner() {
   )
 }
 
+const CLOCK = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
+
+/** The last load failed: what is on screen may be old. It keeps trying by itself. */
+function OfflineBanner() {
+  const { loadError, loadedAt, reload } = useApp()
+  if (!loadError) return null
+  return (
+    <div role="status" className="mx-auto mb-4 max-w-2xl px-4">
+      <Notice tone="amber" icon={<WifiOff className="size-5" />} title={`This is how things were at ${CLOCK.format(loadedAt)}`}>
+        Couldn&apos;t load what&apos;s new: {loadError}.{' '}
+        <button type="button" onClick={() => void reload()} className="font-extrabold underline underline-offset-2">
+          Try again
+        </button>
+      </Notice>
+    </div>
+  )
+}
+
 export function Shell() {
   const { tab, dateView } = useApp()
   return (
@@ -86,6 +105,7 @@ export function Shell() {
     <div className="min-h-dvh pb-[calc(7rem+env(safe-area-inset-bottom))]">
       <Header />
       <DemoBanner />
+      <OfflineBanner />
       <main className="mx-auto max-w-2xl px-4">
         {tab === 'today' && <TodayTab />}
         {tab === 'calendar' && (dateView ? <CalendarDateView date={dateView} /> : <CalendarTab />)}

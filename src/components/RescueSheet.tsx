@@ -120,8 +120,8 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
       )}
       <p className="text-xs font-semibold text-ink-soft">
         {!saidYes && <b className="text-ink">🔔 {name} gets a notification and has to accept first. </b>}
-        Then do your load and tap “Mark as helped” before that day closes at {E.CUTOFF} (Asia/Manila). Until then you can both change your mind. They still owe their GC video, plus a public
-        thank-you Story on both Facebook and Instagram. A helped day never earns the +3 Special Event bonus.
+        Then log your load before that day closes at {E.CUTOFF} (Asia/Manila), and your help counts by itself. If it isn&apos;t all logged by then, it doesn&apos;t count. Until then you can both
+        change your mind. They still owe their GC video, plus a public thank-you Story on both Facebook and Instagram. A helped day never earns the +3 Special Event bonus.
       </p>
     </>
   )

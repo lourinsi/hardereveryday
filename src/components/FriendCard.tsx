@@ -2,7 +2,7 @@ import { HeartHandshake, Video, VideoOff } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, canHelp, findLogIn, helpersOf, lacksVideo, nameOf, rescueForTarget, summaryOfLog, walletOf } from '../lib/selectors'
+import { badgeFor, canHelp, findLogIn, helpersOf, lacksVideo, nameOf, rescueForTarget, summaryOfLog } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -14,6 +14,9 @@ import { SaveDayButton } from './SaveDay'
 import { ScheduledSkipsButton } from './SkipBadges'
 import { Pill } from './ui'
 
+/** How a day off came about, before the number of skips it used. */
+const RESTED: Partial<Record<E.ResolvedVia, string>> = { auto_skip: '⏰ Auto-skipped,', pulled_scheduled_skip: '🪝 Missed,', missed_skip: '🪙 Missed,' }
+
 export function FriendCard({ profile, date, onHelp }: { profile: Profile; date: E.ISODate; onHelp?: (p: Profile) => void }) {
   const { snapshot, today, me, canPlan } = useApp()
   const [open, setOpen] = useState(false)
@@ -21,22 +24,20 @@ export function FriendCard({ profile, date, onHelp }: { profile: Profile; date: 
   const meta = BADGE_META[badge]
   const log = findLogIn(snapshot, profile.id, date)
   const rescue = rescueForTarget(snapshot, profile.id, date)
-  const wallet = walletOf(snapshot, profile.id, date)
   const summary = summaryOfLog(log)
   const used = (log?.expiring_skips_used ?? 0) + (log?.banked_skips_used ?? 0)
   const helpable = canHelp(snapshot, profile, date, today) && canPlan(date)
-  const sosLabel = badge === 'SOS' && wallet.expiringLeft + wallet.banked > 0 ? '🆘 Not enough skips!' : meta.label
 
   return (
     <article
       className={cx(
         'relative flex min-h-[10.5rem] flex-col items-center rounded-3xl border-[3px] bg-white px-3 pt-5 pb-3 text-center shadow-[0_4px_0_0_var(--color-line)]',
         meta.border,
-        badge === 'SOS' && 'animate-pulse-soft bg-sos-wash/40',
+        badge === 'SOS' && 'pulse-ring bg-sos-wash/40',
       )}
     >
       <div className="absolute -top-3 left-1/2 -translate-x-1/2">
-        <Pill tone={meta.tone}>{badge === 'SOS' ? sosLabel : meta.label}</Pill>
+        <Pill tone={meta.tone}>{meta.label}</Pill>
       </div>
       <button
         type="button"
@@ -64,8 +65,7 @@ export function FriendCard({ profile, date, onHelp }: { profile: Profile; date: 
         {(badge === 'CLEARED' || badge === 'SPECIAL') && <span>{summary || 'Workout logged'}</span>}
         {badge === 'RESTING' && (
           <span>
-            {log?.resolved_via === 'auto_skip' ? '⏰ Auto-skipped, ' : log?.resolved_via === 'pulled_scheduled_skip' ? '🪝 Missed, ' : 'Used '}
-            {used} skip{used === 1 ? '' : 's'}
+            {(log && RESTED[log.resolved_via ?? 'skip']) ?? 'Used'} {used} skip{used === 1 ? '' : 's'}
           </span>
         )}
         {badge === 'SAVED' && rescue && (

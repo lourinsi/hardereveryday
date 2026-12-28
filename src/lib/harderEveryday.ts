@@ -53,7 +53,7 @@ export const BOSS_SKIP_COST = 2
 export const RESCUE_BONUS = 1
 /** A missed day can be saved by friends this many times a month, over all of someone's groups. Twin of he_max_rescues. */
 export const MAX_RESCUES_PER_MONTH = 2
-/** Full challenge days after a missed one to sort it out, once a month. */
+/** Full challenge days after a missed one to sort it out: once a month, or whenever a skip covers the day meanwhile. */
 export const GRACE_DAYS = 3
 /** Shortest note that clears a missed day by itself. */
 export const GRACE_NOTE_MIN = 3
@@ -95,8 +95,12 @@ export type LogStatus = 'PENDING' | 'CLEARED' | 'SPECIAL_CLEARED' | 'SKIPPED' | 
 export type SkipBucket = 'EXPIRING' | 'BANKED'
 /** GRACE and LAST_CHANCE: still in the game, but with a missed day to sort out before a cutoff. */
 export type MemberStatus = 'ACTIVE' | 'GRACE' | 'LAST_CHANCE' | 'ELIMINATED'
-/** How a day got settled. 'elsewhere': worked out in another group while they were away from this one. */
-export type ResolvedVia = 'normal' | 'skip' | 'auto_skip' | 'pulled_scheduled_skip' | 'rescue' | 'grace_self' | 'elsewhere'
+/**
+ * How a day got settled. 'auto_skip': it closed unfinished and a free skip covers it, which comes back if they log it late
+ * (lateUntil). 'missed_skip': a missed day that a skip has paid for since. 'elsewhere': worked out in another group while
+ * they were away from this one.
+ */
+export type ResolvedVia = 'normal' | 'skip' | 'auto_skip' | 'missed_skip' | 'pulled_scheduled_skip' | 'rescue' | 'grace_self' | 'elsewhere'
 export type RescueMode = 'SOLO' | 'COOP'
 export type RescueStatus = 'OPEN' | 'COMPLETED' | 'CANCELLED'
 
@@ -731,6 +735,22 @@ export function forecastSkips(
 
 export const canAffordSkip = (iso: ISODate, wallet: WalletState) => planSkipSpend(skipCostOf(iso), wallet).affordable
 
+/**
+ * What scheduled rest days hold of the skips in hand, soonest first, and the reserved ones that leaves free. They can also
+ * count on reserved skips that later months will add, but only the ones in hand can pay for anything now.
+ */
+function setAside(scheduled: readonly ScheduledSkip[], reserved: number) {
+  let free = reserved
+  const held = scheduled
+    .filter((x) => x.affordable)
+    .map((x) => {
+      const fromBanked = Math.min(x.fromBanked, free)
+      free -= fromBanked
+      return { date: x.date, month: yearMonthOf(x.date), fromExpiring: x.fromExpiring, fromBanked }
+    })
+  return { held, free }
+}
+
 // ---------------------------------------------------------------------------
 // Missed days: grace, last chance and the skips that can still pay for them
 // ---------------------------------------------------------------------------
@@ -738,6 +758,9 @@ export const canAffordSkip = (iso: ISODate, wallet: WalletState) => planSkipSpen
 export const isOut = (s: MemberStatus | null | undefined) => s === 'ELIMINATED'
 /** In the game, with a missed day to sort out. */
 export const owesDays = (s: MemberStatus | null | undefined) => s === 'GRACE' || s === 'LAST_CHANCE'
+
+/** A day that closed unfinished can still be logged late for 3 full days: until 4:00 AM on this one. Twin of he_late_until. */
+export const lateUntil = (missed: ISODate): ISODate => addDays(missed, GRACE_DAYS + 1)
 
 /**
  * The time there is to sort out a missed day: 3 full days of grace once a month (that of the missed day), else one last
@@ -751,6 +774,41 @@ export function missedWindow(missed: ISODate, graceUsed: boolean): { status: 'GR
 /** Which grace day it is, 1 to 3. */
 export const graceDay = (today: ISODate, start: ISODate) => Math.min(GRACE_DAYS, Math.max(1, diffDays(start, today) + 1))
 
+/** What can pay for one missed day before its cutoff. */
+export interface MissedFunds {
+  cost: number
+  /** Free skips: the expiring ones of the missed day's own month, and reserved ones in hand. */
+  expiring: number
+  reserved: number
+  /** What each scheduled rest day would add if it were cancelled, soonest first: nothing if it goes by another month's skips. */
+  rests: { date: ISODate; expiring: number; reserved: number }[]
+}
+
+export function fundsForMissed(args: {
+  missed: ISODate
+  /** Reserved skips in hand today. */
+  reserved: number
+  /** Expiring skips left in the missed day's month. */
+  expiringLeft: number
+  /** All rest days scheduled from today on (forecastSkips), soonest first. */
+  scheduled: readonly ScheduledSkip[]
+}): MissedFunds {
+  const { held, free } = setAside(args.scheduled, args.reserved)
+  const rests = args.scheduled.map(({ date }) => {
+    const h = held.find((x) => x.date === date)
+    return { date, expiring: h && h.month === yearMonthOf(args.missed) ? h.fromExpiring : 0, reserved: h?.fromBanked ?? 0 }
+  })
+  return { cost: skipCostOf(args.missed), expiring: rests.reduce((n, x) => n - x.expiring, args.expiringLeft), reserved: free, rests }
+}
+
+/** The skips that pay for it once the rest days in `cancelled` are off, or how many are still missing. Twin of pay_missed_day. */
+export function payForMissed(funds: MissedFunds, cancelled: readonly ISODate[]) {
+  const off = funds.rests.filter((x) => cancelled.includes(x.date))
+  const banked = off.reduce((n, x) => n + x.reserved, funds.reserved)
+  const plan = planSkipSpend(funds.cost, { expiringLeft: off.reduce((n, x) => n + x.expiring, funds.expiring), banked })
+  return { ...plan, short: plan.affordable ? 0 : plan.fromBanked - banked }
+}
+
 /** One skip that pays for (part of) a missed day. */
 export interface OwedCredit {
   missed: ISODate
@@ -762,8 +820,9 @@ export interface OwedCredit {
 /**
  * How the days someone still owes are paid at the cutoff, 4:00 AM on `at`: one credit per skip, or null when it isn't
  * enough for all of them, and then nothing is touched. Oldest day first. Each takes the free expiring skips of its own month,
- * then free reserved ones; after that, rest days scheduled from `at` on give theirs up: same-month expiring before
- * reserved, the soonest day first. A rest on `at` itself, which has just begun, only goes when nothing else is left.
+ * then free reserved ones; after that, scheduled rest days give theirs up: same-month expiring before reserved, the soonest
+ * day first. A rest on `at` itself, which has just begun, only goes when no later one is left, and the one on the day that is
+ * closing right then after that: it makes that day a missed one too, which still beats being out.
  * What a pulled Boss Day has too much is simply free again. Twin of he_plan_owed in supabase/schema.sql.
  */
 export function planOwed(args: {
@@ -777,28 +836,22 @@ export function planOwed(args: {
   scheduled: readonly ScheduledSkip[]
 }): OwedCredit[] | null {
   const { at } = args
-  // Scheduled days can count on reserved skips that later months will add. Only the ones in hand can pay now.
-  let inHand = args.reserved
-  const held = args.scheduled
-    .filter((x) => x.affordable)
-    .map((x) => {
-      const fromBanked = Math.min(x.fromBanked, inHand)
-      inHand -= fromBanked
-      return { date: x.date, month: yearMonthOf(x.date), fromExpiring: x.fromExpiring, fromBanked }
-    })
+  const { held, free } = setAside(args.scheduled, args.reserved)
   const pools: { bucket: SkipBucket; month: string | null; source: ISODate | null; left: number; free: boolean }[] = []
   for (const month of new Set(args.owed.map(yearMonthOf))) {
-    const setAside = held.reduce((n, h) => n + (h.month === month ? h.fromExpiring : 0), 0)
-    pools.push({ bucket: 'EXPIRING', month, source: null, left: args.expiringLeft(month) - setAside, free: true })
+    const taken = held.reduce((n, h) => n + (h.month === month ? h.fromExpiring : 0), 0)
+    pools.push({ bucket: 'EXPIRING', month, source: null, left: args.expiringLeft(month) - taken, free: true })
   }
-  pools.push({ bucket: 'BANKED', month: null, source: null, left: inHand, free: true })
+  pools.push({ bucket: 'BANKED', month: null, source: null, left: free, free: true })
+  const closing = addDays(at, -1)
   for (const h of held) {
-    if (h.date < at) continue
+    if (h.date < closing) continue // a rest day that is over by then
     pools.push({ bucket: 'EXPIRING', month: h.month, source: h.date, left: h.fromExpiring, free: false })
     pools.push({ bucket: 'BANKED', month: null, source: h.date, left: h.fromBanked, free: false })
   }
+  const lastResort = (source: ISODate | null) => (source === closing ? 2 : source === at ? 1 : 0)
   const rank = (p: (typeof pools)[number]) =>
-    [p.free ? 0 : 1, !p.free && p.source === at ? 1 : 0, p.bucket === 'EXPIRING' ? 0 : 1, p.source ?? ''].join('|')
+    [p.free ? 0 : 1, p.free ? 0 : lastResort(p.source), p.bucket === 'EXPIRING' ? 0 : 1, p.source ?? ''].join('|')
   const credits: OwedCredit[] = []
   for (const missed of [...args.owed].sort()) {
     for (let i = 0; i < skipCostOf(missed); i++) {

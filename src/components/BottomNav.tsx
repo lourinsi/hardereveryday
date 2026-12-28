@@ -1,5 +1,6 @@
 import { CalendarDays, Dumbbell, HeartHandshake, ScrollText } from 'lucide-react'
 import { cx } from '../lib/cx'
+import { clampToChallenge } from '../lib/harderEveryday'
 import { useApp, type TabId } from '../state/appContext'
 
 const ITEMS: { id: TabId; label: string; icon: typeof Dumbbell; tint: string }[] = [
@@ -10,7 +11,7 @@ const ITEMS: { id: TabId; label: string; icon: typeof Dumbbell; tint: string }[]
 ]
 
 export function BottomNav() {
-  const { tab, setTab } = useApp()
+  const { tab, setTab, today, setSelectedDate } = useApp()
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto max-w-2xl px-3">
@@ -24,7 +25,10 @@ export function BottomNav() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setTab(id)}
+                onClick={() => {
+                  if (id === 'today') setSelectedDate(clampToChallenge(today))
+                  setTab(id)
+                }}
                 aria-current={active ? 'page' : undefined}
                 className={cx(
                   'btn-press flex flex-col items-center gap-0.5 rounded-2xl py-1.5 font-display text-[13px] font-semibold transition-colors sm:text-sm',

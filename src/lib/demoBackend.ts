@@ -634,7 +634,6 @@ export class DemoBackend implements Backend {
         .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)
         .slice(0, NOTIFICATION_ROWS),
       videos: R.videoStats(db, today).filter(mine),
-      previewWindowOpen: true,
       pushKey: null,
       months: null,
     })
@@ -647,10 +646,6 @@ export class DemoBackend implements Backend {
   subscribe(onChange: () => void) {
     this.listeners.add(onChange)
     return () => void this.listeners.delete(onChange)
-  }
-
-  ensureWallets() {
-    return this.mutate(R.catchUp)
   }
 
   closeOverdueDays() {
@@ -707,6 +702,18 @@ export class DemoBackend implements Backend {
 
   selfClearGraceDay(groupId: string, date: E.ISODate, note: string, proofPosted: boolean) {
     return this.mutate((db) => R.selfClearGraceDay(db, groupId, DEMO_ME, date, note, proofPosted))
+  }
+
+  keepAutoSkip(groupId: string, date: E.ISODate) {
+    return this.mutate((db) => R.keepAutoSkip(db, groupId, DEMO_ME, date))
+  }
+
+  payMissedDay(groupId: string, date: E.ISODate, cancel: readonly E.ISODate[]) {
+    return this.mutate((db) => R.payMissedDay(db, groupId, DEMO_ME, date, cancel))
+  }
+
+  askToSave(groupId: string, date: E.ISODate) {
+    return this.mutate((db) => R.askToSave(db, groupId, DEMO_ME, date))
   }
 
   setDayComment(groupId: string, date: E.ISODate, text: string) {

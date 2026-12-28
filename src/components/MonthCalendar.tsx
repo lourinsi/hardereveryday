@@ -33,6 +33,8 @@ function cellLabel({ family, target }: E.Mission, log?: DailyLog) {
   return family === 'STRENGTH' ? `${target}` : `${target / 10}km`
 }
 
+const CORNER = 'absolute top-0.5 flex flex-col items-center gap-0.5 text-[8px] leading-none sm:text-[10px]'
+
 /** One tap opens the day. Today (or the Preview Date) keeps a coral border and dot. */
 function DayCell({
   date,
@@ -109,23 +111,16 @@ function DayCell({
       <span className="text-[8px] leading-none font-extrabold tracking-tight whitespace-nowrap min-[350px]:text-[9px] sm:text-xs" aria-hidden="true">
         {cellLabel(mission, log)}
       </span>
-      {log?.comment && (
-        <span className="absolute top-0.5 left-0.5 text-[8px] leading-none sm:text-[10px]" aria-hidden="true">
-          💬
-        </span>
-      )}
-      {info.isBoss && <Lock className="absolute top-0.5 right-0.5 size-2.5 text-amber-ink sm:size-3" />}
-      {pulled && (
-        <span className="absolute bottom-0.5 left-0.5 text-[8px] leading-none sm:text-[10px]" aria-hidden="true">
-          🪝
-        </span>
-      )}
-      {noVideo && <VideoOff className="absolute bottom-0.5 left-0.5 size-2.5 opacity-80 sm:size-3" strokeWidth={2.75} aria-hidden="true" />}
-      {helpPlanned && (
-        <span className="absolute right-0.5 bottom-0.5 text-[8px] leading-none sm:text-[10px]" aria-hidden="true">
-          🤝
-        </span>
-      )}
+      {/* Down the sides, clear of the words at the bottom. */}
+      <span className={cx(CORNER, 'left-0.5')} aria-hidden="true">
+        {log?.comment && <span>💬</span>}
+        {pulled && <span>🪝</span>}
+        {noVideo && <VideoOff className="size-2.5 opacity-80 sm:size-3" strokeWidth={2.75} />}
+      </span>
+      <span className={cx(CORNER, 'right-0.5')} aria-hidden="true">
+        {info.isBoss && <Lock className="size-2.5 text-amber-ink sm:size-3" />}
+        {helpPlanned && <span>🤝</span>}
+      </span>
     </button>
   )
 }
@@ -231,8 +226,8 @@ export function MonthCalendar({
         <span>❌ {count('MISSED')}</span>
       </div>
       <p className="mt-2 text-center text-[11px] font-bold text-ink-soft">
-        💪 number = push-ups · 🏃 km = run/walk (or the same in other exercises) · 💬 comment · 🤝 help planned · ⏰ auto-skipped · 🪝 a scheduled skip
-        pulled for a missed day{activeGroup && <> · <VideoOff className="inline size-3 align-[-2px]" strokeWidth={2.75} aria-hidden="true" /> no video yet</>}
+        💪 number = push-ups · 🏃 km = run/walk (or the same in other exercises) · 💬 comment · 🤝 help planned · ⏰ auto-skipped · 🪙 missed, paid for with a skip
+        · 🪝 a scheduled skip pulled for a missed day{activeGroup && <> · <VideoOff className="inline size-3 align-[-2px]" strokeWidth={2.75} aria-hidden="true" /> no video yet</>}
       </p>
       <p className="mt-1 text-center text-xs font-extrabold text-sky-ink">
         👆 {pickFrom ? 'Tap the day you want' : 'Tap a day to open it'}

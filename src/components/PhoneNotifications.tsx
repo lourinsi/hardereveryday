@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { pushState, turnOffPush, turnOnPush, type PushState } from '../lib/push'
+import { PUSH_WHEN, pushState, turnOffPush, turnOnPush, type PushState } from '../lib/push'
 import { useApp } from '../state/appContext'
 import { Toggle } from './ui'
 
 const HELP: Record<PushState, string> = {
-  ON: 'You get them from 9 PM if your day isn’t done, and for event days, even while the app is closed.',
-  OFF: 'Get them from 9 PM if your day isn’t done, and for event days, even while the app is closed.',
+  ON: `You get them ${PUSH_WHEN}, even while the app is closed.`,
+  OFF: `Get them ${PUSH_WHEN}, even while the app is closed.`,
   BLOCKED: 'They are blocked. Allow notifications for this app in your phone’s or browser’s settings, then come back here.',
   NEEDS_INSTALL: 'On an iPhone, open the app in Safari, tap Share, then Add to Home Screen. Open it from there and turn them on here.',
   UNAVAILABLE: 'This browser can’t show them. Open the app in Chrome or Safari instead.',

@@ -31,7 +31,7 @@ function MyGame() {
 }
 
 function ProfileEditor({ onDone }: { onDone: () => void }) {
-  const { me, backend, run, busy } = useApp()
+  const { me, backend, run, busy, notify } = useApp()
   const [name, setName] = useState(me.display_name)
   const [emoji, setEmoji] = useState(me.avatar_emoji)
   const [color, setColor] = useState(me.avatar_color)
@@ -43,6 +43,7 @@ function ProfileEditor({ onDone }: { onDone: () => void }) {
     }, 'Profile updated ✨')
     if (saved) onDone()
   }
+  const signOut = () => backend.signOut().catch((err: unknown) => notify(`Couldn't sign out: ${err instanceof Error ? err.message : String(err)}`, 'error'))
   return (
     <form
       className="space-y-4"
@@ -100,7 +101,7 @@ function ProfileEditor({ onDone }: { onDone: () => void }) {
         {busy ? 'Saving…' : 'Save profile'}
       </ChunkyButton>
       <div className="border-t-2 border-dashed border-line pt-3 text-center">
-        <ChunkyButton tone="white" size="sm" onClick={() => void run(() => backend.signOut())}>
+        <ChunkyButton tone="white" size="sm" onClick={() => void signOut()}>
           <LogOut className="size-4" /> {backend.mode === 'demo' ? 'Sign out of the demo' : 'Sign out'}
         </ChunkyButton>
       </div>

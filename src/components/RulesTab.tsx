@@ -36,6 +36,7 @@ const REASONS: Record<string, string> = {
   SKIP_DAY_AUTO: `Auto-skip at ${E.CUTOFF}`,
   SKIP_BOSS_DAY_AUTO: `Auto-skip at ${E.CUTOFF} (Boss Day)`,
   SKIP_PULLED: 'Scheduled skip pulled for a missed day',
+  SKIP_RETURNED: 'Back again: you logged the day late',
   // Ledger rows written by the earlier rule set.
   SKIP_LOCKED_DAY: 'Rest day (month-end)',
   SKIP_LOCKED_DAY_AUTO: 'Auto-skip (month-end)',
@@ -196,30 +197,37 @@ export function RulesTab() {
           </p>
           <p>Expiring skips always burn first; reserved covers the rest (mixing allowed on {E.BOSS_SKIP_COST}-skip Boss Days). Scheduled rest days set theirs aside in the same order.</p>
           <p>
-            <b>Auto-skip:</b> a day you leave unfinished uses up free skips by itself when it closes. Expiring ones first, and only those of its own month.
+            <b>Auto-skip:</b> a day you leave unfinished uses up free skips by itself when it closes. Expiring ones first, and only those of its own month. They come back
+            if you only forgot to log it.
           </p>
           <p className="font-extrabold">
             The only ways to earn more: +{E.SPECIAL_EVENT_BONUS} reserved per Special Event, +{E.RESCUE_BONUS} per friend you help, +{E.PERFECT_MONTH_BONUS} per
             perfect month.
           </p>
           <p>
-            🏅 Perfect month = you worked out every day of it, yourself, from the 1st to the last, without using a skip. The +{E.PERFECT_MONTH_BONUS} reserved
+            🏅 Perfect month = you worked out every day of it, yourself and on time, from the 1st to the last, without using a skip. The +{E.PERFECT_MONTH_BONUS} reserved
             lands when the month ends.
           </p>
         </RuleCard>
 
         <RuleCard emoji="⏳" title="Missed a day?" tone="bg-sos-wash">
-          <p>Only a day your free skips can&apos;t pay for counts as missed. Then:</p>
           <p>
-            <b>Grace period</b>, once a month: {E.GRACE_DAYS} full days to do it late and clear it, with a short note or with your proof posted in the group chat. Days you
-            miss in between are added, but the deadline stays. Miss Apr 11, and you have Apr 12, 13 and 14: it ends Apr 15, {E.CUTOFF}.
+            Not logged by {E.CUTOFF}? Then the app asks: <b>did you forget to log it, or did you rest?</b>
           </p>
           <p>
-            <b>Last chance</b>, when that month&apos;s grace is used up: you can&apos;t clear it yourself any more. Only a friend can save it, the day after.
+            <b>With a free skip</b> nothing is lost: it covers the day for now. Log the day within {E.GRACE_DAYS} full days, with a short note or with your proof posted in the
+            group chat, and the skip comes back. Miss Apr 11, and you have until Apr 15, {E.CUTOFF}. If you rested, it is used.
           </p>
           <p>
-            <b>At the deadline</b> your closest scheduled skips pay for what is left, and those days are workout days again. If they can&apos;t cover all of it they stay
-            untouched, and you&apos;re <b>eliminated</b>: libre food for the group 🍕
+            <b>Without one</b> it&apos;s a missed day. Pick a rest day you scheduled and use its skip instead, ask a friend to save you (only the day after), or log it late. That
+            last one is the <b>grace period</b>: once a month, the same {E.GRACE_DAYS} full days. Days you miss in between are added, but the deadline stays.
+          </p>
+          <p>
+            <b>Last chance</b>, when that month&apos;s grace is used up: one day, and only a skip or a friend can still save it.
+          </p>
+          <p>
+            <b>At the deadline</b> your skips pay for what is left, the closest scheduled ones too, and those days are workout days again. If they can&apos;t cover all of it
+            they stay untouched, and you&apos;re <b>eliminated</b>: libre food for the group 🍕
           </p>
         </RuleCard>
 
@@ -242,8 +250,12 @@ export function RulesTab() {
             day. They get a 🔔 and accept it or not. If they asked for help themselves, that&apos;s already a yes.
           </p>
           <p>
-            You can both change your mind, before the day and on the day itself, until it&apos;s marked as helped: they can turn a yes into a no or a no into a
-            yes, and you can step out or come back.
+            You can both change your mind, before the day and on the day itself, until it&apos;s done: they can turn a yes into a no or a no into a yes, and you can step out or
+            come back.
+          </p>
+          <p>
+            Log their workout on top of yours and it counts by itself at {E.CUTOFF}, or right away with “Mark as helped”. If it isn&apos;t all logged by then it doesn&apos;t
+            count, and you both get a 🔔.
           </p>
           <p>
             <b>Solo</b> = your 1× + their 1× → you get +1. <b>Co-op</b> = 2 helpers each do their 1× and split the friend&apos;s 1× → +1 total, the friend
@@ -268,8 +280,9 @@ export function RulesTab() {
             chat gets its own video.
           </p>
           <p>
-            Joining a group starts a fresh game there, from that day on. <b>Leaving doesn&apos;t stop the clock:</b> come back and you go on where you left off, days in
-            between included. Workouts you did elsewhere cover them, the others cost skips or can put you out. Months you were away for bring no skips.
+            Joining a group starts a fresh game there, from that day on. If you already did today&apos;s workout, it comes along.{' '}
+            <b>Leaving doesn&apos;t stop the clock:</b> come back and you go on where you left off, days in between included. Workouts you did elsewhere cover them, the
+            others cost skips or can put you out. Months you were away for bring no skips.
           </p>
         </RuleCard>
 
@@ -324,7 +337,7 @@ export function RulesTab() {
             {ledger.map((t) => (
               <li key={t.id} className="flex items-center gap-3 py-2 text-sm font-bold">
                 <span className="w-14 shrink-0 text-xs text-ink-soft">{t.log_date ? E.formatShortDate(t.log_date) : '—'}</span>
-                <span className="min-w-0 flex-1 truncate">
+                <span className="min-w-0 flex-1 leading-snug">
                   {t.bucket === 'BANKED' ? '🪙' : '⏳'} {t.source_date ? `Skip of ${E.formatShortDate(t.source_date)}, pulled for this missed day` : (REASONS[t.reason] ?? t.reason)}
                 </span>
                 <span className={cx('font-display text-base tabular-nums', t.delta > 0 ? 'text-mint-deep' : 'text-sos-ink')}>

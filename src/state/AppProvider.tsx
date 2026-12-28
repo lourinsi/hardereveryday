@@ -4,20 +4,20 @@ import { Toasts } from '../components/Toasts'
 import { Splash } from '../components/Splash'
 import type { DemoBackend } from '../lib/demoBackend'
 import * as E from '../lib/harderEveryday'
-import { membersOf, myGroups, personalSpace, scopeToGroup, stillIn, walletOf, withDayEdits, type DayPatch } from '../lib/selectors'
+import { capital } from '../lib/notifications'
+import { membersOf, myGroups, personalSpace, scopeToGroup, withDayEdits, type DayPatch } from '../lib/selectors'
 import type { Backend, World } from '../lib/types'
 import {
   AppContext,
   readStoredGroup,
-  readStoredPreview,
   storeGroup,
-  storePreview,
   type AppState,
   type GroupSheetView,
   type TabId,
   type ToastMsg,
   type ToastTone,
 } from './appContext'
+import { navigate } from './overlays'
 import { ME_PARAM, historyState, parseRoute, routeHash, type Route, type RouteHistoryState } from './route'
 
 // Module-level state: only one provider is mounted at a time.
@@ -27,6 +27,8 @@ let appliedSeq = 0
 /** What the screen needs, for whichever reload comes next: these months, and video streaks up to this day. */
 let needs: { months: readonly string[]; today: E.ISODate } = { months: [], today: E.CHALLENGE_START }
 let dayEditSeq = 0
+/** The address on screen. */
+let shownHash = ''
 /** The last write per group, day and switch (skip, strength / cardio), so quick taps reach the server in order. These never reject. */
 const dayWrites = new Map<string, Promise<void>>()
 
@@ -41,29 +43,32 @@ interface DayEdit {
   settledBy?: number
 }
 
-/** The real time, and the app's: the demo runs on its own clock, which Preview Date moves. */
-const readClock = (demo: DemoBackend | null) => ({ real: Date.now(), now: demo ? demo.now() : Date.now() })
+/** The time. The demo runs on its own clock, which Preview Date moves. */
+const readClock = (demo: DemoBackend | null) => (demo ? demo.now() : Date.now())
 
 /** After the day has changed while the app was open, how long until it asks the server again: the two clocks can differ a little. */
 const SECOND_SYNC_MS = 90_000
+/** Back in the app, what is on screen is asked for again when it is older than this. */
+const STALE_MS = 20_000
+/** How often it asks again after a load that failed, and while there is no live connection. */
+const RETRY_MS = 15_000
+const POLL_MS = 60_000
 
 export function AppProvider({ backend, demo, children }: { backend: Backend; demo: DemoBackend | null; children: ReactNode }) {
   const [loaded, setLoaded] = useState<World | null>(null)
   const [dayEdits, setDayEdits] = useState<DayEdit[]>([])
   const world = useMemo(() => loaded && withDayEdits(loaded, dayEdits), [loaded, dayEdits])
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [clock, setClock] = useState(() => readClock(demo))
-  const nowMs = clock.now
-  const realToday = E.getEffectiveToday(clock.real)
-  const [storedPreview, setStoredPreview] = useState<E.ISODate | null>(() => (demo ? null : readStoredPreview()))
-  const today = demo ? E.getEffectiveToday(nowMs) : (storedPreview ?? realToday)
-  const previewDate = demo ? (today === realToday ? null : today) : storedPreview
+  const [loadedAt, setLoadedAt] = useState(0)
+  const [live, setLive] = useState(true)
+  const [nowMs, setNowMs] = useState(() => readClock(demo))
+  const today = E.getEffectiveToday(nowMs)
   const [selectedDate, setSelectedDate] = useState<E.ISODate>(() => E.clampToChallenge(today))
   const [hash, setHash] = useState(() => window.location.hash)
   const route = useMemo(() => parseRoute(hash), [hash])
   const tab = route.tab
   const dateView = route.date
-  /** Grid scroll to put back once Back has returned from a Date View and the grid has rendered. */
+  /** Scroll to put back once Back has returned to a page and it has rendered. */
   const restoreScroll = useRef<number | null>(null)
   const [toasts, setToasts] = useState<ToastMsg[]>([])
   const [confettiKey, setConfettiKey] = useState(0)
@@ -93,7 +98,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
 
   // 1-second clock for countdowns (4:00 AM in Manila / launch).
   useEffect(() => {
-    const t = setInterval(() => setClock(readClock(demo)), 1000)
+    const t = setInterval(() => setNowMs(readClock(demo)), 1000)
     return () => clearInterval(t)
   }, [demo])
 
@@ -115,11 +120,13 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   // Answers arrive in order; one that was overtaken anyway must not replace fresher data.
   const reload = useCallback(() => {
     const seq = ++loadSeq
+    const askedAt = Date.now()
     return backend.load(needs.months, needs.today).then(
       (next) => {
         if (seq < appliedSeq) return
         appliedSeq = seq
         setLoaded(next)
+        setLoadedAt(askedAt)
         setDayEdits((list) => (list.length ? list.filter((x) => x.settledBy === undefined || seq < x.settledBy) : list))
         setLoadError(null)
       },
@@ -129,13 +136,46 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     )
   }, [backend])
 
-  useEffect(() => {
-    void reload()
-    return backend.subscribe(() => {
-      if (demo) setClock(readClock(demo))
-      void reload()
-    })
-  }, [backend, demo, reload])
+  /** The last time it asked the server to close the days that are over: on which day, and whether that worked. */
+  const closing = useRef<{ day: E.ISODate; done: Promise<boolean> } | null>(null)
+  const [unclosed, setUnclosed] = useState(false)
+  /** Closes the days that are over: once on each day, as this month's skips come with it. Again if that went wrong. */
+  const close = useCallback((): Promise<boolean> => {
+    const day = E.getEffectiveToday(readClock(demo))
+    if (day < E.CHALLENGE_START) return Promise.resolve(true)
+    if (closing.current?.day !== day) {
+      const done: Promise<boolean> = Promise.resolve()
+        .then(() => backend.closeOverdueDays())
+        .then(
+          () => true,
+          (err: unknown) => {
+            console.warn('Closing days failed', err)
+            return false
+          },
+        )
+        .then((ok) => {
+          // Not if the next day has begun since.
+          if (closing.current?.done === done) {
+            if (!ok) closing.current = null
+            setUnclosed(!ok)
+          }
+          return ok
+        })
+      closing.current = { day, done }
+    }
+    return closing.current.done
+  }, [backend, demo])
+  const sync = useCallback(() => close().then(reload), [close, reload])
+
+  // Friends' changes arrive by themselves while the app is open and connected.
+  useEffect(
+    () =>
+      backend.subscribe(() => {
+        setNowMs(readClock(demo))
+        void sync()
+      }, setLive),
+    [backend, demo, sync],
+  )
 
   const isLoaded = useCallback((date: E.ISODate) => !loaded?.months || loaded.months.includes(E.yearMonthOf(date)), [loaded])
   const missingMonths = loaded?.months ? needed.filter((m) => !loaded.months?.includes(m)).join() : ''
@@ -143,57 +183,76 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     if (missingMonths) void reload()
   }, [missingMonths, reload])
 
-  // When "today" changes (4:00 AM or Preview Date), jump the view and sync rules.
-  const [syncedToday, setSyncedToday] = useState(today)
-  if (syncedToday !== today) {
-    setSyncedToday(today)
+  // When "today" changes (4:00 AM or Preview Date), jump the view.
+  const [shownToday, setShownToday] = useState(today)
+  if (shownToday !== today) {
+    setShownToday(today)
     setSelectedDate(E.clampToChallenge(today))
   }
+  // On opening the app, and when a new day begins.
   useEffect(() => {
-    const sync = async () => {
-      try {
-        if (E.isInChallenge(today)) await backend.ensureWallets(E.yearMonthOf(today))
-        // Server-side closing follows the real clock (never the preview date).
-        if (realToday > E.CHALLENGE_START) await backend.closeOverdueDays()
-        await reload()
-      } catch (err) {
-        console.warn('Daily sync failed', err)
-      }
-    }
     void sync()
-    const justChanged = Date.now() - E.closesAt(E.addDays(realToday, -1)) < SECOND_SYNC_MS
-    if (demo || !justChanged) return
-    const again = setTimeout(() => void sync(), SECOND_SYNC_MS)
+    if (demo || Date.now() - E.closesAt(E.addDays(today, -1)) > SECOND_SYNC_MS) return
+    const again = setTimeout(() => {
+      closing.current = null
+      void sync()
+    }, SECOND_SYNC_MS)
     return () => clearTimeout(again)
-  }, [backend, demo, today, realToday, reload])
+  }, [demo, today, sync])
+  // Nothing arrives while the phone sleeps or is offline, so it asks on the way back.
+  useEffect(() => {
+    if (demo) return
+    const wake = () => {
+      if (document.hidden) return
+      setNowMs(Date.now())
+      // On another day than before it syncs by itself, see above.
+      if (E.getEffectiveToday() === today && (unclosed || Date.now() - loadedAt > STALE_MS)) void sync()
+    }
+    document.addEventListener('visibilitychange', wake)
+    window.addEventListener('pageshow', wake)
+    window.addEventListener('online', wake)
+    return () => {
+      document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('pageshow', wake)
+      window.removeEventListener('online', wake)
+    }
+  }, [demo, today, loadedAt, unclosed, sync])
+  const outdated = !!loadError || !live
+  const retryMs = demo ? null : loadError || unclosed ? RETRY_MS : live ? null : POLL_MS
+  useEffect(() => {
+    if (!retryMs) return
+    const t = setInterval(async () => {
+      if (document.hidden || !navigator.onLine) return
+      // Where only the closing went wrong, there is nothing new to load until it works.
+      if ((await close()) || outdated) await reload()
+    }, retryMs)
+    return () => clearInterval(t)
+  }, [retryMs, outdated, close, reload])
 
-  // A group I just created or joined (or "Just me", after leaving the last one) has no skips for this month yet.
   const meId = loaded?.meId ?? null
-  const needsWallet =
-    !!snapshot && E.isInChallenge(today) && stillIn(snapshot, snapshot.meId) && !walletOf(snapshot, snapshot.meId, today).hasWallet
-  useEffect(() => {
-    if (!needsWallet) return
-    backend.ensureWallets(E.yearMonthOf(today)).then(reload, (err: unknown) => console.warn('Adding skips failed', err))
-  }, [needsWallet, spaceId, today, backend, reload])
 
-  // Back / Forward (and hand-edited hashes) re-read the URL. Only popstate restores the grid's
+  // Back / Forward (and hand-edited hashes) re-read the URL. Only popstate restores the page's
   // scroll: hashchange can follow it a task later, after the restore has already run.
+  const showHash = useCallback(() => {
+    shownHash = window.location.hash
+    setHash(shownHash)
+  }, [])
   useEffect(() => {
+    shownHash = window.location.hash
     // Back to a Calendar entry also goes back to the group it showed (unless I've left it since).
     const followGroup = () => {
       const { group } = parseRoute(window.location.hash)
       if (group && groupsRef.current.some((g) => g.id === group)) setGroupPref(group)
     }
     const onPop = () => {
+      if (window.location.hash === shownHash) return // only a sheet closed (overlays.ts)
       followGroup()
-      const r = parseRoute(window.location.hash)
-      const y = historyState().heScrollY
-      restoreScroll.current = r.tab === 'calendar' && !r.date && y !== undefined ? y : null
-      setHash(window.location.hash)
+      restoreScroll.current = historyState().heScrollY ?? 0
+      showHash()
     }
     const onHash = () => {
       followGroup()
-      setHash(window.location.hash)
+      showHash()
     }
     window.addEventListener('popstate', onPop)
     window.addEventListener('hashchange', onHash)
@@ -201,26 +260,19 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       window.removeEventListener('popstate', onPop)
       window.removeEventListener('hashchange', onHash)
     }
-  }, [])
+  }, [showHash])
   useLayoutEffect(() => {
     if (restoreScroll.current === null) return
     window.scrollTo({ top: restoreScroll.current, behavior: 'instant' })
     restoreScroll.current = null
   }, [hash])
 
-  const go = useCallback((next: Route, mode: 'push' | 'replace', state: RouteHistoryState | null = null) => {
-    if (mode === 'push') window.history.pushState(state, '', routeHash(next))
-    else window.history.replaceState(state, '', routeHash(next))
-    setHash(window.location.hash)
-  }, [])
-
-  const setPreviewDate = useCallback(
-    (d: E.ISODate | null) => {
-      if (demo) return demo.setToday(d)
-      storePreview(d)
-      setStoredPreview(d)
+  const go = useCallback(
+    (next: Route, mode: 'push' | 'replace', state: RouteHistoryState | null = null) => {
+      navigate(routeHash(next), mode, state)
+      showHash()
     },
-    [demo],
+    [showHash],
   )
 
   const notify = useCallback((text: string, tone: ToastTone = 'info') => {
@@ -243,7 +295,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
         await reload()
         return result
       } catch (err) {
-        notify(err instanceof Error ? err.message : String(err), 'error')
+        notify(capital(err instanceof Error ? err.message : String(err)), 'error')
         return undefined
       } finally {
         setBusy(false)
@@ -317,7 +369,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
           group: activeGroupId,
         },
         'replace',
-        window.history.state as RouteHistoryState | null,
+        historyState(),
       ),
     [go, calendarMonth, calendarPersonId, friendParam, activeGroupId],
   )
@@ -333,8 +385,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const openDateView = useCallback(
     (date: E.ISODate) => {
       const grid: Route = { tab: 'calendar', date: null, month: calendarMonth, friend: friendParam(calendarPersonId), group: activeGroupId }
-      // Pin the grid's month, friend and scroll on its own entry, so Back lands exactly where you were.
-      window.history.replaceState({ ...historyState(), heScrollY: window.scrollY } satisfies RouteHistoryState, '', routeHash(grid))
+      // Pin the grid's month and friend on its own entry, so Back lands exactly where you were.
+      go(grid, 'replace', historyState())
       go({ ...grid, date, month: null }, 'push', { heDateView: true })
       window.scrollTo({ top: 0, behavior: 'instant' })
     },
@@ -344,7 +396,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const stepDateView = useCallback(
     (date: E.ISODate) => {
       const cur = parseRoute(window.location.hash)
-      if (cur.date) go({ ...cur, date }, 'replace', window.history.state as RouteHistoryState | null)
+      if (cur.date) go({ ...cur, date }, 'replace', historyState())
     },
     [go],
   )
@@ -379,25 +431,15 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       if (cur.tab !== 'calendar') return
       // Keep inspecting the same friend if they're in this group too, else fall back to my own calendar.
       const stays = !!world && membersOf(world, id).some((m) => m.user_id === calendarPersonId)
-      go({ ...cur, group: id, friend: stays ? friendParam(calendarPersonId) : ME_PARAM }, 'replace', window.history.state as RouteHistoryState | null)
+      go({ ...cur, group: id, friend: stays ? friendParam(calendarPersonId) : ME_PARAM }, 'replace', historyState())
     },
     [go, world, calendarPersonId, friendParam],
   )
 
-  // The server accepts today's date when it is the real challenge day, or while its
-  // preview window is open (demo: always; Supabase: before launch or app_config.preview_mode).
-  const serverAccepts = useCallback(
-    (date: E.ISODate, allowLater: boolean) =>
-      !!snapshot?.previewWindowOpen || date === realToday || (allowLater && date > realToday),
-    [snapshot, realToday],
-  )
-  const isLive = useCallback((date: E.ISODate) => E.isInChallenge(date) && date === today && serverAccepts(date, false), [today, serverAccepts])
+  const isLive = useCallback((date: E.ISODate) => E.isInChallenge(date) && date === today, [today])
   const inGame = !!me && !E.isOut(me.status)
   const canLog = useCallback((date: E.ISODate) => inGame && isLive(date), [inGame, isLive])
-  const canPlan = useCallback(
-    (date: E.ISODate) => inGame && E.isInChallenge(date) && date >= today && serverAccepts(date, true),
-    [inGame, today, serverAccepts],
-  )
+  const canPlan = useCallback((date: E.ISODate) => inGame && E.isInChallenge(date) && date >= today, [inGame, today])
 
   const value = useMemo<AppState | null>(
     () =>
@@ -414,10 +456,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             groupSheet,
             openGroupSheet,
             me,
-            realToday,
             today,
-            previewDate,
-            setPreviewDate,
             selectedDate,
             setSelectedDate,
             nowMs,
@@ -436,6 +475,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             isLive,
             isLoaded,
             loadError,
+            loadedAt,
+            live,
             canPlan,
             notify,
             celebrate,
@@ -458,10 +499,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       setActiveGroup,
       groupSheet,
       me,
-      realToday,
       today,
-      previewDate,
-      setPreviewDate,
       selectedDate,
       nowMs,
       tab,
@@ -479,6 +517,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       isLive,
       isLoaded,
       loadError,
+      loadedAt,
+      live,
       canPlan,
       notify,
       celebrate,
@@ -501,8 +541,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
               ? 'Setting up your profile… (if this sticks, re-run supabase/schema.sql)'
               : 'Warming up…'
         }
-        onRetry={loadError || (loaded && !me) ? () => void reload() : undefined}
-        onSignOut={() => void backend.signOut()}
+        onRetry={loadError || (loaded && !me) ? () => void sync() : undefined}
+        onSignOut={() => void backend.signOut().catch((err: unknown) => console.warn('Signing out failed', err))}
       />
     )
   }

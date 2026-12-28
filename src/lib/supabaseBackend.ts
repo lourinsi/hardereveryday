@@ -1,12 +1,12 @@
 /**
  * Live backend: reads the tables (RLS returns only what happened in my own groups)
  * and performs every mutation through the SECURITY DEFINER RPCs in schema.sql.
- * Realtime postgres_changes trigger a debounced reload.
+ * Realtime postgres_changes trigger a debounced reload, unless they only bring what is already loaded.
  *
  * Logs are by far the biggest table, so they are fetched a month at a time and kept: after that,
  * a reload only asks for rows changed since the last one.
  */
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { RealtimePostgresChangesPayload, SupabaseClient } from '@supabase/supabase-js'
 import * as E from './harderEveryday'
 import { turnOffPush } from './push'
 import {
@@ -34,20 +34,63 @@ const PAGE = 1000
 const OVERLAP_MS = 60_000
 const LEDGER_ROWS = 200
 
+/** When the live connection takes longer than this after a load began, what changed in between is loaded again. */
+const SLOW_JOIN_MS = 3000
+
 /** The database is older than this build: a table, column or function is missing. */
 const OUTDATED = new Set(['PGRST202', 'PGRST204', 'PGRST205', '42P01', '42703', '42883'])
-const fail = (what: string, error: { code?: string; message: string }) =>
-  new BackendError(OUTDATED.has(error.code ?? '') ? 'the database needs an update — re-run supabase/schema.sql' : what + error.message)
+/** How browsers say that a request never got through. */
+const UNREACHABLE = /failed to fetch|networkerror|load failed|network connection|timed out|aborted/i
+function fail(what: string, error: { code?: string; message: string }) {
+  if (OUTDATED.has(error.code ?? '')) return new BackendError('the database needs an update — re-run supabase/schema.sql')
+  if (!error.code && UNREACHABLE.test(error.message)) return new BackendError('no connection, check your internet')
+  return new BackendError(what + error.message)
+}
 
 const logKey = (l: DailyLog) => `${l.group_id}|${l.user_id}|${l.log_date}`
 const monthEnd = (ym: string) => `${ym}-${E.daysInMonth(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1)}`
 
 type Query = ReturnType<ReturnType<SupabaseClient['from']>['select']>
 
+type Row = Record<string, unknown>
+type Change = RealtimePostgresChangesPayload<Row>
+
+/** The tables that changes come in for: where their rows are in the loaded world, and what tells those apart. */
+const WATCHED: Record<string, { rows: (w: World) => readonly object[]; key: readonly string[] }> = {
+  daily_logs: { rows: (w) => w.logs, key: ['group_id', 'user_id', 'log_date'] },
+  profiles: { rows: (w) => w.accounts, key: ['id'] },
+  monthly_wallets: { rows: (w) => w.wallets, key: ['group_id', 'user_id', 'year_month'] },
+  rescue_requests: { rows: (w) => w.rescues, key: ['id'] },
+  groups: { rows: (w) => w.groups, key: ['id'] },
+  group_members: { rows: (w) => w.groupMembers, key: ['group_id', 'user_id'] },
+  group_players: { rows: (w) => w.players, key: ['group_id', 'user_id'] },
+  notifications: { rows: (w) => w.notifications, key: ['id'] },
+  // Everything was wiped (reset_at), or push got its key: always loads again.
+  app_config: { rows: () => [], key: ['id'] },
+}
+
+const isTime = (x: unknown): x is string => typeof x === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:/.test(x)
+/** The same value, however the two ways of getting it write it down. */
+const same = (a: unknown, b: unknown) =>
+  (a ?? null) === (b ?? null) ||
+  (isTime(a) && isTime(b) && Date.parse(a) === Date.parse(b)) ||
+  (typeof a === 'number' && typeof b === 'string' && a === Number(b)) ||
+  (typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b))
+
+/** Whether the loaded world already has this change. When in doubt it doesn't. */
+function hasChange(w: World, change: Change): boolean {
+  const { rows, key } = WATCHED[change.table]
+  const row: Row = change.eventType === 'DELETE' ? change.old : change.new
+  if (key.some((k) => row[k] === undefined)) return false
+  const mine = rows(w).find((x) => key.every((k) => same((x as Row)[k], row[k]))) as Row | undefined
+  if (change.eventType === 'DELETE') return !mine
+  return !!mine && Object.keys(row).every((k) => same(mine[k], row[k]))
+}
+
 /** Logs and skip history kept between loads. */
 interface Cache {
-  /** The groups it was filled for: joining one reveals older rows, so then it starts over. */
-  groups: string
+  /** The groups it was filled for, and when everything was last wiped. Joining one reveals older rows, so then it starts over. */
+  scope: string
   months: Set<string>
   logs: Map<string, DailyLog>
   /** Newest updated_at seen (the server's clock, never this device's). */
@@ -66,6 +109,9 @@ export class SupabaseBackend implements Backend {
   private today: E.ISODate = E.getEffectiveToday()
   private running: Promise<World> | null = null
   private waiting: Promise<World> | null = null
+  /** When the last load began, and what the last one that worked brought. */
+  private startedAt = 0
+  private world: World | null = null
 
   constructor(client: SupabaseClient, userId: string) {
     this.client = client
@@ -115,6 +161,7 @@ export class SupabaseBackend implements Backend {
   }
 
   private start(): Promise<World> {
+    this.startedAt = Date.now()
     const load = this.fetchWorld([...this.wanted].sort()).finally(() => {
       if (this.running === load) this.running = null
     })
@@ -130,20 +177,27 @@ export class SupabaseBackend implements Backend {
       this.fetchAll<Account>('profiles', ['id']),
       this.fetchAll<MonthlyWallet>('monthly_wallets', ['group_id', 'user_id', 'year_month']),
       // Rescues are few and have no change date: refetch the span on screen, and all from today on. Those can be
-      // months ahead, and one I said no to is still mine to accept.
-      this.fetchAll<RescueRequest>('rescue_requests', ['created_at', 'id'], (q) => {
-        const ahead = `status.eq.OPEN,request_date.gte.${E.getEffectiveToday()}`
-        return q.or(months.length > 0 ? `${ahead},and(request_date.gte.${months[0]}-01,request_date.lte.${monthEnd(months[months.length - 1])})` : ahead)
-      }),
+      // months ahead, and one I said no to is still mine to accept. From any month: help I still owe a thank-you or the skip for.
+      this.fetchAll<RescueRequest>('rescue_requests', ['created_at', 'id'], (q) =>
+        q.or(
+          [
+            'status.eq.OPEN',
+            `request_date.gte.${E.getEffectiveToday()}`,
+            `and(target_user_id.eq.${this.userId},status.eq.COMPLETED,or(fb_story_posted.eq.false,ig_story_posted.eq.false,and(mode.eq.COOP,skip_recipient_id.is.null)))`,
+            ...(months.length > 0 ? [`and(request_date.gte.${months[0]}-01,request_date.lte.${monthEnd(months[months.length - 1])})`] : []),
+          ].join(),
+        ),
+      ),
       this.client.from('app_config').select('*').maybeSingle(),
       this.client.from('notifications').select('*').order('id', { ascending: false }).limit(NOTIFICATION_ROWS),
       this.rpc<PlayerVideos[]>('video_stats', { p_today: this.today }),
     ])
     const [groupMembers, players, accounts, wallets, rescues, config, bell, videos] = small
     if (bell.error) throw fail('notifications: ', bell.error)
-    const cache = await this.refresh(groups.map((g) => g.id).sort().join(), months)
-    const settings = config.data as { preview_mode?: boolean; push_public_key?: string | null } | null
-    return {
+    if (config.error) throw fail('app_config: ', config.error)
+    const settings = config.data as { push_public_key?: string | null; reset_at?: string | null } | null
+    const cache = await this.refresh([settings?.reset_at, ...groups.map((g) => g.id).sort()].join(), months)
+    this.world = {
       meId: this.userId,
       groups,
       groupMembers,
@@ -155,15 +209,15 @@ export class SupabaseBackend implements Backend {
       transactions: [...cache.ledger.values()],
       notifications: (bell.data ?? []) as AppNotification[],
       videos,
-      previewWindowOpen: Boolean(settings?.preview_mode) || E.getEffectiveToday() < E.CHALLENGE_START,
       pushKey: settings?.push_public_key ?? null,
       months: [...cache.months],
     }
+    return this.world
   }
 
   /** Brings the cache up to date: whole months it doesn't have yet, and changed rows for the rest. */
-  private async refresh(groups: string, months: string[]): Promise<Cache> {
-    const old = this.cache?.groups === groups ? this.cache : null
+  private async refresh(scope: string, months: string[]): Promise<Cache> {
+    const old = this.cache?.scope === scope ? this.cache : null
     const lastId = old ? Math.max(0, ...old.ledger.keys()) : 0
     const since = old?.newest ? new Date(Date.parse(old.newest) - OVERLAP_MS).toISOString() : null
     const missing = months.filter((m) => !since || !old?.months.has(m))
@@ -183,7 +237,7 @@ export class SupabaseBackend implements Backend {
     ])
     if (ledger.error) throw fail('skip_transactions: ', ledger.error)
     const next: Cache = {
-      groups,
+      scope,
       months: new Set([...(old?.months ?? []), ...missing]),
       logs: new Map(old?.logs),
       newest: old?.newest ?? '',
@@ -210,25 +264,39 @@ export class SupabaseBackend implements Backend {
     return { ...world, logs, rescues, transactions, months: null }
   }
 
-  subscribe(onChange: () => void) {
+  subscribe(onChange: () => void, onLive: (live: boolean) => void) {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const bump = () => {
-      clearTimeout(timer)
-      timer = setTimeout(onChange, 250)
+    let stopped = false
+    let joined = false
+    let changes: Change[] = []
+    // What I change myself is loaded right after, and then comes in here as well: that needs no second load.
+    const check = async () => {
+      await this.running?.catch(() => undefined)
+      const news = changes.some((x) => !this.world || !hasChange(this.world, x))
+      changes = []
+      if (news && !stopped) onChange()
     }
     const channel = this.client.channel('harder-everyday-sync')
-    for (const table of ['daily_logs', 'profiles', 'monthly_wallets', 'rescue_requests', 'groups', 'group_members', 'group_players', 'notifications']) {
-      channel.on('postgres_changes', { event: '*', schema: 'public', table }, bump)
+    for (const table of Object.keys(WATCHED)) {
+      channel.on<Row>('postgres_changes', { event: '*', schema: 'public', table }, (change) => {
+        changes.push(change)
+        clearTimeout(timer)
+        timer = setTimeout(() => void check(), 250)
+      })
     }
-    channel.subscribe()
+    channel.subscribe((status) => {
+      if (stopped) return
+      const live = status === 'SUBSCRIBED'
+      // Whatever changed while it was away didn't come in.
+      if (live && (joined || (this.startedAt > 0 && Date.now() - this.startedAt > SLOW_JOIN_MS))) onChange()
+      joined ||= live
+      onLive(live)
+    })
     return () => {
+      stopped = true
       clearTimeout(timer)
       void this.client.removeChannel(channel)
     }
-  }
-
-  async ensureWallets(yearMonth: string) {
-    await this.rpc('ensure_wallets_for_month', { p_year_month: yearMonth })
   }
 
   async closeOverdueDays() {
@@ -284,6 +352,18 @@ export class SupabaseBackend implements Backend {
 
   async selfClearGraceDay(groupId: string, date: E.ISODate, note: string, proofPosted: boolean) {
     await this.rpc('self_clear_grace_day', { p_group_id: groupId, p_date: date, p_note: note, p_proof_posted: proofPosted })
+  }
+
+  async keepAutoSkip(groupId: string, date: E.ISODate) {
+    await this.rpc('keep_auto_skip', { p_group_id: groupId, p_date: date })
+  }
+
+  async payMissedDay(groupId: string, date: E.ISODate, cancel: readonly E.ISODate[]) {
+    await this.rpc('pay_missed_day', { p_group_id: groupId, p_date: date, p_cancel: cancel })
+  }
+
+  async askToSave(groupId: string, date: E.ISODate) {
+    await this.rpc('ask_to_save', { p_group_id: groupId, p_date: date })
   }
 
   async setDayComment(groupId: string, date: E.ISODate, text: string) {
@@ -383,6 +463,8 @@ export class SupabaseBackend implements Backend {
   async signOut() {
     // My notifications are not for whoever signs in here next.
     await turnOffPush(this).catch((err: unknown) => console.warn('Turning off phone notifications failed', err))
-    await this.client.auth.signOut()
+    // Only here: other devices stay signed in. This one is signed out even when the server can't be told.
+    const { error } = await this.client.auth.signOut({ scope: 'local' })
+    if (error) console.warn('Telling the server about signing out failed', error)
   }
 }

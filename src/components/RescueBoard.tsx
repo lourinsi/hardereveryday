@@ -3,7 +3,23 @@ import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { dayPhrase, namesOf } from '../lib/notifications'
-import { dayTypeIn, declinedOffers, findLogIn, hasAllHelpers, helpersOf, isInvolved, isWaiting, nameOf, reservedLoadOf, rescuesOn, unitsOfLog, upcomingHelp } from '../lib/selectors'
+import {
+  countsAtClose,
+  dayTypeIn,
+  declinedOffers,
+  doneElsewhere,
+  findLogIn,
+  hasAllHelpers,
+  helpWillCount,
+  helpersOf,
+  isInvolved,
+  isWaiting,
+  nameOf,
+  reservedLoadOf,
+  rescuesOn,
+  unitsOfLog,
+  upcomingHelp,
+} from '../lib/selectors'
 import type { RescueRequest } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { AnswerOffer } from './AnswerOffer'
@@ -17,7 +33,7 @@ import { Checkbox, ChunkyButton, Pill } from './ui'
  * or cardio, whichever theirs is. A missed day is done on the day after it, and shown as what it was for the friend.
  */
 function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string | null; share: number }) {
-  const { snapshot, today } = useApp()
+  const { snapshot, world, today } = useApp()
   const mission = E.missionFor(r.request_date, dayTypeIn(snapshot, r.late ? r.target_user_id : (saviorId ?? r.target_user_id), r.request_date))
   const fmt = (u: number) => E.formatUnits(mission.family, u)
   const load = E.loadUnits(share)
@@ -30,11 +46,13 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
     )
   }
   const p = snapshot.profiles.find((x) => x.id === saviorId)
-  const log = findLogIn(snapshot, saviorId, r.request_date)
+  const here = findLogIn(snapshot, saviorId, r.request_date)
+  // A workout they did in another group counts here too.
+  const log = countsAtClose(here) ? here : (doneElsewhere(world, snapshot.groupId, saviorId, r.request_date) ?? here)
   const onSpecial = log?.mode === 'SPECIAL_EVENT'
   /** Once it's agreed, and the day is here. */
   const underway = r.status === 'OPEN' && !r.late && !!r.accepted_at && r.request_date === today
-  const otherLoads = (log?.rescue_carry_units ?? 0) + reservedLoadOf(snapshot, saviorId, r.request_date) - share
+  const otherLoads = (here?.rescue_carry_units ?? 0) + reservedLoadOf(snapshot, saviorId, r.request_date) - share
   const missing = load - E.carryCapacity(mission, log && !onSpecial ? unitsOfLog(log) : 0, otherLoads)
   const ready = missing <= 0
   return (
@@ -67,7 +85,7 @@ function stateOf(r: RescueRequest, today: E.ISODate) {
 }
 
 function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest) => void }) {
-  const { snapshot, me, today, backend, demo, run, canLog, canPlan, celebrate } = useApp()
+  const { snapshot, world, me, today, backend, demo, run, busy, canLog, canPlan, celebrate } = useApp()
   const target = snapshot.profiles.find((p) => p.id === r.target_user_id)
   if (!target) return null
   const isTarget = r.target_user_id === me.id
@@ -77,6 +95,9 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
   const full = hasAllHelpers(r)
   const waiting = isWaiting(r)
   const tone = r.status === 'COMPLETED' ? 'mint' : r.status === 'OPEN' ? 'amber' : 'slate'
+  // Agreed on, and today is the day.
+  const underway = r.status === 'OPEN' && !r.late && full && !waiting && r.request_date === today
+  const done = underway && helpWillCount(snapshot, r, (id) => doneElsewhere(world, snapshot.groupId, id, today))
 
   const complete = () =>
     run(
@@ -111,6 +132,13 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
         <SaviorRow r={r} saviorId={r.savior_1_id} share={r.savior_1_id ? r.savior_1_share_units : E.loadFor(r.request_date)} />
         {r.mode === 'COOP' && <SaviorRow r={r} saviorId={r.savior_2_id} share={r.savior_2_share_units} />}
       </ul>
+      {underway && (
+        <p className="text-sm font-bold text-ink-soft">
+          {done
+            ? `✅ All of it is logged. It counts by itself at ${E.CUTOFF}, or right away with “Mark as helped”.`
+            : `⏳ It counts by itself at ${E.CUTOFF}, once all of it is logged. If it isn't by then, it doesn't count.`}
+        </p>
+      )}
 
       {r.late && r.status === 'OPEN' && (
         <div className="flex flex-wrap gap-2">
@@ -126,7 +154,7 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
       {r.status === 'OPEN' && !(waiting && isTarget) && canPlan(r.request_date) && (
         <div className="flex flex-wrap gap-2">
           {(isSavior || isTarget) && full && !waiting && canLog(r.request_date) && (
-            <ChunkyButton tone="mint" size="md" onClick={() => void complete()}>
+            <ChunkyButton tone="mint" size="md" disabled={busy} onClick={() => void complete()}>
               <Check className="size-5" /> Mark as helped
             </ChunkyButton>
           )}
@@ -164,6 +192,7 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
             <ChunkyButton
               tone="white"
               size="sm"
+              disabled={busy}
               onClick={() =>
                 void run(
                   () => backend.cancelRescue(r.id),
@@ -186,7 +215,13 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
             {[r.savior_1_id, r.savior_2_id].map(
               (id) =>
                 id && (
-                  <ChunkyButton key={id} tone="amber" size="sm" onClick={() => void run(() => backend.awardCoopSkip(r.id, id), `+1 reserved skip → ${nameOf(snapshot, id)}`)}>
+                  <ChunkyButton
+                    key={id}
+                    tone="amber"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void run(() => backend.awardCoopSkip(r.id, id), `+1 reserved skip → ${nameOf(snapshot, id)}`)}
+                  >
                     🪙 {nameOf(snapshot, id)}
                   </ChunkyButton>
                 ),

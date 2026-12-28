@@ -34,12 +34,8 @@ export interface AppState {
   openGroupSheet: (view: GroupSheetView | null) => void
   /** Me, with my status and skips in the group on screen. */
   me: Profile
-  /** The real challenge day: it changes at 4:00 AM in Manila, not at midnight. */
-  realToday: ISODate
-  /** The challenge day the app acts on: the Preview Date if set, else realToday. Drives every rule in the UI. */
+  /** The challenge day: it changes at 4:00 AM in Manila, not at midnight. In the demo, the day it was moved to (Preview Date). */
   today: ISODate
-  previewDate: ISODate | null
-  setPreviewDate: (d: ISODate | null) => void
   selectedDate: ISODate
   setSelectedDate: (d: ISODate) => void
   /** The time, moving every second. The demo has its own clock. */
@@ -69,8 +65,12 @@ export interface AppState {
   isLive: (date: ISODate) => boolean
   /** False while that month's logs are still on their way. */
   isLoaded: (date: ISODate) => boolean
-  /** Why the last load failed, if it did. */
+  /** Why the last load failed, if it did. It keeps trying by itself. */
   loadError: string | null
+  /** When the last load that worked was asked for. */
+  loadedAt: number
+  /** Whether friends' changes arrive by themselves right now. Without that it asks once a minute. */
+  live: boolean
   /** True when the user may save workout progress or schedule a skip on `date` (today or later). */
   canPlan: (date: ISODate) => boolean
   notify: (text: string, tone?: ToastTone) => void
@@ -96,7 +96,6 @@ export function useApp(): AppState {
 }
 
 // Remembered on this device for real accounts only: Demo Mode saves nothing.
-const PREVIEW_KEY = 'he.previewDate'
 const ACTIVE_GROUP_KEY = 'he.activeGroup.supabase'
 
 export function readStoredGroup(): string | null {
@@ -132,23 +131,5 @@ export function storeSeenReminders(userId: string, keys: readonly string[]) {
     localStorage.setItem(bellKey(userId), JSON.stringify(keys))
   } catch {
     /* ignore */
-  }
-}
-
-export function storePreview(date: ISODate | null) {
-  try {
-    if (date) localStorage.setItem(PREVIEW_KEY, date)
-    else localStorage.removeItem(PREVIEW_KEY)
-  } catch {
-    /* ignore */
-  }
-}
-
-export function readStoredPreview(): ISODate | null {
-  try {
-    const v = localStorage.getItem(PREVIEW_KEY)
-    return v && /^2027-\d{2}-\d{2}$/.test(v) ? v : null
-  } catch {
-    return null
   }
 }

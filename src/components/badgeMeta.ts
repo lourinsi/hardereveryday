@@ -1,3 +1,4 @@
+import { capital } from '../lib/notifications'
 import type { Badge } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import type { Tone } from './ui'
@@ -7,7 +8,7 @@ export const BADGE_META: Record<Badge, { label: string; tone: Tone; border: stri
   SPECIAL: { label: 'Special! +3 🌟', tone: 'violet', border: 'border-violet-400' },
   RESTING: { label: 'Resting 😴', tone: 'slate', border: 'border-slate-300' },
   SAVED: { label: 'Helped 🤝', tone: 'sky', border: 'border-sky-pop/60' },
-  SOS: { label: '🆘 0 skips left!', tone: 'sos', border: 'border-sos' },
+  SOS: { label: '🆘 No skip for today', tone: 'sos', border: 'border-sos' },
   HELP: { label: 'Getting help 🤝', tone: 'sky', border: 'border-sky-pop/60' },
   NOT_YET: { label: 'Not yet ⏳', tone: 'sun', border: 'border-line' },
   MISSED: { label: 'Missed ❌', tone: 'sos', border: 'border-sos/60' },
@@ -22,7 +23,7 @@ export const BADGE_META: Record<Badge, { label: string; tone: Tone; border: stri
 export function dayMeta(log: DailyLog | undefined): { icon: string; words: string; caption?: string } | null {
   switch (log?.status) {
     case 'CLEARED':
-      if (log.resolved_via === 'grace_self') return { icon: '✅', words: 'cleared in the grace period' }
+      if (log.resolved_via === 'grace_self') return { icon: '✅', words: 'cleared, logged late' }
       if (log.resolved_via === 'elsewhere') return { icon: '✅', words: 'worked out in another group' }
       return { icon: '✅', words: 'cleared' }
     case 'SPECIAL_CLEARED':
@@ -30,6 +31,7 @@ export function dayMeta(log: DailyLog | undefined): { icon: string; words: strin
     case 'SKIPPED':
       if (log.resolved_via === 'auto_skip') return { icon: '⏰', words: 'auto-skipped', caption: 'Auto' }
       if (log.resolved_via === 'pulled_scheduled_skip') return { icon: '🪝', words: 'missed, paid for with a scheduled skip', caption: 'Pulled' }
+      if (log.resolved_via === 'missed_skip') return { icon: '🪙', words: 'missed, paid for with a skip', caption: 'Skip' }
       return { icon: '😴', words: 'rest day', caption: 'Skip' }
     case 'SAVED':
       return { icon: '🤝', words: 'helped by a friend', caption: 'Helped' }
@@ -40,3 +42,6 @@ export function dayMeta(log: DailyLog | undefined): { icon: string; words: strin
   }
   return null
 }
+
+/** Those words to start a line with: "Rest day". */
+export const dayWords = (log: DailyLog | undefined): string => capital(dayMeta(log)?.words ?? '')

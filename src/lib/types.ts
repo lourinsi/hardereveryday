@@ -108,6 +108,8 @@ export interface DailyLog {
   resolved_via: ResolvedVia | null
   /** What they wrote to clear a missed day themselves. */
   grace_note: string | null
+  /** When they asked their friends to save this missed day. */
+  save_asked_at: string | null
   /** A rest day was scheduled here, but its skip went to this missed day. */
   pulled_for: ISODate | null
   expiring_skips_used: number
@@ -173,7 +175,9 @@ export type NotificationKind =
   | 'HELP_LEFT'
   | 'HELP_CANCELLED'
   | 'HELP_DONE'
+  | 'HELP_COUNTED'
   | 'HELP_EXPIRED'
+  | 'HELP_FAILED'
   | 'HELP_SKIP'
   | 'THANK_YOU'
   | 'SPECIAL_CLEARED'
@@ -187,6 +191,7 @@ export type NotificationKind =
   | 'REINSTATED'
   | 'MEMBER_JOINED'
   | 'MEMBER_LEFT'
+  | 'REMOVED'
   | 'NEW_OWNER'
 
 /** What a notification has to say besides who and when. */
@@ -198,7 +203,7 @@ export interface NotificationDetail {
   sources?: ISODate[]
   /** The day whose 4:00 AM is the cutoff. */
   deadline?: ISODate
-  /** Whoever left the group: their profile can't be looked up any more. */
+  /** Whoever left the group, or for REMOVED the group itself: neither can be looked up any more. */
   name?: string
 }
 
@@ -250,8 +255,6 @@ export interface World {
   notifications: AppNotification[]
   /** Everyone's verified videos. Someone without any has no row. */
   videos: PlayerVideos[]
-  /** Server allows logging any 2027 date (always true pre-launch). */
-  previewWindowOpen: boolean
   /** The server's public key for phone notifications; null = it can't send any. */
   pushKey: string | null
   /** Months ("2027-06") whose logs and rescues are loaded; null = the whole year. */
@@ -269,7 +272,6 @@ export interface Snapshot {
   logs: DailyLog[]
   rescues: RescueRequest[]
   transactions: SkipTransaction[]
-  previewWindowOpen: boolean
   months: World['months']
 }
 
@@ -306,9 +308,9 @@ export interface Backend {
   load(months: readonly string[], today: ISODate): Promise<World>
   /** The whole year in every group, for a backup file. */
   exportAll(): Promise<unknown>
-  subscribe(onChange: () => void): () => void
-  ensureWallets(yearMonth: string): Promise<void>
-  /** Close every challenge day that is over (idempotent). */
+  /** `onChange`: something changed that isn't loaded yet. `onLive`: whether changes are coming in at all right now. */
+  subscribe(onChange: () => void, onLive: (live: boolean) => void): () => void
+  /** Close every challenge day that is over, and add this month's skips (idempotent). */
   closeOverdueDays(): Promise<void>
   logWorkout(input: LogWorkoutInput): Promise<ActionResult>
   /** Count a workout I finished in one group in another one too. */
@@ -321,8 +323,17 @@ export interface Backend {
   setDayPlan(plan: DayPlan): Promise<void>
   /** Today's video, or a late one of any settled day. */
   setVideoPosted(groupId: string, date: ISODate, posted: boolean): Promise<void>
-  /** Clear a missed day myself during my grace period: with a note, or with my proof posted. */
+  /**
+   * I did the workout of a day that closed without it, with a note or my proof posted: a missed one during my grace period, or
+   * one that a skip covers for now. That skip comes back.
+   */
   selfClearGraceDay(groupId: string, date: ISODate, note: string, proofPosted: boolean): Promise<void>
+  /** I rested on that day: the skip that covers it is spent. */
+  keepAutoSkip(groupId: string, date: ISODate): Promise<void>
+  /** Pay for a missed day with my skips, before its cutoff. These scheduled rest days are cancelled for it. */
+  payMissedDay(groupId: string, date: ISODate, cancel: readonly ISODate[]): Promise<void>
+  /** Ask my group to save the day I missed yesterday. */
+  askToSave(groupId: string, date: ISODate): Promise<void>
   /** My comment on any day; empty removes it. */
   setDayComment(groupId: string, date: ISODate, text: string): Promise<void>
   /** Ask my group for help with my own day, today or later. */

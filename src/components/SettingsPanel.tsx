@@ -50,7 +50,7 @@ function GroupAdmin() {
 }
 
 export function SettingsPanel() {
-  const { backend, demo, today, realToday, notify } = useApp()
+  const { backend, demo, today, live, notify } = useApp()
   const resetDemo = () => {
     if (!demo) return
     if (!window.confirm('Reset Demo Data? Your logs, groups, the 6 sample friends (Leo, Mark, Bea, Kiko, Dave, Sam) and every skip start fresh.')) return
@@ -69,14 +69,13 @@ export function SettingsPanel() {
       version: 3,
       exportedAt: new Date().toISOString(),
       mode: backend.mode,
-      challengeDay: realToday,
-      previewDay: today === realToday ? null : today,
+      challengeDay: today,
       data,
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = `harder-everyday-backup-${realToday}.json`
+    a.download = `harder-everyday-backup-${today}.json`
     document.body.appendChild(a)
     a.click()
     a.remove()
@@ -95,7 +94,8 @@ export function SettingsPanel() {
           </Notice>
         ) : (
           <Notice tone="sky" icon={<Cloud className="size-5" />} title="Live · Supabase">
-            Synced with {new URL(supabaseConfig.url).host} ({supabaseConfig.source === 'env' ? '.env.local' : 'keys saved on this device'}). Realtime updates on.
+            Synced with {new URL(supabaseConfig.url).host} ({supabaseConfig.source === 'env' ? '.env.local' : 'keys saved on this device'}).{' '}
+            {live ? 'Changes from your friends show up right away.' : 'No live connection right now, so it checks for changes every minute.'}
           </Notice>
         )}
         <div className="flex flex-wrap gap-2">

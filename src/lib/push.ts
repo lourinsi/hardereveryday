@@ -14,6 +14,9 @@ export type PushState = 'UNAVAILABLE' | 'NEEDS_INSTALL' | 'BLOCKED' | 'OFF' | 'O
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1)
 const isInstalled = () => window.matchMedia('(display-mode: standalone)').matches
 
+/** What they are for, after "you get them". Twin of the cron times and claim_pushes. */
+export const PUSH_WHEN = 'from 9 PM if your day isn’t done, the next morning if you missed it, and for event days'
+
 /** Turned on by me on this device, so it stays on when the browser drops the subscription. */
 const WANTED_KEY = 'he.push'
 
@@ -53,7 +56,7 @@ export async function turnOnPush(backend: Backend, publicKey: string): Promise<P
   localStorage.setItem(WANTED_KEY, '1')
   const worker = await navigator.serviceWorker.ready
   await worker.showNotification('Notifications are on 🔔', {
-    body: 'From 9 PM if your day isn’t done, and for event days.',
+    body: `You get them ${PUSH_WHEN}.`,
     icon: '/icons/icon-192.png',
     badge: '/icons/badge-96.png',
     tag: 'he',

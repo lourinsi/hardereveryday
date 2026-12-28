@@ -21,7 +21,7 @@ const LEGEND: { label: string; swatch: string }[] = [
 ]
 
 export function CalendarTab() {
-  const { snapshot, me, previewDate, calendarMonth: month, calendarPersonId: personId, setCalendarView, openDateView } = useApp()
+  const { snapshot, me, calendarMonth: month, calendarPersonId: personId, setCalendarView, openDateView } = useApp()
 
   return (
     <div className="space-y-5">
@@ -44,7 +44,7 @@ export function CalendarTab() {
       </section>
 
       <div className="flex flex-wrap gap-x-3 gap-y-2">
-        {[{ label: previewDate ? 'Preview date' : 'Today', swatch: 'bg-white border-2 border-coral' }, ...LEGEND].map((l) => (
+        {[{ label: 'Today', swatch: 'bg-white border-2 border-coral' }, ...LEGEND].map((l) => (
           <span key={l.label} className="inline-flex items-center gap-1.5 text-xs font-bold text-ink-soft">
             <span className={cx('inline-block size-3.5 rounded-md', l.swatch)} /> {l.label}
           </span>

@@ -1,15 +1,13 @@
-import { FlaskConical } from 'lucide-react'
-import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { useApp } from '../state/appContext'
 import { DayBar } from './DayBar'
 import { Mascot } from './Mascot'
 import { NotificationBell } from './NotificationBell'
-import { PreviewDateSwitcher } from './PreviewDateSwitcher'
+import { PreviewDateButton } from './PreviewDateSwitcher'
 import { ProfileButton } from './ProfileSheet'
 import { ReservedSkipsChip, ScheduledSkipsChip } from './SkipBadges'
-import { Pill, Sheet } from './ui'
+import { Pill } from './ui'
 
 function Title() {
   return (
@@ -36,8 +34,8 @@ export function DayBadges({ info }: { info: E.DayInfo }) {
 }
 
 export function Countdown() {
-  const { nowMs, today, previewDate } = useApp()
-  if (!previewDate && today < E.CHALLENGE_START) {
+  const { nowMs, today } = useApp()
+  if (today < E.CHALLENGE_START) {
     const t = E.splitDuration(E.msUntilLaunch(nowMs))
     return (
       <span>
@@ -49,8 +47,7 @@ export function Countdown() {
   return (
     <span>
       ⏰ <b className="tabular-nums">{E.formatClock(E.msUntilRollover(nowMs))}</b> left today · until {E.CUTOFF} Asia/Manila
-      {/* Not while previewing another day than the one it really is. */}
-      {E.isLateNight(nowMs) && E.getEffectiveToday(nowMs) === today && (
+      {E.isLateNight(nowMs) && (
         <span className="mt-1 block text-center">
           <span className="inline-block rounded-full bg-ink/80 px-2.5 py-0.5 text-[11px] font-extrabold text-sun">
             🌙 Late-night window · still counts for {E.formatShortDate(today)} until {E.CUTOFF}
@@ -62,8 +59,7 @@ export function Countdown() {
 }
 
 export function Header() {
-  const { tab, today, previewDate, selectedDate, setSelectedDate, me } = useApp()
-  const [previewOpen, setPreviewOpen] = useState(false)
+  const { tab, today, selectedDate, setSelectedDate, me } = useApp()
   const info = E.getDayInfo(selectedDate)
   const home = E.clampToChallenge(today)
   const isToday = tab === 'today'
@@ -86,26 +82,7 @@ export function Header() {
             <ScheduledSkipsChip />
           </div>
           <div className="ml-auto flex items-center gap-1 min-[400px]:gap-1.5">
-            <button
-              type="button"
-              aria-label={previewDate ? `Preview: ${E.formatShortDate(previewDate)}` : 'Preview date'}
-              onClick={() => setPreviewOpen(true)}
-              className={cx(
-                'btn-press inline-flex items-center gap-1 rounded-full border-2 px-2 py-1 text-xs font-extrabold whitespace-nowrap uppercase sm:px-3 sm:tracking-wide max-[459px]:min-h-7 shadow-[0_3px_0_0_rgba(146,108,30,0.25)]',
-                previewDate ? 'border-white bg-violet-500 text-white' : 'border-white/80 bg-white/70 text-ink',
-              )}
-            >
-              <FlaskConical className="size-3.5" />
-              {/* Phones only have room for the flask next to the skip chips and the bell. */}
-              {previewDate ? (
-                <span className="hidden min-[460px]:inline">
-                  <span className="hidden sm:inline">Preview: </span>
-                  {E.formatShortDate(previewDate)}
-                </span>
-              ) : (
-                <span className="hidden sm:inline">Preview date</span>
-              )}
-            </button>
+            <PreviewDateButton />
             <NotificationBell />
             <ProfileButton />
           </div>
@@ -149,10 +126,6 @@ export function Header() {
           </p>
         )}
       </div>
-
-      <Sheet open={previewOpen} onClose={() => setPreviewOpen(false)} title="🧪 Preview Date">
-        <PreviewDateSwitcher onDone={() => setPreviewOpen(false)} />
-      </Sheet>
     </header>
   )
 }

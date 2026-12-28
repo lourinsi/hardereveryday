@@ -66,9 +66,14 @@ export function DayBar({
           aria-haspopup="dialog"
           title="Open the calendar"
           onClick={() => setOpen(true)}
-          className="min-w-0 flex-1 truncate px-2 py-2 text-center font-display text-[15px] font-semibold tracking-wide uppercase sm:text-lg"
+          className="min-w-0 flex-1 truncate px-2 py-2 text-center font-display text-[clamp(0.75rem,3.65vw,0.9375rem)] font-semibold tracking-wide uppercase sm:text-lg"
         >
-          {children} <span className={strength ? 'text-sky-ink' : 'text-mint-deep'}>{strength ? '💪 Strength Day' : '🏃 Cardio / Core Day'}</span>
+          {children}{' '}
+          <span className={strength ? 'text-sky-ink' : 'text-mint-deep'}>
+            {strength ? '💪 Strength' : '🏃 Cardio'}
+            {/* On a phone the longer months leave no room for it. */}
+            <span className="max-sm:sr-only">{strength ? ' Day' : ' / Core Day'}</span>
+          </span>
         </button>
         <button type="button" aria-label="Next day" disabled={date >= E.CHALLENGE_END} onClick={() => onChange(E.addDays(date, 1))} className={arrow}>
           <ChevronRight className="size-6" strokeWidth={3} />
