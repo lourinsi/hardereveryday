@@ -161,10 +161,10 @@ export function PulledSkipNotice({ log, person }: { log: DailyLog; person: Profi
 
 /** Where the help I'm getting that day stands. The card itself is on the same page. */
 function MyHelpLine({ r }: { r: RescueRequest }) {
-  const { snapshot, world, today, activeGroup } = useApp()
+  const { snapshot, world, isLive, activeGroup } = useApp()
   const helpers = namesOf(snapshot, helpersOf(r))
-  const isToday = r.request_date === today
-  const done = isToday && helpWillCount(snapshot, r, (id) => doneElsewhere(world, snapshot.groupId, id, today))
+  const isToday = isLive(r.request_date)
+  const done = isToday && helpWillCount(snapshot, r, (id) => doneElsewhere(world, snapshot.groupId, id, r.request_date))
   const text = isWaiting(r)
     ? `${helpers} offered to do this workout for you. Say yes or no above.`
     : !r.savior_1_id

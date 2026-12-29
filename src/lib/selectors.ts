@@ -283,6 +283,13 @@ export function scheduledSkips(s: Snapshot, userId: string, today: E.ISODate, wi
 export const plannedRests = (logs: readonly DailyLog[], userId: string): E.ISODate[] =>
   logs.filter((l) => l.user_id === userId && l.skip_planned && l.status === 'PENDING').map((l) => l.log_date)
 
+/** The expiring skips a month came with for someone: fewer for the one they joined in. A month before that shows the usual 4, unused. */
+export function monthAllowance(s: Snapshot, userId: string, date: E.ISODate): number {
+  const person = s.profiles.find((p) => p.id === userId)
+  const first = person && firstDayOf(person)
+  return !first || E.yearMonthOf(date) < E.yearMonthOf(first) ? E.EXPIRING_SKIPS_PER_MONTH : E.expiringSkipsFor(first, date)
+}
+
 /** A month's expiring skips: still free, and set aside for scheduled rest days. */
 export function monthSkips(s: Snapshot, userId: string, date: E.ISODate, today: E.ISODate) {
   const ym = E.yearMonthOf(date)

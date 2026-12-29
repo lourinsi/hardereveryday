@@ -62,7 +62,7 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
       </Notice>
     ) : (
       <Notice tone="sky" icon={<span className="text-xl">👋</span>} title={`Your first day is ${start}`}>
-        You joined after 9:00 PM, so you start when it opens at {E.CUTOFF}. This one is optional: leaving it costs you nothing.
+        Whoever joins from 9:00 PM on starts with the next day, which opens at midnight. This one is optional: leaving it costs you nothing.
       </Notice>
     )
   }
@@ -81,10 +81,13 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
   // Eliminated: DayBanner below carries the message.
   if (E.isOut(me.status)) return null
   if (canLog(date)) {
-    if (!liveBanner) return null
+    // The day that opened at midnight says so on the Today tab too.
+    const early = date > today
+    if (!liveBanner && !early) return null
     return (
-      <Notice tone="mint" icon={<span className="text-xl">⏱️</span>} title={`Today · ${day} — this is live`}>
-        Log it{activeGroup ? ', finish it and tick your GC video' : ' and finish it'} right here before the day closes at {E.CUTOFF} (Asia/Manila).
+      <Notice tone="mint" icon={<span className="text-xl">⏱️</span>} title={early ? `Open since midnight · ${day}` : `Today · ${day} — this is live`}>
+        Log it{activeGroup ? ', finish it and tick your GC video' : ' and finish it'} right here before the day closes at{' '}
+        {early ? E.formatCutoff(E.addDays(date, 1)) : E.CUTOFF} (Asia/Manila).
       </Notice>
     )
   }

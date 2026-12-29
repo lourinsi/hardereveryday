@@ -34,7 +34,7 @@ export interface AppState {
   openGroupSheet: (view: GroupSheetView | null) => void
   /** Me, with my status and skips in the group on screen. */
   me: Profile
-  /** The challenge day: it changes at 4:00 AM in Manila, not at midnight. In the demo, the day it was moved to (Preview Date). */
+  /** The challenge day that closes next: it changes at 4:00 AM in Manila, not at midnight (isLive). In the demo, the day it was moved to (Preview Date). */
   today: ISODate
   selectedDate: ISODate
   setSelectedDate: (d: ISODate) => void

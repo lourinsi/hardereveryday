@@ -34,7 +34,7 @@ export function DayBadges({ info }: { info: E.DayInfo }) {
 }
 
 export function Countdown() {
-  const { nowMs, today } = useApp()
+  const { nowMs, today, tab, selectedDate, setSelectedDate } = useApp()
   if (today < E.CHALLENGE_START) {
     const t = E.splitDuration(E.msUntilLaunch(nowMs))
     return (
@@ -50,7 +50,19 @@ export function Countdown() {
       {E.isLateNight(nowMs) && (
         <span className="mt-1 block text-center">
           <span className="inline-block rounded-full bg-ink/80 px-2.5 py-0.5 text-[11px] font-extrabold text-sun">
-            🌙 Late-night window · still counts for {E.formatShortDate(today)} until {E.CUTOFF}
+            🌙 {E.formatShortDate(today)} is open until {E.CUTOFF}
+            {E.isOpenDay(E.addDays(today, 1), nowMs) && (
+              <>
+                {' · '}
+                {tab === 'today' && selectedDate === today ? (
+                  <button type="button" onClick={() => setSelectedDate(E.addDays(today, 1))} className="underline underline-offset-2">
+                    start {E.formatShortDate(E.addDays(today, 1))} →
+                  </button>
+                ) : (
+                  <>{E.formatShortDate(E.addDays(today, 1))} is open too</>
+                )}
+              </>
+            )}
           </span>
         </span>
       )}
@@ -59,7 +71,7 @@ export function Countdown() {
 }
 
 export function Header() {
-  const { tab, today, selectedDate, setSelectedDate, me } = useApp()
+  const { tab, today, nowMs, selectedDate, setSelectedDate, me } = useApp()
   const info = E.getDayInfo(selectedDate)
   const home = E.clampToChallenge(today)
   const isToday = tab === 'today'
@@ -114,7 +126,7 @@ export function Header() {
                 <Countdown />
                 {selectedDate !== home && (
                   <button type="button" onClick={() => setSelectedDate(home)} className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs font-extrabold text-sky-ink underline-offset-2 hover:underline">
-                    ↩ Back to {preLaunch ? 'Day 1' : 'today'}
+                    ↩ Back to {preLaunch ? 'Day 1' : E.isLateNight(nowMs) ? E.formatShortDate(home) : 'today'}
                   </button>
                 )}
               </div>

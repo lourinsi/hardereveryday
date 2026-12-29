@@ -34,8 +34,8 @@
 -- "Just me" is a hidden group of one (groups.personal_of): it is only played while its owner is
 -- in no real group, and it never eliminates anyone.
 --
--- DAYS run until 4:00 AM the next morning in Manila (he_today); only Day 1 opens at midnight sharp. The first request
--- after that closes what is over, for everyone (he_catch_up, called by he_me). A finished workout counts, in whichever of
+-- DAYS open at midnight and run until 4:00 AM the next morning in Manila, so between the two times two days are open
+-- (he_can_log_date). he_today is the one that closes next. The first request after 4:00 AM closes what is over, for everyone (he_catch_up, called by he_me). A finished workout counts, in whichever of
 -- your groups you did it, and so does a scheduled rest day. Otherwise free skips cover the day (auto-skip), and the app asks
 -- which it was. Forgot to log it? Doing that within 3 full days brings the skip back (self_clear_grace_day). Rested? Then it
 -- is spent (keep_auto_skip, or simply no answer). Without enough free skips the day is MISSED:
@@ -46,8 +46,9 @@
 --   At the cutoff skips pay after all if they cover every missed day, and scheduled rest days give theirs up for it
 --   (he_plan_owed). Else they are ELIMINATED, until the group's owner brings them back as Revived (reinstate_member).
 -- JOINING LATE is fine: everyone starts on the date they join, from 9:00 PM on the next one, with that day's number, and the
--- days before cost nothing (he_first_day). The month they join in brings its expiring skips only: the reserved one and the
--- perfect month are for whoever is in from the 1st on (he_full_month).
+-- days before cost nothing (he_first_day). The month they join in brings no reserved skip and no perfect month: those are
+-- for whoever is in from the 1st on (he_full_month). It brings one expiring skip less for each full week of it that they
+-- missed (he_expiring_skips).
 -- Leaving a group stops none of this: whoever comes back is charged for the days they didn't work out anywhere.
 -- A missing group chat video has no consequences but a reminder and a shorter streak (video_stats).
 --
@@ -72,8 +73,8 @@
 -- UPGRADING from the version with 2 Boss Days a month: re-running this file makes the second-to-last day of a month a normal
 -- one, and open help on it shrinks along. Strength and cardio can be mixed from then on.
 --
--- ONLY TODAY COUNTS: workouts, rests and videos are for the current challenge day (he_can_log_date). Later days can be planned,
--- also before launch (he_can_plan_date). To try other dates, use the demo login: it runs in the browser, without this database.
+-- ONLY OPEN DAYS COUNT: workouts and videos are for a day that is open (he_can_log_date). A rest can be used on the day that
+-- closes next; later ones, the one that opened at midnight too, can be planned, also before launch (he_can_plan_date). To try other dates, use the demo login: it runs in the browser, without this database.
 -- Test data from before that was so: wipe it before launch with the RESET snippet at the very bottom.
 --
 -- RULES (mirrors src/lib/harderEveryday.ts exactly — integer math only):
@@ -94,8 +95,8 @@
 --   to earn skips are a Special Event (+3), Help a Friend (+1, any day, skips left or not) and a
 --   perfect month (+1: every day of it worked out by yourself, logged late or not, no skips used; paid when the month
 --   closes, or with the late log that completes it).
---   Wallets: 4 expiring (EXPIRING) + 1 reserved (stored as BANKED, not for the month someone joins in) per month, from its 1st on: a month's
---   skips never count for an earlier day (he_banked_on), however soon they were handed out.
+--   Wallets: 4 expiring (EXPIRING; fewer in the month someone joins in) + 1 reserved (stored as BANKED, not in that month) per month,
+--   from its 1st on: a month's skips never count for an earlier day (he_banked_on), however soon they were handed out.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -122,8 +123,8 @@ as $$ select 2 $$;
 -- -----------------------------------------------------------------------------
 -- 2. Pure rule helpers (Asia/Manila calendar, 2027 = 365 days, never stored)
 -- -----------------------------------------------------------------------------
--- The challenge day it is: the Manila date 4 hours ago, so until 4:00 AM it is still the day before. Only Day 1 opens at
--- midnight sharp, not at 4:00 AM. Twin of getEffectiveToday in src/lib/harderEveryday.ts.
+-- The challenge day it is, the one that closes next: the Manila date 4 hours ago, so until 4:00 AM it is still the day before,
+-- though the next one has opened by then (he_can_log_date). Day 1 is it from launch on. Twin of getEffectiveToday.
 create or replace function public.he_effective_today(p_now timestamptz default now())
 returns date language sql stable set search_path = ''
 as $$
@@ -142,6 +143,18 @@ as $$ select greatest(((p_joined at time zone 'Asia/Manila') + interval '3 hours
 create or replace function public.he_full_month(p_joined timestamptz, p_day date)
 returns boolean language sql stable set search_path = ''
 as $$ select public.he_first_day(p_joined) <= date_trunc('month', p_day::timestamp)::date $$;
+
+-- The expiring skips someone gets for the month p_day is in: 4, one less for each full week of it that was over before their
+-- first day, and none for a month before that. Twin of expiringSkipsFor.
+create or replace function public.he_expiring_skips(p_joined timestamptz, p_day date)
+returns int language sql stable set search_path = ''
+as $$
+  select case
+    when to_char(public.he_first_day(p_joined), 'YYYY-MM') < to_char(p_day, 'YYYY-MM') then 4
+    when to_char(public.he_first_day(p_joined), 'YYYY-MM') > to_char(p_day, 'YYYY-MM') then 0
+    else greatest(0, 4 - (extract(day from public.he_first_day(p_joined))::int - 1) / 7)
+  end
+$$;
 
 create or replace function public.he_today()
 returns date language sql stable set search_path = ''
@@ -1001,10 +1014,14 @@ as $$
                   where mine.user_id = (select auth.uid()) and theirs.user_id = p_other_user_id)
 $$;
 
--- Doing something about a day (finishing, resting, helping, today's video): only the current one, until 4:00 AM the next morning.
+-- Doing something about a day (finishing, helping, its video): from midnight on its date until 4:00 AM the next morning, so
+-- between the two times two days are open. Twin of isOpenDay.
 create or replace function public.he_can_log_date(p_date date)
 returns boolean language sql stable security definer set search_path = ''
-as $$ select p_date = public.he_today() and p_date between date '2027-01-01' and date '2027-12-31' $$;
+as $$
+  select p_date between public.he_today() and (now() at time zone 'Asia/Manila')::date
+     and p_date between date '2027-01-01' and date '2027-12-31'
+$$;
 
 -- Planning: that day or any later one, also before the challenge starts.
 create or replace function public.he_can_plan_date(p_date date)
@@ -1419,13 +1436,15 @@ begin
   return public.he_finish_log(p_to, p_user, p_date) ->> 'status';
 end $$;
 
--- Someone's groups changed, and they can't see the one they worked out in today any more ("Just me" rests while they are
--- in a group). The workout comes along to all they are in.
+-- Someone's groups changed, and they can't see the one they worked out in any more ("Just me" rests while they are in a
+-- group). The workouts of the days that are open come along to all they are in.
 create or replace function public.he_bring_workout(p_user uuid, p_from uuid)
 returns void language plpgsql security definer set search_path = ''
 as $$
 begin
-  perform public.he_copy_workout(p_user, public.he_today(), p_from, m.group_id) from public.group_members m where m.user_id = p_user;
+  perform public.he_copy_workout(p_user, d.day, p_from, m.group_id)
+     from public.group_members m, (values (public.he_today()), (public.he_today() + 1)) d (day)
+    where m.user_id = p_user and public.he_can_log_date(d.day);
 end $$;
 
 -- Can this helper carry their share? Their own 1× has to be done, with it on top and whatever else they promised that day.
@@ -1641,7 +1660,8 @@ as $$
 $$;
 
 -- The skips of the month p_day is in, once: 4 expiring, + 1 reserved (banked) for whoever is in the group from its 1st on. Joining
--- or coming back later in the month brings the expiring ones only.
+-- or coming back later in the month brings the expiring ones only, and who joins for the first time gets fewer of those
+-- (he_expiring_skips; group_players keeps when that was).
 create or replace function public.he_add_wallet(p_group uuid, p_user uuid, p_day date)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -1650,14 +1670,16 @@ declare
   v_first date := date_trunc('month', p_day::timestamp)::date;
   v_full  boolean := exists (select 1 from public.group_members m
                               where m.group_id = p_group and m.user_id = p_user and public.he_full_month(m.joined_at, p_day));
+  v_exp   int := coalesce((select public.he_expiring_skips(p.joined_at, p_day) from public.group_players p
+                            where p.group_id = p_group and p.user_id = p_user), 4);
 begin
   if p_day not between date '2027-01-01' and date '2027-12-31' then return; end if;
   insert into public.monthly_wallets (group_id, user_id, year_month, expiring_skips_left, banked_granted, rescues_received)
-  values (p_group, p_user, v_month, 4, v_full, public.he_rescues_received(p_user, v_month))
+  values (p_group, p_user, v_month, v_exp, v_full, public.he_rescues_received(p_user, v_month))
   on conflict do nothing;
   if not found then return; end if;
   insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason)
-  values (p_group, p_user, v_first, 'EXPIRING', 4, 'MONTHLY_EXPIRING');
+  select p_group, p_user, v_first, 'EXPIRING', v_exp, 'MONTHLY_EXPIRING' where v_exp > 0;
   if v_full then
     update public.group_players set banked_skips = banked_skips + 1 where group_id = p_group and user_id = p_user;
     insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason)
@@ -2658,7 +2680,7 @@ begin
   if v_finishing and v_log.skip_planned then
     raise exception 'Untick your scheduled skip before finishing this workout';
   end if;
-  if p_date > public.he_today() and (v_finishing or p_video_posted is not null) then
+  if p_date > public.he_today() and not public.he_can_log_date(p_date) and (v_finishing or p_video_posted is not null) then
     raise exception 'Future days can only have workout progress planned';
   end if;
   if v_mode = 'SPECIAL_EVENT' and (v_log.rescue_carry_units > 0 or public.he_is_helping(p_group_id, v_me.user_id, p_date)) then
@@ -2717,7 +2739,10 @@ declare v_me public.group_players;
 begin
   v_me := public.he_my_player(p_group_id);
   perform public.he_require_active(v_me);
-  if not public.he_can_log_date(p_date) then raise exception 'You can only skip today, until 4:00 AM (Asia/Manila)'; end if;
+  -- Not yet on the day that opened at midnight: it can be scheduled, and is paid when it closes.
+  if p_date is distinct from public.he_today() or not public.he_can_log_date(p_date) then
+    raise exception 'You can only skip today, until 4:00 AM (Asia/Manila)';
+  end if;
   if public.he_is_helping(p_group_id, v_me.user_id, p_date) then
     raise exception 'You''re helping a friend that day. Step out of that before you rest';
   end if;
@@ -2957,7 +2982,7 @@ as $$
            max(case when not l.video_posted and l.log_date < p_today then l.log_date end) over (partition by l.group_id, l.user_id) as gap
       from public.daily_logs l
      where l.status in ('CLEARED', 'SPECIAL_CLEARED', 'SKIPPED', 'SAVED')
-       and l.resolved_via is distinct from 'elsewhere' and l.log_date <= p_today
+       and l.resolved_via is distinct from 'elsewhere' and l.log_date <= p_today + 1 -- the day that opened at midnight
   )
   select d.group_id, d.user_id, count(*)::int, (count(*) filter (where d.gap is null or d.log_date > d.gap))::int
     from days d where d.video_posted

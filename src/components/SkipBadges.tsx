@@ -2,12 +2,11 @@ import { ChevronDown, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { monthSkips, perfectMonth, reservedBreakdown, scheduledSkips, skipSpendText } from '../lib/selectors'
+import { monthAllowance, monthSkips, perfectMonth, reservedBreakdown, scheduledSkips, skipSpendText } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { ChunkyButton, Popover, Sheet } from './ui'
 
-const TOTAL = E.EXPIRING_SKIPS_PER_MONTH
 const HEADER_CHIP =
   'btn-press inline-flex items-center gap-1 rounded-full border-2 border-white bg-gradient-to-b from-white px-1.5 py-1 font-display text-xs min-[400px]:px-2 min-[400px]:text-[13px] font-semibold whitespace-nowrap shadow-[0_3px_0_0_rgba(146,108,30,0.25)] sm:px-3'
 /** Small phones need the room for the bell. */
@@ -213,16 +212,17 @@ export function MonthSkipsChip({ userId, date, opensCalendar = false, className 
   const { snapshot, today } = useApp()
   const month = E.parseISODate(date).monthIndex
   const { free: left, held } = monthSkips(snapshot, userId, date, today)
+  const total = monthAllowance(snapshot, userId, date)
   return (
     <span
-      title={`${left} of ${TOTAL} expiring skips left in ${E.MONTH_NAMES[month]}${held ? ` (${held} more scheduled)` : ''}`}
+      title={`${left} of ${total} expiring skips left in ${E.MONTH_NAMES[month]}${held ? ` (${held} more scheduled)` : ''}`}
       className={cx(
         'inline-flex items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap',
         left > 0 ? 'border-sky-pop/40 bg-sky-wash text-sky-ink' : 'border-line-strong bg-cream-deep text-ink-soft',
         className,
       )}
     >
-      {E.MONTH_SHORT[month].toUpperCase()} · ⏳ <span className="tabular-nums">{left}/{TOTAL}</span> left
+      {E.MONTH_SHORT[month].toUpperCase()} · ⏳ <span className="tabular-nums">{left}/{total}</span> left
       {opensCalendar && <ChevronDown className="-mr-0.5 size-3.5" strokeWidth={3} aria-label="open the calendar" />}
     </span>
   )
@@ -243,21 +243,22 @@ export function PerfectMonthNote({ userId, date }: { userId: string; date: E.ISO
   )
 }
 
-/** Calendar month card: 4 pips (filled = left, outlined = scheduled, crossed = spent) and when they reset. */
+/** Calendar month card: a pip per skip the month came with (filled = left, outlined = scheduled, crossed = spent) and when they reset. */
 export function MonthSkipsStrip({ userId, month, ownerName }: { userId: string; month: number; ownerName?: string }) {
   const { snapshot, today } = useApp()
   const first = E.toISODate(E.CHALLENGE_YEAR, month, 1)
   const { free: left, held } = monthSkips(snapshot, userId, first, today)
+  const total = monthAllowance(snapshot, userId, first)
   const over = E.yearMonthOf(first) < E.yearMonthOf(today)
   const next = month === 11 ? null : `${E.MONTH_SHORT[month + 1]} 1`
   return (
     <div className="mx-auto flex w-fit flex-col items-center gap-1 rounded-2xl border-2 border-sky-pop/30 bg-sky-wash px-4 py-1.5">
       <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
         <span className="font-display text-sm font-semibold whitespace-nowrap text-sky-ink">
-          ⏳ {left}/{TOTAL} {over ? 'unused' : 'expiring left'}
+          ⏳ {left}/{total} {over ? 'unused' : 'expiring left'}
         </span>
         <span className="flex gap-1" aria-hidden="true">
-          {Array.from({ length: TOTAL }, (_, i) => (
+          {Array.from({ length: total }, (_, i) => (
             <span
               key={i}
               className={cx(

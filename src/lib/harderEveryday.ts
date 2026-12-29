@@ -3,7 +3,7 @@
  *
  * Zero React / Supabase imports. Every date is an Asia/Manila (UTC+8, no DST) date
  * expressed as a 'YYYY-MM-DD' string, so browser timezones can never shift a day.
- * A challenge day runs until 4:00 AM the next morning (getEffectiveToday). Targets
+ * A challenge day opens at midnight and runs until 4:00 AM the next morning (isOpenDay). Targets
  * are computed from the date — the 365 days are never stored. All six exercises score on one integer scale:
  *
  *   units = pushups*180 + pullups*720 + squats*60 + distanceTenths*180 + plankSeconds*20 + jumps*9
@@ -66,7 +66,7 @@ const LOAD_PER_POINT = 3
 /** Instant of Jan 1, 2027 00:00 in Manila (= Dec 31, 2026 16:00 UTC). */
 export const LAUNCH_INSTANT_MS = Date.UTC(2027, 0, 1) - MANILA_OFFSET_MS
 const DAY_MS = 86_400_000
-/** Challenge days end at 4:00 AM the next morning, so a late-night workout still counts for the day before. */
+/** Challenge days end at 4:00 AM the next morning, so a late-night workout still counts for the day before. The next day is open by then. */
 const ROLLOVER_MS = 4 * 60 * 60 * 1000
 /** The cutoff in words. */
 export const CUTOFF = '4:00 AM'
@@ -257,14 +257,14 @@ export const yearMonthOf = (iso: ISODate) => iso.slice(0, 7)
 export const isInChallenge = (iso: ISODate) => iso >= CHALLENGE_START && iso <= CHALLENGE_END
 export const clampToChallenge = (iso: ISODate) => minDate(maxDate(iso, CHALLENGE_START), CHALLENGE_END)
 
-/** The date on a calendar in Manila at a given instant: only to say when something happened. Rules go by getEffectiveToday. */
+/** The date on a calendar in Manila at a given instant. It is also the newest day that is open (isOpenDay). */
 export function manilaDate(nowMs: number = Date.now()): ISODate {
   return fromUtcMs(Math.floor((nowMs + MANILA_OFFSET_MS) / DAY_MS) * DAY_MS)
 }
 
 /**
- * The challenge day it is: the Manila date 4 hours ago, so until 4:00 AM it is still the day before. Only Day 1 opens
- * at midnight sharp, which makes it 28 hours long. Twin of he_effective_today in supabase/schema.sql.
+ * The challenge day it is, the one that closes next: the Manila date 4 hours ago, so until 4:00 AM it is still the day
+ * before, though the next one has opened by then (isOpenDay). Day 1 is it from launch on. Twin of he_effective_today.
  */
 export function getEffectiveToday(nowMs: number = Date.now()): ISODate {
   const day = manilaDate(nowMs - ROLLOVER_MS)
@@ -283,12 +283,29 @@ export const firstDay = (joinedMs: number): ISODate => maxDate(manilaDate(joined
  */
 export const isFullMonth = (first: ISODate, iso: ISODate): boolean => first <= `${yearMonthOf(iso)}-01`
 
+/**
+ * The expiring skips someone gets for the month `iso` is in: all of them, one less for each full week of it that was over
+ * before their first day (so starting on the 8th costs one, on the 29th all four), and none for a month before that.
+ * Twin of he_expiring_skips.
+ */
+export function expiringSkipsFor(first: ISODate, iso: ISODate): number {
+  const month = yearMonthOf(iso)
+  if (yearMonthOf(first) !== month) return yearMonthOf(first) < month ? EXPIRING_SKIPS_PER_MONTH : 0
+  return Math.max(0, EXPIRING_SKIPS_PER_MONTH - Math.floor((parseISODate(first).day - 1) / 7))
+}
+
 /** The instant a challenge day closes: 4:00 AM in Manila the next morning. */
 export const closesAt = (iso: ISODate): number => utcMs(iso) + DAY_MS + ROLLOVER_MS - MANILA_OFFSET_MS
 
 export const msUntilRollover = (nowMs: number = Date.now()) => closesAt(getEffectiveToday(nowMs)) - nowMs
 
-/** Between midnight and 4:00 AM: the calendar has moved on, the challenge day hasn't. */
+/**
+ * Whether a day can be worked out now: from midnight on its date until 4:00 AM the next morning. So between midnight and
+ * 4:00 AM two days are open. Twin of he_can_log_date.
+ */
+export const isOpenDay = (iso: ISODate, nowMs: number = Date.now()) => isInChallenge(iso) && iso >= getEffectiveToday(nowMs) && iso <= manilaDate(nowMs)
+
+/** Between midnight and 4:00 AM: the next day is open while the one before it is still closing. */
 export const isLateNight = (nowMs: number = Date.now()) => manilaDate(nowMs) > getEffectiveToday(nowMs)
 
 /** From 9:00 PM until the challenge day closes: time to remind whoever isn't done yet. */

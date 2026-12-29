@@ -321,6 +321,36 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   ] as const) {
     eq(`in from ${first}: a full month on ${iso}`, E.isFullMonth(first, iso), full)
   }
+  // --- A day is open from midnight until 4:00 AM the next morning --------------------
+  for (const [date, time, iso, open] of [
+    ['2026-12-31', '23:59:59', '2027-01-01', false],
+    ['2027-01-01', '00:00:00', '2027-01-01', true],
+    ['2027-04-11', '23:59:59', '2027-04-12', false],
+    ['2027-04-12', '00:00:00', '2027-04-12', true],
+    ['2027-04-12', '00:00:00', '2027-04-11', true],
+    ['2027-04-12', '03:59:59', '2027-04-11', true],
+    ['2027-04-12', '04:00:00', '2027-04-11', false],
+    ['2027-04-12', '04:00:00', '2027-04-12', true],
+    ['2028-01-01', '02:00:00', '2027-12-31', true],
+    ['2028-01-01', '02:00:00', '2028-01-01', false],
+  ] as const) {
+    eq(`${iso} is open on ${date} ${time}`, E.isOpenDay(iso, at(date, time)), open)
+  }
+  // --- A late joiner's expiring skips ------------------------------------------------
+  for (const [first, iso, skips] of [
+    ['2027-01-01', '2027-01-15', 4],
+    ['2027-03-07', '2027-03-07', 4],
+    ['2027-03-08', '2027-03-08', 3],
+    ['2027-03-14', '2027-03-31', 3],
+    ['2027-03-15', '2027-03-15', 2],
+    ['2027-03-22', '2027-03-22', 1],
+    ['2027-03-28', '2027-03-28', 1],
+    ['2027-03-29', '2027-03-29', 0],
+    ['2027-03-29', '2027-04-01', 4],
+    ['2027-04-01', '2027-03-31', 0], // joined on the evening of Mar 31
+  ] as const) {
+    eq(`in from ${first}: expiring skips for ${iso}`, E.expiringSkipsFor(first, iso), skips)
+  }
   eq('16:00Z Dec 31 is Jan 1 on a Manila calendar', E.manilaDate(Date.UTC(2026, 11, 31, 16, 0, 0)), '2027-01-01')
   eq('launch instant', E.msUntilLaunch(Date.UTC(2026, 11, 31, 16, 0, 0)), 0)
   eq('Day 1 closes Jan 2 at 4:00 AM', E.closesAt('2027-01-01'), at('2027-01-02', '04:00:00'))
@@ -335,7 +365,7 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   ] as const) {
     eq(`${date} ${time} is in the evening`, E.isEvening(at(date, time)), evening)
   }
-  eq('every other day lasts 24', E.formatClock(E.msUntilRollover(at('2027-01-02', '04:00:00'))), '24:00:00')
+  eq('from one 4:00 AM to the next is 24 hours', E.formatClock(E.msUntilRollover(at('2027-01-02', '04:00:00'))), '24:00:00')
   eq('2 hours left at 2:00 AM', E.formatClock(E.msUntilRollover(at('2027-04-12', '02:00:00'))), '02:00:00')
 
   // --- Missed days --------------------------------------------------------------

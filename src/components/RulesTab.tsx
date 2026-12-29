@@ -166,12 +166,15 @@ export function RulesTab() {
           </table>
         </RuleCard>
 
-        <RuleCard emoji="⏰" title={`A day ends at ${E.CUTOFF}`} tone="bg-cream-deep" className="sm:col-span-2">
+        <RuleCard emoji="⏰" title={`A day runs from midnight to ${E.CUTOFF}`} tone="bg-cream-deep" className="sm:col-span-2">
           <p>
-            Every challenge day closes at <b>{E.CUTOFF}</b> (Asia/Manila) the next morning, so a workout at 1 AM still counts for the day before. Only Day 1 opens at
-            midnight sharp, on January 1.
+            Every challenge day opens at <b>midnight</b> (Asia/Manila) and closes at <b>{E.CUTOFF}</b> the next morning. Between the two times both days are open: a
+            workout at 1 AM can still finish yesterday, or already start today.
           </p>
-          <p>Months go by the challenge day too: until Feb 1, {E.CUTOFF} it is still Jan 31, with January&apos;s skips.</p>
+          <p>
+            Skips change over at {E.CUTOFF}: until then on Feb 1, January&apos;s are the ones in use. A rest on a day that has just opened can be scheduled, and is paid when
+            it closes.
+          </p>
         </RuleCard>
 
         <RuleCard emoji="👋" title="Join any time" tone="bg-sky-soft/60" className="sm:col-span-2">
@@ -186,8 +189,9 @@ export function RulesTab() {
             <b>Join after 9:00 PM</b>, and you start the next day.
           </p>
           <p>
-            <b>Skips:</b> you get the {E.EXPIRING_SKIPS_PER_MONTH} ⏳ expiring ones of the month you join, but not its 🪙 reserved one, nor those of the months before. From the
-            next 1st on you get both, and you can earn the 🏅 perfect month.
+            <b>Skips:</b> of the month you join you get the {E.EXPIRING_SKIPS_PER_MONTH} ⏳ expiring ones, less one for each full week of it you missed (start on the 8th:{' '}
+            {E.expiringSkipsFor('2027-03-08', '2027-03-08')}, on the 15th: {E.expiringSkipsFor('2027-03-15', '2027-03-15')}), but not its 🪙 reserved one, nor anything of
+            the months before. From the next 1st on you get all of both, and you can earn the 🏅 perfect month.
           </p>
         </RuleCard>
 

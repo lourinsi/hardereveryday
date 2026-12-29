@@ -43,7 +43,7 @@ export function ModeButton({
 
 /** Solo or co-op for one friend on one day, or why it can't be that day. */
 function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODate; onClose: () => void }) {
-  const { snapshot, backend, run, me, today, setTab, setSelectedDate } = useApp()
+  const { snapshot, backend, run, me, today, isLive, setTab, setSelectedDate } = useApp()
   const name = friend.display_name
   const day = dayPhrase(date, today)
   const info = E.getDayInfo(date)
@@ -73,7 +73,7 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
     ).then((x) => {
       if (!x) return
       onClose()
-      if (!x.accepted_at || date !== today) return
+      if (!x.accepted_at || !isLive(date)) return
       setSelectedDate(date)
       setTab('today')
     })

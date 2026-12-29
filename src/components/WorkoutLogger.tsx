@@ -71,8 +71,8 @@ export function WorkoutLogger({
   /** Whose log this is, when it isn't yours: shown read-only. */
   ownerName?: string
 }) {
-  const { backend, run, busy, notify, celebrate, today, snapshot, world, activeGroup, otherGroups, setDayType } = useApp()
-  const planning = info.date > today
+  const { backend, run, busy, notify, celebrate, today, isLive, snapshot, world, activeGroup, otherGroups, setDayType } = useApp()
+  const planning = info.date > today && !isLive(info.date)
   const committedLoad = log?.rescue_carry_units ?? 0
   const load = committedLoad + reservedLoad
   const finished = E.isWorkoutDone(log?.status)
@@ -190,7 +190,7 @@ export function WorkoutLogger({
         }),
       (res) => {
         if (!markFinished) {
-          return planning ? `Plan saved 💾 — finish it on ${E.formatWeekdayDate(info.date)}` : `Progress saved 💾 — finish any time before ${E.CUTOFF}`
+          return planning ? `Plan saved 💾 — finish it on ${E.formatWeekdayDate(info.date)}` : `Progress saved 💾 — finish any time before ${info.date > today ? E.formatCutoff(E.addDays(info.date, 1)) : E.CUTOFF}`
         }
         celebrate()
         const also = otherGroups.filter((g) => res.also?.includes(g.id))

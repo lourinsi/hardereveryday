@@ -450,6 +450,10 @@ export class DemoBackend implements Backend {
     if (date !== today) throw new BackendError(`You can only log today (${E.formatShortDate(today)})`)
   }
 
+  private assertOpen(date: E.ISODate) {
+    if (!E.isOpenDay(date, this.now())) this.assertToday(date)
+  }
+
   private assertPlanDate(date: E.ISODate) {
     if (!E.isInChallenge(date) || date < this.getToday()) throw new BackendError('Pick today or a later challenge day')
   }
@@ -457,7 +461,7 @@ export class DemoBackend implements Backend {
   private rescueDate(id: string) {
     const r = this.db.rescues.find((x) => x.id === id)
     if (!r) throw new BackendError('Request not found')
-    this.assertToday(r.request_date)
+    this.assertOpen(r.request_date)
     return r
   }
 
@@ -565,7 +569,7 @@ export class DemoBackend implements Backend {
   /** Sample friends who are helping someone today log the load for it (Regular track), once it's agreed. */
   private carryToday(db: R.DemoDB) {
     for (const r of db.rescues) {
-      if (r.request_date !== this.getToday() || r.status !== 'OPEN' || !r.accepted_at) continue
+      if (!E.isOpenDay(r.request_date, this.now()) || r.status !== 'OPEN' || !r.accepted_at) continue
       for (const sid of [r.savior_1_id, r.savior_2_id]) {
         if (!sid || sid === DEMO_ME) continue
         const log = R.getOrCreateLog(db, r.group_id, sid, r.request_date)
@@ -655,7 +659,7 @@ export class DemoBackend implements Backend {
   logWorkout(input: LogWorkoutInput): Promise<ActionResult> {
     return this.mutate((db) => {
       this.assertPlanDate(input.date)
-      if (input.date > this.getToday() && (input.markFinished || input.videoPosted !== undefined)) {
+      if (input.date > this.getToday() && !E.isOpenDay(input.date, this.now()) && (input.markFinished || input.videoPosted !== undefined)) {
         throw new BackendError('Future days can only have workout progress planned')
       }
       return R.logWorkout(db, DEMO_ME, input)
@@ -664,7 +668,7 @@ export class DemoBackend implements Backend {
 
   copyWorkout(date: E.ISODate, fromGroupId: string, toGroupId: string) {
     return this.mutate((db) => {
-      this.assertToday(date)
+      this.assertOpen(date)
       if (!R.copyWorkout(db, DEMO_ME, date, fromGroupId, toGroupId)) {
         throw new BackendError("That workout can't be counted here — log it instead")
       }

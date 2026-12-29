@@ -78,17 +78,20 @@ function GroupsFull() {
 const FRESH_START = 'Each group is its own game, so you start there with fresh skips.'
 /** When someone who joins now begins and with which skips, and that they owe nothing for the days before. */
 function StartNote() {
-  const { me, today, nowMs } = useApp()
+  const { me, nowMs } = useApp()
   const first = E.firstDay(nowMs)
   if (first > E.CHALLENGE_END) return null
   const target = E.targetText(E.planDayType(me.day_plan, first), E.dayNumber(first))
   const { monthIndex } = E.parseISODate(first)
   const next = monthIndex < 11 && `, and a reserved one every month from ${E.MONTH_SHORT[monthIndex + 1]} 1 on`
+  const expiring = E.expiringSkipsFor(first, first)
+  const month = E.MONTH_NAMES[monthIndex]
   return (
     <span className="block pt-1">
-      👋 You start {first === today ? 'today' : `on ${E.formatShortDate(first)}`} with {target}
+      👋 You start {first <= E.manilaDate(nowMs) ? 'today' : `on ${E.formatShortDate(first)}`} with {target}
       {first > E.CHALLENGE_START && ", like everyone else that day. The days before don't count, and cost you nothing"}.
-      {!E.isFullMonth(first, first) && ` You get ${E.MONTH_NAMES[monthIndex]}'s ${E.EXPIRING_SKIPS_PER_MONTH} expiring skips${next || ''}.`}
+      {!E.isFullMonth(first, first) &&
+        ` You get ${expiring || 'none'} of ${month}'s ${E.EXPIRING_SKIPS_PER_MONTH} expiring skips${expiring < E.EXPIRING_SKIPS_PER_MONTH ? ' (one less for each week that is already over)' : ''}${next || ''}.`}
     </span>
   )
 }

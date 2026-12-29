@@ -63,6 +63,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const [live, setLive] = useState(true)
   const [nowMs, setNowMs] = useState(() => readClock(demo))
   const today = E.getEffectiveToday(nowMs)
+  /** The newest day that is open: from midnight to 4:00 AM, the one after `today`. */
+  const newest = E.manilaDate(nowMs)
   const [selectedDate, setSelectedDate] = useState<E.ISODate>(() => E.clampToChallenge(today))
   const [hash, setHash] = useState(() => window.location.hash)
   const route = useMemo(() => parseRoute(hash), [hash])
@@ -107,7 +109,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   // around the Calendar's (or its popup's) month (with its neighbours, so paging through it doesn't wait).
   const viewMonth = tab === 'calendar' ? (route.month ?? E.parseISODate(dateView ?? selectedDate).monthIndex) : null
   const needed = useMemo(() => {
-    const days = [selectedDate, E.addDays(selectedDate, -13), today, E.addDays(today, -E.GRACE_DAYS - 1), ...(dateView ? [dateView] : [])]
+    const days = [selectedDate, E.addDays(selectedDate, -13), today, E.addDays(today, 1), E.addDays(today, -E.GRACE_DAYS - 1), ...(dateView ? [dateView] : [])]
     for (const m of [viewMonth, popupMonth]) {
       if (m !== null) days.push(...[-1, 0, 1].map((n) => E.toISODate(E.CHALLENGE_YEAR, Math.min(11, Math.max(0, m + n)), 1)))
     }
@@ -436,7 +438,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     [go, world, calendarPersonId, friendParam],
   )
 
-  const isLive = useCallback((date: E.ISODate) => E.isInChallenge(date) && date === today, [today])
+  const isLive = useCallback((date: E.ISODate) => E.isInChallenge(date) && date >= today && date <= newest, [today, newest])
   const inGame = !!me && !E.isOut(me.status)
   const canLog = useCallback((date: E.ISODate) => inGame && isLive(date), [inGame, isLive])
   const canPlan = useCallback((date: E.ISODate) => inGame && E.isInChallenge(date) && date >= today, [inGame, today])

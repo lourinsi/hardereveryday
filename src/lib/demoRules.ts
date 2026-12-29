@@ -363,11 +363,12 @@ export function copyWorkout(db: DemoDB, userId: string, date: E.ISODate, from: s
 }
 
 /**
- * he_bring_workout — someone's groups changed, and they can't see the one they worked out in today any more ("Just me"
- * rests while they are in a group). The workout comes along to all they are in.
+ * he_bring_workout — someone's groups changed, and they can't see the one they worked out in any more ("Just me" rests
+ * while they are in a group). The workouts of the days that are open come along to all they are in.
  */
 function bringWorkout(db: DemoDB, userId: string, from: string) {
-  for (const m of db.groupMembers.filter((x) => x.user_id === userId)) copyWorkout(db, userId, todayIn(db), from, m.group_id)
+  const open = [todayIn(db), E.addDays(todayIn(db), 1)].filter((day) => E.isOpenDay(day, db.now))
+  for (const m of db.groupMembers.filter((x) => x.user_id === userId)) for (const day of open) copyWorkout(db, userId, day, from, m.group_id)
 }
 
 const assertFreeToRest = (db: DemoDB, groupId: string, userId: string, date: E.ISODate) => {
@@ -448,12 +449,12 @@ export function setDayPlan(db: DemoDB, userId: string, plan: E.DayPlan) {
   }
 }
 
-/** set_video_posted — today's group chat video, or that of any settled day before it. It is never too late. */
+/** set_video_posted — the group chat video of an open day, or of any settled day before. It is never too late. */
 export function setVideoPosted(db: DemoDB, groupId: string, userId: string, date: E.ISODate, posted: boolean) {
   playerOf(db, groupId, userId)
-  const isToday = date === todayIn(db)
-  const log = isToday ? getOrCreateLog(db, groupId, userId, date) : findLog(db, groupId, userId, date)
-  if (!log || log.status === 'MISSED' || (!isToday && (date > todayIn(db) || log.status === 'PENDING'))) {
+  const isOpen = E.isOpenDay(date, db.now)
+  const log = isOpen ? getOrCreateLog(db, groupId, userId, date) : findLog(db, groupId, userId, date)
+  if (!log || log.status === 'MISSED' || (!isOpen && (date > todayIn(db) || log.status === 'PENDING'))) {
     throw new BackendError('There is no workout on that day to post a video of')
   }
   log.video_posted = posted
@@ -465,7 +466,7 @@ export const videoStats = (db: DemoDB, today: E.ISODate): PlayerVideos[] =>
   db.players
     .map(({ group_id, user_id }) => {
       const days = db.logs.filter(
-        (l) => l.group_id === group_id && l.user_id === user_id && l.log_date <= today && E.isSettledStatus(l.status) && l.resolved_via !== 'elsewhere',
+        (l) => l.group_id === group_id && l.user_id === user_id && l.log_date <= E.addDays(today, 1) && E.isSettledStatus(l.status) && l.resolved_via !== 'elsewhere',
       )
       return { group_id, user_id, ...E.videoStats(days.map((l) => ({ date: l.log_date, posted: l.video_posted })), today) }
     })
@@ -1005,14 +1006,18 @@ function pushWallet(db: DemoDB, p: GroupPlayer, ym: string, skips: Pick<MonthlyW
   return w
 }
 
-/** he_add_wallet — the skips of the month `day` is in, once: 4 expiring, + 1 reserved for whoever is in the group from its 1st on. */
+/**
+ * he_add_wallet — the skips of the month `day` is in, once: 4 expiring (fewer for who joins it for the first time that month),
+ * + 1 reserved for whoever is in the group from its 1st on.
+ */
 function addWallet(db: DemoDB, p: GroupPlayer, day: E.ISODate) {
   const ym = E.yearMonthOf(day)
   if (!E.isInChallenge(day) || walletIn(db, p, ym)) return
   const member = db.groupMembers.find(sameGame(p))
   const full = !!member && E.isFullMonth(E.firstDay(Date.parse(member.joined_at)), day)
-  pushWallet(db, p, ym, { expiring_skips_left: E.EXPIRING_SKIPS_PER_MONTH, banked_granted: full })
-  addTx(db, p.group_id, p.user_id, `${ym}-01`, 'EXPIRING', E.EXPIRING_SKIPS_PER_MONTH, 'MONTHLY_EXPIRING')
+  const expiring = E.expiringSkipsFor(firstDayOf(p), day)
+  pushWallet(db, p, ym, { expiring_skips_left: expiring, banked_granted: full })
+  addTx(db, p.group_id, p.user_id, `${ym}-01`, 'EXPIRING', expiring, 'MONTHLY_EXPIRING')
   if (full) {
     p.banked_skips += E.BANKED_SKIPS_PER_MONTH
     addTx(db, p.group_id, p.user_id, `${ym}-01`, 'BANKED', E.BANKED_SKIPS_PER_MONTH, 'MONTHLY_BANKED')
