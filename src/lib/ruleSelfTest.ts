@@ -263,12 +263,15 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
 
   // --- Perfect month (+1 reserved) -------------------------------------------------
   const month = (odd?: { status: E.LogStatus; resolved_via: E.ResolvedVia | null }) => (d: E.ISODate) =>
-    E.isDoneOnTime(d === '2027-04-20' ? odd : { status: d === '2027-04-10' ? 'SPECIAL_CLEARED' : 'CLEARED', resolved_via: d < '2027-04-05' ? null : 'normal' })
+    E.isOwnWorkout(d === '2027-04-20' ? odd : { status: d === '2027-04-10' ? 'SPECIAL_CLEARED' : 'CLEARED', resolved_via: d < '2027-04-05' ? null : 'normal' })
   ok('a month of workouts is perfect', E.isPerfectMonth('2027-04-30', month({ status: 'CLEARED', resolved_via: 'normal' })))
   for (const status of ['SKIPPED', 'SAVED', 'MISSED', 'PENDING', undefined] as const) {
     ok(`one ${status ?? 'missing'} day breaks a perfect month`, !E.isPerfectMonth('2027-04-30', month(status && { status, resolved_via: null })))
   }
-  for (const resolved_via of ['grace_self', 'missed_skip', 'elsewhere'] as const) {
+  ok('a day logged late keeps a month perfect', E.isPerfectMonth('2027-04-30', month({ status: 'CLEARED', resolved_via: 'grace_self' })))
+  ok('but it was not done on time', !E.isDoneOnTime({ status: 'CLEARED', resolved_via: 'grace_self' }))
+  ok('a day a friend saved breaks a perfect month', !E.isPerfectMonth('2027-04-30', month({ status: 'SAVED', resolved_via: 'rescue' })))
+  for (const resolved_via of ['missed_skip', 'elsewhere'] as const) {
     ok(`one day cleared by ${resolved_via} breaks a perfect month`, !E.isPerfectMonth('2027-04-30', month({ status: 'CLEARED', resolved_via })))
   }
   eq('February has 28 dates', E.monthDates('2027-02-10').length, 28)
@@ -293,6 +296,30 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   ] as const) {
     eq(`${date} ${time} counts for`, E.getEffectiveToday(at(date, time)), day)
     eq(`${date} ${time} is in the late-night window`, E.isLateNight(at(date, time)), late)
+  }
+  for (const [date, time, first] of [
+    ['2026-12-01', '12:00:00', '2027-01-01'],
+    ['2026-12-31', '23:59:59', '2027-01-01'],
+    ['2027-01-01', '00:00:00', '2027-01-01'],
+    ['2027-03-10', '04:00:00', '2027-03-10'],
+    ['2027-03-10', '20:59:59', '2027-03-10'],
+    ['2027-03-10', '21:00:00', '2027-03-11'], // too late in the evening to start
+    ['2027-03-10', '23:59:59', '2027-03-11'],
+    ['2027-01-01', '21:00:00', '2027-01-02'],
+    ['2027-03-31', '21:00:00', '2027-04-01'],
+    ['2027-03-11', '00:00:00', '2027-03-11'], // Mar 10 is still open, but it isn't theirs
+    ['2027-03-11', '03:59:59', '2027-03-11'],
+  ] as const) {
+    eq(`whoever joins on ${date} ${time} starts`, E.firstDay(at(date, time)), first)
+  }
+  for (const [first, iso, full] of [
+    ['2027-01-01', '2027-01-31', true],
+    ['2027-03-01', '2027-03-20', true],
+    ['2027-03-02', '2027-03-20', false],
+    ['2027-03-31', '2027-03-31', false],
+    ['2027-03-31', '2027-04-01', true],
+  ] as const) {
+    eq(`in from ${first}: a full month on ${iso}`, E.isFullMonth(first, iso), full)
   }
   eq('16:00Z Dec 31 is Jan 1 on a Manila calendar', E.manilaDate(Date.UTC(2026, 11, 31, 16, 0, 0)), '2027-01-01')
   eq('launch instant', E.msUntilLaunch(Date.UTC(2026, 11, 31, 16, 0, 0)), 0)

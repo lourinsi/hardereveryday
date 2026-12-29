@@ -135,7 +135,7 @@ function seedGroups(): Pick<R.DemoDB, 'groups' | 'groupMembers' | 'players'> {
     g.members.map((user_id, k) => ({ group_id: g.id, user_id, role: k === 0 ? ('owner' as const) : ('member' as const), joined_at: at(i + 1, k) })),
   )
   groupMembers.push({ group_id: 'just-me', user_id: DEMO_ME, role: 'owner', joined_at: at(1, 0) })
-  return { groups, groupMembers, players: groupMembers.map((m) => newPlayer(m.group_id, m.user_id, m.joined_at, E.CHALLENGE_START)) }
+  return { groups, groupMembers, players: groupMembers.map((m) => newPlayer(m.group_id, m.user_id, m.joined_at)) }
 }
 
 function addFriendComment(db: R.DemoDB, groupId: string, id: string, date: E.ISODate) {

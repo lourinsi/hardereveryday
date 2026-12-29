@@ -1,7 +1,7 @@
 import { ArrowLeft, FlaskConical, HeartHandshake } from 'lucide-react'
 import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, canHelp, findLogIn, isOpenLate, isWaiting, lateDays, owedDays, rescueForTarget, savableDay, summaryOfLog } from '../lib/selectors'
+import { badgeFor, canHelp, findLogIn, firstDayOf, isBeforeStart, isOpenLate, isWaiting, lateDays, owedDays, rescueForTarget, savableDay, summaryOfLog } from '../lib/selectors'
 import type { DailyLog, Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -34,7 +34,10 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
   const { snapshot, me, today, canLog, activeGroup } = useApp()
   const log = findLogIn(snapshot, person.id, date)
   const day = E.formatWeekdayDate(date)
-  const status = statusLine(log, !!activeGroup, today)
+  /** Nothing was due from them that day, unless they worked out anyway. */
+  const before = isBeforeStart(person, date) && !E.isSettledStatus(log?.status)
+  const start = E.formatWeekdayDate(firstDayOf(person))
+  const status = before ? `Their first day in this group is ${start}.` : statusLine(log, !!activeGroup, today)
   if (person.id !== me.id) {
     const meta = BADGE_META[badgeFor(snapshot, person, date, today)]
     return (
@@ -49,6 +52,17 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
         }
       >
         Read-only: this is {person.display_name}&apos;s log, so nothing here can change it. {status}
+      </Notice>
+    )
+  }
+  if (before) {
+    return date < today ? (
+      <Notice tone="slate" icon={<span className="text-xl">👋</span>} title={`Before you joined · ${day}`}>
+        You start{firstDayOf(me) > today ? '' : 'ed'} on {start}. The days before that don&apos;t count for you, so there is nothing to catch up on.
+      </Notice>
+    ) : (
+      <Notice tone="sky" icon={<span className="text-xl">👋</span>} title={`Your first day is ${start}`}>
+        You joined after 9:00 PM, so you start when it opens at {E.CUTOFF}. This one is optional: leaving it costs you nothing.
       </Notice>
     )
   }

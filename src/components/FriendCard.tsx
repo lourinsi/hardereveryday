@@ -2,7 +2,7 @@ import { HeartHandshake, Video, VideoOff } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, canHelp, findLogIn, helpersOf, lacksVideo, nameOf, rescueForTarget, summaryOfLog } from '../lib/selectors'
+import { badgeFor, canHelp, findLogIn, firstDayOf, helpersOf, lacksVideo, nameOf, rescueForTarget, summaryOfLog } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -90,6 +90,7 @@ export function FriendCard({ profile, date, onHelp }: { profile: Profile; date: 
           <span className="text-ink-soft">{rescue.savior_1_id ? `From ${helpersOf(rescue).map((id) => nameOf(snapshot, id, 'you')).join(' and ')}` : 'Needs a helper'}</span>
         )}
         {badge === 'ELIMINATED' && <span className="text-ink-soft">Owes the group libre food</span>}
+        {badge === 'BEFORE' && <span className="text-ink-soft">First day: {E.formatShortDate(firstDayOf(profile))}</span>}
         {badge === 'READY' && <span className="text-ink-soft">{date < E.CHALLENGE_START ? 'Waiting for Jan 1' : 'Upcoming'}</span>}
       </div>
       {log?.comment && <CommentText text={'💬 ' + log.comment} className="mt-1 line-clamp-3 w-full text-xs font-semibold text-ink-soft" />}

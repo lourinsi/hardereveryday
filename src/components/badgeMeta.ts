@@ -14,6 +14,7 @@ export const BADGE_META: Record<Badge, { label: string; tone: Tone; border: stri
   MISSED: { label: 'Missed ❌', tone: 'sos', border: 'border-sos/60' },
   ELIMINATED: { label: 'Eliminated 🍕', tone: 'slate', border: 'border-dashed border-slate-300' },
   READY: { label: 'Ready 🎒', tone: 'sky', border: 'border-line' },
+  BEFORE: { label: 'Not in yet 👋', tone: 'slate', border: 'border-dashed border-slate-300' },
 }
 
 /**

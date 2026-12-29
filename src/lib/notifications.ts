@@ -17,6 +17,7 @@ import {
   hasAllHelpers,
   dayTypeIn,
   hasFullLoad,
+  isBeforeStart,
   helpWillCount,
   helpersOf,
   isInvolved,
@@ -239,7 +240,9 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
   const settled = E.isSettledStatus(log?.status)
   const elsewhere = doneIn(me)
   const self = s.profiles.find((p) => p.id === me)
-  const ending = self && E.isInChallenge(today) ? endingOf(s, self, today) : null
+  /** Whoever joins after 9:00 PM starts when the next day opens: the one about to close asks nothing of them. */
+  const started = !!self && !isBeforeStart(self, today)
+  const ending = started && E.isInChallenge(today) ? endingOf(s, self, today) : null
   /** What it comes to if today stays as it is, for the end of a sentence. */
   const orElse = ending === 'SKIP' ? `, or it uses up ${plural(E.skipCostOf(today), 'skip')}` : ending === 'MISSED' ? ", or it's a missed day" : ''
   // My workout today, here or in the other group, with the load I promised friends on top.
@@ -371,7 +374,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
   // A rest day I'm short for has its own reminder.
   const short = rests.some((x) => x.date === today && !x.affordable)
   const pulled = log?.skip_planned && !short && (ending === 'MISSED' || ending === 'OUT') // it pays for a missed day tonight
-  const open = !settled && log?.status !== 'MISSED' && !elsewhere && !short
+  const open = started && !settled && log?.status !== 'MISSED' && !elsewhere && !short
   // In the evening the reminder to finish says so.
   if (hasChat && !evening && ending === 'MISSED' && open && !rescueForTarget(s, me, today)) {
     const why = pulled
@@ -478,7 +481,10 @@ function bigDays(s: Snapshot, today: E.ISODate): Reminder[] {
     add(`boss:${boss}`, '🔒', boss, (when) => `${name} ${when}: ${targetOn(boss)}. Resting costs ${E.BOSS_SKIP_COST} skips`)
   }
   if (today.endsWith('-01') && today !== E.CHALLENGE_START && stillIn(s, s.meId)) {
-    const text = `${monthName(today)} is here: ${E.EXPIRING_SKIPS_PER_MONTH} new expiring skips and +${E.BANKED_SKIPS_PER_MONTH} reserved. It starts with ${targetOn(today)}`
+    // There is no reserved one for whoever joined on the 1st, but too late to start on it.
+    const wallet = s.wallets.find((x) => x.user_id === s.meId && x.year_month === E.yearMonthOf(today))
+    const reserved = wallet && !wallet.banked_granted ? '' : ` and +${E.BANKED_SKIPS_PER_MONTH} reserved`
+    const text = `${monthName(today)} is here: ${E.EXPIRING_SKIPS_PER_MONTH} new expiring skips${reserved}. It starts with ${targetOn(today)}`
     items.push({ section: 'SOON', key: `month:${today}`, icon: '🗓️', text, date: today, tab: 'today' })
   }
   return items

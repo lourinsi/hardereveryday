@@ -45,6 +45,9 @@
 --   person, and scheduled rest days can be cancelled to pay for it (pay_missed_day).
 --   At the cutoff skips pay after all if they cover every missed day, and scheduled rest days give theirs up for it
 --   (he_plan_owed). Else they are ELIMINATED, until the group's owner brings them back as Revived (reinstate_member).
+-- JOINING LATE is fine: everyone starts on the date they join, from 9:00 PM on the next one, with that day's number, and the
+-- days before cost nothing (he_first_day). The month they join in brings its expiring skips only: the reserved one and the
+-- perfect month are for whoever is in from the 1st on (he_full_month).
 -- Leaving a group stops none of this: whoever comes back is charged for the days they didn't work out anywhere.
 -- A missing group chat video has no consequences but a reminder and a shorter streak (video_stats).
 --
@@ -89,8 +92,9 @@
 --   Cleared at ≥ target×180. The load of a friend's day is stored in thirds of a point (target×3) and
 --   can be carried with any exercises (he_load_units). No 2× farming: the only ways
 --   to earn skips are a Special Event (+3), Help a Friend (+1, any day, skips left or not) and a
---   perfect month (+1: every day of it worked out, no skips used; paid when the month closes).
---   Wallets: 4 expiring (EXPIRING) + 1 reserved (stored as BANKED) per month, from its 1st on: a month's
+--   perfect month (+1: every day of it worked out by yourself, logged late or not, no skips used; paid when the month
+--   closes, or with the late log that completes it).
+--   Wallets: 4 expiring (EXPIRING) + 1 reserved (stored as BANKED, not for the month someone joins in) per month, from its 1st on: a month's
 --   skips never count for an earlier day (he_banked_on), however soon they were handed out.
 -- =============================================================================
 
@@ -126,6 +130,18 @@ as $$
   select greatest(((p_now at time zone 'Asia/Manila') - interval '4 hours')::date,
                   case when p_now >= timestamptz '2027-01-01 00:00:00+08' then date '2027-01-01' end)
 $$;
+
+-- The first day that counts for someone: the date in Manila when they joined, from 9:00 PM on the next one, or Day 1 if they
+-- were there before it. Twin of firstDay in src/lib/harderEveryday.ts.
+create or replace function public.he_first_day(p_joined timestamptz)
+returns date language sql stable set search_path = ''
+as $$ select greatest(((p_joined at time zone 'Asia/Manila') + interval '3 hours')::date, date '2027-01-01') $$;
+
+-- In from the 1st of the month p_day is in, or already before: only then does it bring its reserved skip, and can it be a
+-- perfect one. Twin of isFullMonth.
+create or replace function public.he_full_month(p_joined timestamptz, p_day date)
+returns boolean language sql stable set search_path = ''
+as $$ select public.he_first_day(p_joined) <= date_trunc('month', p_day::timestamp)::date $$;
 
 create or replace function public.he_today()
 returns date language sql stable set search_path = ''
@@ -382,7 +398,7 @@ begin
     execute 'select max(log_date) from public.day_closures where statuses_closed_at is not null' into v_closed;
   end if;
   update public.group_players
-     set settled_through = greatest(date '2026-12-31', public.he_effective_today(joined_at) - 1, v_closed)
+     set settled_through = greatest(public.he_first_day(joined_at) - 1, v_closed)
    where settled_through is null;
 end $$;
 alter table public.group_players alter column settled_through set default date '2026-12-31';
@@ -587,7 +603,7 @@ alter table public.notifications add constraint notifications_kind_check check (
   'HELP_SKIP',       -- to a helper: they got the +1 reserved skip
   'THANK_YOU',       -- to the helpers: the friend posted both Stories
   'SPECIAL_CLEARED', -- to the others: someone did a Special Event
-  'PERFECT_MONTH',   -- to everyone: someone worked out every day of a month
+  'PERFECT_MONTH',   -- to everyone: someone did every workout of a month themselves
   'AUTO_SKIP',       -- to the person: a day closed unfinished, and skips cover it
   'GRACE_STARTED',   -- to the person: a missed day, with 3 days to clear it
   'LAST_CHANCE',     -- to the person: a missed day with no grace left that month
@@ -811,13 +827,13 @@ drop trigger if exists skip_transactions_append_only on public.skip_transactions
 create trigger skip_transactions_append_only before update or delete on public.skip_transactions
   for each row execute function public.he_ledger_append_only();
 
--- Joining a group → a game there, from today on. An existing one goes on where it was (join_group_by_code catches up).
+-- Joining a group → a game there, from that date on: the days before are closed, so nothing is owed for them. An existing one goes on where it was (join_group_by_code catches up).
 create or replace function public.he_add_player()
 returns trigger language plpgsql security definer set search_path = ''
 as $$
 begin
   insert into public.group_players (group_id, user_id, joined_at, settled_through)
-  values (new.group_id, new.user_id, new.joined_at, greatest(public.he_today() - 1, date '2026-12-31'))
+  values (new.group_id, new.user_id, new.joined_at, public.he_first_day(new.joined_at) - 1)
   on conflict (group_id, user_id) do nothing;
   return new;
 end $$;
@@ -890,7 +906,7 @@ do $$
 begin
   perform public.he_ensure_personal(p.id) from public.profiles p;
   insert into public.group_players (group_id, user_id, joined_at, settled_through)
-  select m.group_id, m.user_id, m.joined_at, greatest(public.he_effective_today(m.joined_at) - 1, date '2026-12-31')
+  select m.group_id, m.user_id, m.joined_at, public.he_first_day(m.joined_at) - 1
     from public.group_members m
   on conflict do nothing;
 end $$;
@@ -1347,8 +1363,9 @@ begin
   perform public.he_finish_log(l.group_id, l.user_id, l.log_date);
 end $$;
 
--- Perfect month: +1 reserved skip for someone who worked out on all of its days, on time (so no rest, no rescue, and in the
--- game since the 1st). Called when its last day closes, and paid once through the ledger.
+-- Perfect month: +1 reserved skip for someone who did all of its workouts themselves, logged late or not (so no rest, no skip,
+-- no day a friend saved, and in the game since the 1st: never for the month they joined in, even if they did its 1st as an
+-- extra). Called when its last day closes, and when a day of a closed month is logged late. Paid once, through the ledger.
 create or replace function public.he_award_perfect_month(p_group uuid, p_user uuid, p_last date)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -1356,8 +1373,10 @@ begin
   if (select count(*) from public.daily_logs l
        where l.group_id = p_group and l.user_id = p_user
          and l.log_date between date_trunc('month', p_last::timestamp)::date and p_last
-         and l.status in ('CLEARED', 'SPECIAL_CLEARED') and coalesce(l.resolved_via, 'normal') = 'normal')
+         and l.status in ('CLEARED', 'SPECIAL_CLEARED') and coalesce(l.resolved_via, 'normal') in ('normal', 'grace_self'))
        < public.he_days_in_month(p_last)
+     or not exists (select 1 from public.group_players p
+                     where p.group_id = p_group and p.user_id = p_user and public.he_full_month(p.joined_at, p_last))
      or exists (select 1 from public.skip_transactions t
                  where t.group_id = p_group and t.user_id = p_user and t.log_date = p_last and t.reason = 'PERFECT_MONTH') then
     return;
@@ -1621,22 +1640,29 @@ as $$
   select coalesce(max(w.rescues_received), 0) from public.monthly_wallets w where w.user_id = p_user and w.year_month = p_year_month
 $$;
 
--- The skips of the month p_day is in: 4 expiring + 1 reserved (banked), once.
+-- The skips of the month p_day is in, once: 4 expiring, + 1 reserved (banked) for whoever is in the group from its 1st on. Joining
+-- or coming back later in the month brings the expiring ones only.
 create or replace function public.he_add_wallet(p_group uuid, p_user uuid, p_day date)
 returns void language plpgsql security definer set search_path = ''
 as $$
 declare
   v_month text := to_char(p_day, 'YYYY-MM');
   v_first date := date_trunc('month', p_day::timestamp)::date;
+  v_full  boolean := exists (select 1 from public.group_members m
+                              where m.group_id = p_group and m.user_id = p_user and public.he_full_month(m.joined_at, p_day));
 begin
   if p_day not between date '2027-01-01' and date '2027-12-31' then return; end if;
   insert into public.monthly_wallets (group_id, user_id, year_month, expiring_skips_left, banked_granted, rescues_received)
-  values (p_group, p_user, v_month, 4, true, public.he_rescues_received(p_user, v_month))
+  values (p_group, p_user, v_month, 4, v_full, public.he_rescues_received(p_user, v_month))
   on conflict do nothing;
   if not found then return; end if;
-  update public.group_players set banked_skips = banked_skips + 1 where group_id = p_group and user_id = p_user;
   insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason)
-  values (p_group, p_user, v_first, 'EXPIRING', 4, 'MONTHLY_EXPIRING'), (p_group, p_user, v_first, 'BANKED', 1, 'MONTHLY_BANKED');
+  values (p_group, p_user, v_first, 'EXPIRING', 4, 'MONTHLY_EXPIRING');
+  if v_full then
+    update public.group_players set banked_skips = banked_skips + 1 where group_id = p_group and user_id = p_user;
+    insert into public.skip_transactions (group_id, user_id, log_date, bucket, delta, reason)
+    values (p_group, p_user, v_first, 'BANKED', 1, 'MONTHLY_BANKED');
+  end if;
   -- Sept 1 midway gift (+3 reserved): off. To enable it, make he_policy_sept_gift() return true (section 1) AND set
   -- ENABLE_SEPT_GIFT = true in src/lib/harderEveryday.ts, both before September.
   if public.he_policy_sept_gift() and v_month = '2027-09' then
@@ -2782,6 +2808,7 @@ declare
   v_note    text := nullif(btrim(p_note, E' \t\r\n'), '');
   v_proof   boolean := coalesce(p_proof_posted, false);
   v_covered boolean;
+  v_last    date := date_trunc('month', p_date::timestamp)::date + public.he_days_in_month(p_date) - 1;
 begin
   v_me := public.he_my_player(p_group_id);
   select * into v_me from public.group_players where group_id = p_group_id and user_id = v_me.user_id for update;
@@ -2812,6 +2839,8 @@ begin
    where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date;
   perform public.he_close_own_request(p_group_id, v_me.user_id, p_date);
   perform public.he_back_if_clear(p_group_id, v_me.user_id);
+  -- The month may have closed without its perfect-month bonus, just because of this day.
+  if v_me.settled_through >= v_last then perform public.he_award_perfect_month(p_group_id, v_me.user_id, v_last); end if;
 end $$;
 
 -- They rested on a day that skips cover for now, so those are spent and there is nothing left to log.
@@ -3574,14 +3603,15 @@ end $$;
 notify pgrst, 'reload schema';
 
 -- -----------------------------------------------------------------------------
--- RESET TEST DATA — run this by hand, once, before Jan 1, 2027: it wipes what was logged while real accounts could still be on
--- another date. Rest days that people have planned go too. Open apps drop the old data by themselves, except the versions
+-- RESET TEST DATA — run this by hand, once: it wipes what was logged while real accounts could still be on another date. Before
+-- Jan 1, 2027 everyone starts on Day 1 after it. Later it wipes real workouts too, and everyone starts again on the date you
+-- run it (after 9:00 PM: the next one), with nothing to catch up on. Rest days that people have planned go too. Open apps drop the old data by themselves, except the versions
 -- from before this was so: those have to be reopened.
 --
 --   truncate public.notifications, public.skip_transactions, public.rescue_requests, public.daily_logs,
 --            public.monthly_wallets;
 --   update public.group_players
---      set status = 'ACTIVE', banked_skips = 0, settled_through = date '2026-12-31', revived_count = 0, last_revived_at = null,
+--      set status = 'ACTIVE', banked_skips = 0, joined_at = now(), settled_through = public.he_first_day(now()) - 1, revived_count = 0, last_revived_at = null,
 --          eliminated_date = null, eliminated_at = null, eliminated_reason = null,
 --          grace_start_date = null, grace_deadline_date = null, grace_month = null;
 --   update public.app_config set reset_at = now();

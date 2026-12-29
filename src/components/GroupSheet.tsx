@@ -1,6 +1,7 @@
 import { Copy, Link2, LogOut, RefreshCw, UserMinus } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
+import * as E from '../lib/harderEveryday'
 import { clearPendingInvite, formatInviteCode, inviteLink, parseInvite, pendingInvite, stripInviteFromUrl } from '../lib/invite'
 import { membersOf } from '../lib/selectors'
 import { MAX_GROUPS, type Group } from '../lib/types'
@@ -75,6 +76,22 @@ function GroupsFull() {
 }
 
 const FRESH_START = 'Each group is its own game, so you start there with fresh skips.'
+/** When someone who joins now begins and with which skips, and that they owe nothing for the days before. */
+function StartNote() {
+  const { me, today, nowMs } = useApp()
+  const first = E.firstDay(nowMs)
+  if (first > E.CHALLENGE_END) return null
+  const target = E.targetText(E.planDayType(me.day_plan, first), E.dayNumber(first))
+  const { monthIndex } = E.parseISODate(first)
+  const next = monthIndex < 11 && `, and a reserved one every month from ${E.MONTH_SHORT[monthIndex + 1]} 1 on`
+  return (
+    <span className="block pt-1">
+      👋 You start {first === today ? 'today' : `on ${E.formatShortDate(first)}`} with {target}
+      {first > E.CHALLENGE_START && ", like everyone else that day. The days before don't count, and cost you nothing"}.
+      {!E.isFullMonth(first, first) && ` You get ${E.MONTH_NAMES[monthIndex]}'s ${E.EXPIRING_SKIPS_PER_MONTH} expiring skips${next || ''}.`}
+    </span>
+  )
+}
 const COMING_BACK = 'Were you in it before? Then you go on where you left off, days in between included.'
 
 function CreateForm() {
@@ -136,7 +153,7 @@ function JoinForm() {
         Join group
       </ChunkyButton>
       <p className="text-center text-xs font-bold text-ink-soft">
-        {FRESH_START} {COMING_BACK}
+        {FRESH_START} {COMING_BACK} <StartNote />
       </p>
       {backend.mode === 'demo' && (
         <p className="text-xs font-bold text-ink-soft">
@@ -384,7 +401,7 @@ export function InvitePrompt() {
         <p className="font-semibold text-ink-soft">Join the group with this invite code?</p>
         <div className="font-display text-3xl font-bold tracking-widest text-violet-900">{formatInviteCode(code)}</div>
         <p className="text-sm font-semibold text-ink-soft">
-          Its members will see your workouts and skips there, and you&apos;ll see theirs. {FRESH_START} {COMING_BACK}
+          Its members will see your workouts and skips there, and you&apos;ll see theirs. {FRESH_START} {COMING_BACK} <StartNote />
         </p>
         <div className="flex gap-2">
           <ChunkyButton tone="white" className="flex-1" onClick={done}>

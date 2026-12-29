@@ -1,5 +1,5 @@
 import * as E from '../lib/harderEveryday'
-import { findLogIn, helpingOn, missionIn, myOpenClaims, nameOf, reservedLoadOf } from '../lib/selectors'
+import { findLogIn, helpingOn, isBeforeStart, missionIn, myOpenClaims, nameOf, reservedLoadOf } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { DayBanner, PulledSkipNotice, SkipCard } from './DayStatus'
 import { WorkoutLogger } from './WorkoutLogger'
@@ -42,7 +42,7 @@ export function DayPlanner({ date, userId }: { date: E.ISODate; userId?: string 
         />
       )}
 
-      {isMe && pending && canPlan(date) && <SkipCard date={date} />}
+      {isMe && pending && canPlan(date) && !isBeforeStart(me, date) && <SkipCard date={date} />}
     </>
   )
 }

@@ -8,6 +8,7 @@ import { newInviteCode, normalizeInviteCode } from './invite'
 import {
   countsAtClose,
   enoughSaved,
+  firstDayOf,
   freeAtClose,
   hasAllHelpers,
   hasFullLoad,
@@ -501,10 +502,10 @@ const groupCount = (db: DemoDB, userId: string) =>
 export const inPlay = (db: DemoDB, groupId: string, userId: string) =>
   inGroup(db, groupId, userId) && (!isPersonal(db, groupId) || groupCount(db, userId) === 0)
 
-/** he_add_player — a membership plus its game, from today on. If they played here before, that one goes on where it was. */
+/** he_add_player — a membership plus its game, from the date they join on. If they played here before, that one goes on where it was. */
 function addMember(db: DemoDB, groupId: string, userId: string, role: GroupMember['role']) {
   db.groupMembers.push({ group_id: groupId, user_id: userId, role, joined_at: nowIso(db) })
-  if (!db.players.some((p) => p.group_id === groupId && p.user_id === userId)) db.players.push(newPlayer(groupId, userId, nowIso(db), todayIn(db)))
+  if (!db.players.some((p) => p.group_id === groupId && p.user_id === userId)) db.players.push(newPlayer(groupId, userId, nowIso(db)))
 }
 
 function assertGroupSlot(db: DemoDB, userId: string) {
@@ -1004,14 +1005,18 @@ function pushWallet(db: DemoDB, p: GroupPlayer, ym: string, skips: Pick<MonthlyW
   return w
 }
 
-/** he_add_wallet — the skips of the month `day` is in: 4 expiring + 1 reserved, once. */
+/** he_add_wallet — the skips of the month `day` is in, once: 4 expiring, + 1 reserved for whoever is in the group from its 1st on. */
 function addWallet(db: DemoDB, p: GroupPlayer, day: E.ISODate) {
   const ym = E.yearMonthOf(day)
   if (!E.isInChallenge(day) || walletIn(db, p, ym)) return
-  pushWallet(db, p, ym, { expiring_skips_left: E.EXPIRING_SKIPS_PER_MONTH, banked_granted: true })
-  p.banked_skips += E.BANKED_SKIPS_PER_MONTH
+  const member = db.groupMembers.find(sameGame(p))
+  const full = !!member && E.isFullMonth(E.firstDay(Date.parse(member.joined_at)), day)
+  pushWallet(db, p, ym, { expiring_skips_left: E.EXPIRING_SKIPS_PER_MONTH, banked_granted: full })
   addTx(db, p.group_id, p.user_id, `${ym}-01`, 'EXPIRING', E.EXPIRING_SKIPS_PER_MONTH, 'MONTHLY_EXPIRING')
-  addTx(db, p.group_id, p.user_id, `${ym}-01`, 'BANKED', E.BANKED_SKIPS_PER_MONTH, 'MONTHLY_BANKED')
+  if (full) {
+    p.banked_skips += E.BANKED_SKIPS_PER_MONTH
+    addTx(db, p.group_id, p.user_id, `${ym}-01`, 'BANKED', E.BANKED_SKIPS_PER_MONTH, 'MONTHLY_BANKED')
+  }
   if (!E.isSeptGiftDay(`${ym}-01`)) return
   p.banked_skips += E.SEPT_GIFT_SKIPS
   addTx(db, p.group_id, p.user_id, `${ym}-01`, 'BANKED', E.SEPT_GIFT_SKIPS, 'SEPT_MIDWAY_GIFT')
@@ -1101,10 +1106,13 @@ function endGrace(db: DemoDB, p: GroupPlayer, at: E.ISODate) {
   backIfClear(db, p)
 }
 
-/** he_award_perfect_month — +1 reserved skip for someone who worked out on all days of a month, on time. Once, through the ledger. */
+/**
+ * he_award_perfect_month — +1 reserved skip for someone who did all workouts of a month themselves, logged late or not. Once,
+ * through the ledger, and never for the month they joined in.
+ */
 function awardPerfectMonth(db: DemoDB, p: GroupPlayer, last: E.ISODate) {
-  if (hasTx(db, p.group_id, p.user_id, 'PERFECT_MONTH', last)) return
-  if (!E.isPerfectMonth(last, (d) => E.isDoneOnTime(findLog(db, p.group_id, p.user_id, d)))) return
+  if (!E.isFullMonth(firstDayOf(p), last) || hasTx(db, p.group_id, p.user_id, 'PERFECT_MONTH', last)) return
+  if (!E.isPerfectMonth(last, (d) => E.isOwnWorkout(findLog(db, p.group_id, p.user_id, d)))) return
   p.banked_skips += E.PERFECT_MONTH_BONUS
   addTx(db, p.group_id, p.user_id, last, 'BANKED', E.PERFECT_MONTH_BONUS, 'PERFECT_MONTH')
   notify(db, 'PERFECT_MONTH', p.group_id, p.user_id, memberIds(db, p.group_id), last)
@@ -1270,6 +1278,9 @@ export function selfClearGraceDay(db: DemoDB, groupId: string, userId: string, d
   })
   closeOwnRequest(db, log)
   backIfClear(db, p)
+  // The month may have closed without its perfect-month bonus, just because of this day.
+  const last = E.monthDates(date).at(-1)!
+  if (p.settled_through >= last) awardPerfectMonth(db, p, last)
 }
 
 /** keep_auto_skip(p_group_id, p_date) — they rested that day, so the skip that covers it for now is spent. */

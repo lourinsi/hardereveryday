@@ -57,7 +57,7 @@ export const MAX_RESCUES_PER_MONTH = 2
 export const GRACE_DAYS = 3
 /** Shortest note that clears a missed day by itself. */
 export const GRACE_NOTE_MIN = 3
-/** Reserved skips for a perfect month: every day of it worked out, no skips used. */
+/** Reserved skips for a perfect month: every day of it worked out yourself (logged late is fine), no skips used. */
 export const PERFECT_MONTH_BONUS = 1
 /** One point: a push-up, or 0.1 km. In units of 1/180, a squat (60), a second of plank (20) and a jump (9) are whole numbers too. */
 export const UNITS_PER_POINT = 180
@@ -270,6 +270,18 @@ export function getEffectiveToday(nowMs: number = Date.now()): ISODate {
   const day = manilaDate(nowMs - ROLLOVER_MS)
   return nowMs >= LAUNCH_INSTANT_MS ? maxDate(day, CHALLENGE_START) : day
 }
+
+/**
+ * The first day that counts for someone: the date in Manila when they joined, from 9:00 PM on the next one, or Day 1 if they
+ * were there before it. The days before cost them nothing, also the one that is still open that night. Twin of he_first_day.
+ */
+export const firstDay = (joinedMs: number): ISODate => maxDate(manilaDate(joinedMs + EVENING_MS - ROLLOVER_MS), CHALLENGE_START)
+
+/**
+ * In from the 1st of the month `iso` is in, or already before: only then does it bring its reserved skip, and can it be a
+ * perfect one. Twin of he_full_month.
+ */
+export const isFullMonth = (first: ISODate, iso: ISODate): boolean => first <= `${yearMonthOf(iso)}-01`
 
 /** The instant a challenge day closes: 4:00 AM in Manila the next morning. */
 export const closesAt = (iso: ISODate): number => utcMs(iso) + DAY_MS + ROLLOVER_MS - MANILA_OFFSET_MS
@@ -901,11 +913,14 @@ export function finishNeed(mission: Mission, load: number): number {
 
 export const isWorkoutDone = (s: LogStatus | undefined | null) =>
   s === 'CLEARED' || s === 'SPECIAL_CLEARED'
-/** Worked out on the day itself, in this group's game: what a perfect month is made of. */
+/** Worked out on the day itself, in this group's game. */
 export const isDoneOnTime = (l: { status: LogStatus; resolved_via: ResolvedVia | null } | undefined) =>
   isWorkoutDone(l?.status) && (l?.resolved_via ?? 'normal') === 'normal'
-/** A perfect month: all of its days worked out on time. A rest, a day a friend covered, one you cleared later or one before you joined breaks it. */
-export const isPerfectMonth = (iso: ISODate, onTime: (date: ISODate) => boolean) => monthDates(iso).every(onTime)
+/** Worked out by themselves, on the day or logged late: what a perfect month is made of. */
+export const isOwnWorkout = (l: { status: LogStatus; resolved_via: ResolvedVia | null } | undefined) =>
+  isDoneOnTime(l) || (l?.status === 'CLEARED' && l.resolved_via === 'grace_self')
+/** A perfect month: all of its days are their own workouts. A rest, a skip, a day a friend saved or one before they joined breaks it. */
+export const isPerfectMonth = (iso: ISODate, own: (date: ISODate) => boolean) => monthDates(iso).every(own)
 export const isSettledStatus = (s: LogStatus | undefined | null) =>
   isWorkoutDone(s) || s === 'SKIPPED' || s === 'SAVED'
 

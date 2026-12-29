@@ -41,6 +41,7 @@ function LaunchHero() {
         Any day can be 💪 strength, 🏃 cardio or a mix, 10 push-ups = 1 km · the last day of every month is a 🔒 Boss Day · Days 100 / 200 / 300 are ⭐ Special Events
       </p>
       <p className="mt-3 text-sm font-bold">You can plan ahead already: open any day to schedule a rest day, or to pick 💪 strength or 🏃 cardio.</p>
+      <p className="mt-1 text-xs font-bold text-ink-soft">Friends can join later in the year too: they start on the day they join, with nothing to catch up on.</p>
       <div className="mt-4 flex flex-col justify-center gap-2 sm:flex-row">
         {demo && (
           <ChunkyButton tone="coral" onClick={() => demo.setToday(E.CHALLENGE_START)}>

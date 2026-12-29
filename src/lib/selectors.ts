@@ -49,8 +49,8 @@ export function newLog(groupId: string, userId: string, date: E.ISODate, type: E
   }
 }
 
-/** Someone who has just joined a group, as the database would create them. Their first day is `today`. */
-export const newPlayer = (groupId: string, userId: string, joinedAt: string, today: E.ISODate): GroupPlayer => ({
+/** Someone who has just joined a group, as the database would create them: every day before their first one is closed. */
+export const newPlayer = (groupId: string, userId: string, joinedAt: string): GroupPlayer => ({
   group_id: groupId,
   user_id: userId,
   status: 'ACTIVE',
@@ -63,9 +63,15 @@ export const newPlayer = (groupId: string, userId: string, joinedAt: string, tod
   revived_count: 0,
   last_revived_at: null,
   banked_skips: 0,
-  settled_through: E.addDays(E.maxDate(today, E.CHALLENGE_START), -1),
+  settled_through: E.addDays(E.firstDay(Date.parse(joinedAt)), -1),
   joined_at: joinedAt,
 })
+
+/** The first day that counts for someone in this group: the date they joined, or Day 1. */
+export const firstDayOf = (p: Pick<GroupPlayer, 'joined_at'>): E.ISODate => E.firstDay(Date.parse(p.joined_at))
+
+/** A day from before they joined: nothing was due then, so nothing is missing. */
+export const isBeforeStart = (p: Pick<GroupPlayer, 'joined_at'>, date: E.ISODate) => date < firstDayOf(p)
 
 /** My log in one of my groups, whichever is on screen. */
 export const myLogIn = (w: World, groupId: string, date: E.ISODate) =>
@@ -126,7 +132,7 @@ export function scopeToGroup(w: World, groupId: string): Snapshot {
   for (const { user_id, joined_at } of membersOf(w, groupId)) {
     const account = accounts.get(user_id)
     if (!account) continue
-    const player = players.get(user_id) ?? newPlayer(groupId, user_id, joined_at, E.CHALLENGE_START)
+    const player = players.get(user_id) ?? newPlayer(groupId, user_id, joined_at)
     profiles.push({ ...player, ...account, videos: videos.get(user_id) ?? { verified: 0, streak: 0 } })
   }
   profiles.sort((a, b) => Number(b.id === w.meId) - Number(a.id === w.meId) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
@@ -304,17 +310,20 @@ export function lacksSkipsFor(s: Snapshot, userId: string, today: E.ISODate, dat
 /**
  * Where someone stands on a month's perfect-month bonus (+1 reserved for working out every day of it):
  * EARNED once the month is over, ON_TRACK while every day so far is worked out, else null — also for a
- * month that is ahead, not loaded, or has a rest day scheduled.
+ * month that is ahead, not loaded, or has a rest day scheduled, and for the one they joined in. A day that
+ * can still be logged late is not worked out until it is.
  */
 export function perfectMonth(s: Snapshot, userId: string, date: E.ISODate, today: E.ISODate): 'EARNED' | 'ON_TRACK' | null {
   const ym = E.yearMonthOf(date)
   if (ym > E.yearMonthOf(today) || (s.months && !s.months.includes(ym))) return null
+  const person = s.profiles.find((p) => p.id === userId)
+  if (person && !E.isFullMonth(firstDayOf(person), date)) return null
   const logs = new Map(s.logs.filter((l) => l.user_id === userId && E.yearMonthOf(l.log_date) === ym).map((l) => [l.log_date, l]))
-  if (ym < E.yearMonthOf(today)) return E.isPerfectMonth(date, (d) => E.isDoneOnTime(logs.get(d))) ? 'EARNED' : null
+  if (ym < E.yearMonthOf(today)) return E.isPerfectMonth(date, (d) => E.isOwnWorkout(logs.get(d))) ? 'EARNED' : null
   if (!stillIn(s, userId)) return null
   const onTrack = E.isPerfectMonth(date, (d) => {
     const log = logs.get(d)
-    return E.isDoneOnTime(log) || (d >= today && (!log || (log.status === 'PENDING' && !log.skip_planned)))
+    return E.isOwnWorkout(log) || (d >= today && (!log || (log.status === 'PENDING' && !log.skip_planned)))
   })
   return onTrack ? 'ON_TRACK' : null
 }
@@ -554,7 +563,8 @@ export function reservedLoadOf(s: Snapshot, userId: string, date: E.ISODate): nu
   return myOpenClaims(s, userId, date).reduce((sum, r) => sum + shareOf(r, userId), 0)
 }
 
-export type Badge = 'CLEARED' | 'SPECIAL' | 'RESTING' | 'SAVED' | 'SOS' | 'HELP' | 'NOT_YET' | 'MISSED' | 'ELIMINATED' | 'READY'
+/** BEFORE: a day from before they joined the group. */
+export type Badge = 'CLEARED' | 'SPECIAL' | 'RESTING' | 'SAVED' | 'SOS' | 'HELP' | 'NOT_YET' | 'MISSED' | 'ELIMINATED' | 'READY' | 'BEFORE'
 
 export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISODate): Badge {
   if (p.status === 'ELIMINATED' && (!p.eliminated_date || p.eliminated_date <= date)) return 'ELIMINATED'
@@ -574,6 +584,7 @@ export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISOD
   const help = rescueForTarget(s, p.id, date)
   const agreed = help?.status === 'OPEN' && help.accepted_at
   if (!E.isInChallenge(date) || date > today) return agreed ? 'HELP' : 'READY'
+  if (isBeforeStart(p, date)) return 'BEFORE'
   // SOS: no skip would cover the day. The ones set aside for later rest days don't.
   if (date === today && ['MISSED', 'OUT'].includes(endingOf(s, p, today))) return 'SOS'
   return agreed ? 'HELP' : 'NOT_YET'
@@ -606,15 +617,19 @@ export function whyNotHelp(s: Snapshot, p: Profile, date: E.ISODate, today: E.IS
   if (status === 'SKIPPED') return notThen(`${p.display_name} is resting that day.`)
   if (status === 'SAVED') return notThen(`${p.display_name} already got help for that day.`)
   if (p.status === 'ELIMINATED') return `${p.display_name} is out of the game.`
+  if (isBeforeStart(p, date)) return notThen(`${p.display_name} just joined and starts on ${E.formatShortDate(firstDayOf(p))}.`)
   return notThen(`${p.display_name} already has two helpers that day.`)
 }
 
 export const isDoneBadge = (b: Badge) => b === 'CLEARED' || b === 'SPECIAL' || b === 'RESTING' || b === 'SAVED'
 
-/** How many of the group are done that day, with me or without. */
+/** How many of the group are done that day, with me or without. Whoever joined later isn't counted. */
 export function doneCount(s: Snapshot, date: E.ISODate, today: E.ISODate, withMe: boolean) {
-  const members = s.profiles.filter((p) => (withMe || p.id !== s.meId) && (!E.isOut(p.status) || (p.eliminated_date ?? '9999') > date))
-  return { done: members.filter((p) => isDoneBadge(badgeFor(s, p, date, today))).length, total: members.length }
+  const badges = s.profiles
+    .filter((p) => (withMe || p.id !== s.meId) && (!E.isOut(p.status) || (p.eliminated_date ?? '9999') > date))
+    .map((p) => badgeFor(s, p, date, today))
+    .filter((b) => b !== 'BEFORE')
+  return { done: badges.filter(isDoneBadge).length, total: badges.length }
 }
 
 /** Friends first in a stable order, me excluded. */

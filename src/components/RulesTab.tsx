@@ -43,6 +43,8 @@ const REASONS: Record<string, string> = {
   DEMO_DRAIN: 'Demo: drained',
 }
 
+const JOIN_EXAMPLE = '2027-03-10'
+
 /** The numbers a month starts and ends with. */
 function monthRow(month: number) {
   const first = E.toISODate(E.CHALLENGE_YEAR, month, 1)
@@ -172,6 +174,23 @@ export function RulesTab() {
           <p>Months go by the challenge day too: until Feb 1, {E.CUTOFF} it is still Jan 31, with January&apos;s skips.</p>
         </RuleCard>
 
+        <RuleCard emoji="👋" title="Join any time" tone="bg-sky-soft/60" className="sm:col-span-2">
+          <p>
+            You don&apos;t have to be there on January 1. Your first day is <b>the date you join</b>, with the same number everyone has that day: join on{' '}
+            {E.formatShortDate(JOIN_EXAMPLE)} and you start with {eitherWay(E.dayNumber(JOIN_EXAMPLE))}.
+          </p>
+          <p>
+            <b>The days before don&apos;t count.</b> They aren&apos;t missed days, use no skips and can&apos;t put you out.
+          </p>
+          <p>
+            <b>Join after 9:00 PM</b>, and you start the next day.
+          </p>
+          <p>
+            <b>Skips:</b> you get the {E.EXPIRING_SKIPS_PER_MONTH} ⏳ expiring ones of the month you join, but not its 🪙 reserved one, nor those of the months before. From the
+            next 1st on you get both, and you can earn the 🏅 perfect month.
+          </p>
+        </RuleCard>
+
         <RuleCard emoji="🔒" title="Month-End Boss Day" tone="bg-amber-wash">
           <p>On the last day of every month the target jumps to its day of the year.</p>
           <p>
@@ -193,7 +212,7 @@ export function RulesTab() {
         <RuleCard emoji="🎟️" title="Skip economy" tone="bg-amber-wash">
           <p>
             On the 1st of every month: {E.EXPIRING_SKIPS_PER_MONTH} ⏳ expiring (gone at month-end, back-to-back OK) + {E.BANKED_SKIPS_PER_MONTH} 🪙 reserved
-            (stacks forever).
+            (stacks forever). The reserved one is for whoever is in the group from the 1st on.
           </p>
           <p>Expiring skips always burn first; reserved covers the rest (mixing allowed on {E.BOSS_SKIP_COST}-skip Boss Days). Scheduled rest days set theirs aside in the same order.</p>
           <p>
@@ -205,8 +224,8 @@ export function RulesTab() {
             perfect month.
           </p>
           <p>
-            🏅 Perfect month = you worked out every day of it, yourself and on time, from the 1st to the last, without using a skip. The +{E.PERFECT_MONTH_BONUS} reserved
-            lands when the month ends.
+            🏅 Perfect month = you did every workout of it yourself, from the 1st to the last, without using a skip. A day you log late is fine, a day a friend
+            saved isn&apos;t. The +{E.PERFECT_MONTH_BONUS} reserved lands when the month ends. The month you join in doesn&apos;t count for it, the next one does.
           </p>
         </RuleCard>
 
@@ -280,7 +299,7 @@ export function RulesTab() {
             chat gets its own video.
           </p>
           <p>
-            Joining a group starts a fresh game there, from that day on. If you already did today&apos;s workout, it comes along.{' '}
+            Joining a group starts a fresh game there, from that date on. If you already did today&apos;s workout, it comes along.{' '}
             <b>Leaving doesn&apos;t stop the clock:</b> come back and you go on where you left off, days in between included. Workouts you did elsewhere cover them, the
             others cost skips or can put you out. Months you were away for bring no skips.
           </p>

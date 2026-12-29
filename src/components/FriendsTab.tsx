@@ -1,7 +1,7 @@
 import { CalendarDays, ChevronLeft, ChevronRight, Video, VideoOff } from 'lucide-react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, findLogIn, isOwner, lacksVideo, missionOfLog, reservedBreakdown, skipsUsedText, summaryOfLog, unitsOfLog } from '../lib/selectors'
+import { badgeFor, findLogIn, firstDayOf, isOwner, lacksVideo, missionOfLog, reservedBreakdown, skipsUsedText, summaryOfLog, unitsOfLog } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -32,7 +32,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
   const log = findLogIn(snapshot, p.id, date)
   const badge = badgeFor(snapshot, p, date, today)
   const meta = BADGE_META[badge]
-  const history = Array.from({ length: 14 }, (_, i) => E.addDays(date, i - 13)).filter((d) => E.isInChallenge(d))
+  const history = Array.from({ length: 14 }, (_, i) => E.addDays(date, i - 13)).filter((d) => E.isInChallenge(d) && d >= firstDayOf(p))
   return (
     <article className="card p-4">
       <div className="flex items-start gap-3">
@@ -86,7 +86,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
         ) : log?.status === 'SAVED' ? (
           <span>Helped by a friend 🤝</span>
         ) : (
-          <span className="text-ink-soft">{badge === 'READY' ? 'Not started' : 'Nothing logged yet'}</span>
+          <span className="text-ink-soft">{badge === 'READY' ? 'Not started' : badge === 'BEFORE' ? `First day: ${E.formatShortDate(firstDayOf(p))}` : 'Nothing logged yet'}</span>
         )}
         {log && E.isSettledStatus(log.status) && (
           <span className={cx('ml-auto inline-flex items-center gap-1 text-xs', log.video_posted ? 'text-mint-deep' : 'text-ink-soft')}>

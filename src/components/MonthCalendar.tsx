@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Lock, VideoOff } from 'lucide-react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, isInvolved, lacksVideo, missionIn, reservedBreakdown, scheduledSkips } from '../lib/selectors'
+import { findLogIn, firstDayOf, isInvolved, lacksVideo, missionIn, reservedBreakdown, scheduledSkips } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { dayMeta } from './badgeMeta'
@@ -44,6 +44,7 @@ function DayCell({
   isSelected,
   helpPlanned,
   hasChat,
+  before,
   disabled,
   onOpen,
 }: {
@@ -56,6 +57,8 @@ function DayCell({
   helpPlanned: boolean
   /** Settled days need a group chat video. */
   hasChat: boolean
+  /** From before they joined, with no workout on it: it doesn't count. */
+  before: boolean
   disabled: boolean
   onOpen: () => void
 }) {
@@ -75,8 +78,8 @@ function DayCell({
     isSelected && 'on screen',
     info.isBoss && 'boss day',
     info.isSpecialEvent && 'special event',
-    !planned && E.targetText(mission.family, mission.target),
-    log && (dayMeta(log)?.words ?? 'pending'),
+    before ? 'before joining' : !planned && E.targetText(mission.family, mission.target),
+    !before && log && (dayMeta(log)?.words ?? 'pending'),
     pulled && `its scheduled skip paid for ${E.formatShortDate(pulled)}`,
     noVideo && 'no video yet',
     helpPlanned && 'help planned',
@@ -98,6 +101,7 @@ function DayCell({
             : info.isSeptGiftDay
               ? 'border-mint-pop/40 bg-mint-wash'
               : 'border-line bg-white'),
+        before && 'border-dashed bg-transparent! opacity-45',
         pulled && 'border-dashed border-amber-pop bg-amber-wash',
         info.isBoss && 'ring-2 ring-amber-pop ring-offset-1 ring-offset-cream',
         isSelected && 'outline-3 outline-offset-1 outline-sky-pop',
@@ -106,10 +110,10 @@ function DayCell({
     >
       <span className="font-display text-sm leading-none font-semibold sm:text-lg">{info.dayOfMonth}</span>
       <span className="text-[10px] leading-none sm:text-xs" aria-hidden="true">
-        {cellIcon(info, mission, log)}
+        {before ? '·' : cellIcon(info, mission, log)}
       </span>
       <span className="text-[8px] leading-none font-extrabold tracking-tight whitespace-nowrap min-[350px]:text-[9px] sm:text-xs" aria-hidden="true">
-        {cellLabel(mission, log)}
+        {before ? '–' : cellLabel(mission, log)}
       </span>
       {/* Down the sides, clear of the words at the bottom. */}
       <span className={cx(CORNER, 'left-0.5')} aria-hidden="true">
@@ -151,6 +155,8 @@ export function MonthCalendar({
   const count = (s: E.LogStatus) => monthLogs.filter((l) => l.status === s).length
   const loading = !isLoaded(first)
   const friend = personId === me.id ? null : snapshot.profiles.find((p) => p.id === personId)
+  /** Later than the 1st only for whoever joined after Day 1. */
+  const start = firstDayOf(friend ?? me)
   const helpDays = new Set(snapshot.rescues.filter((r) => r.status === 'OPEN' && r.accepted_at && isInvolved(r, personId)).map((r) => r.request_date))
 
   return (
@@ -164,7 +170,12 @@ export function MonthCalendar({
           <ChevronRight className="size-6" strokeWidth={3} />
         </button>
       </div>
-      <MonthSkipsStrip userId={personId} month={month} ownerName={friend?.display_name} />
+      {start > first && (
+        <p className="mb-2 text-center text-xs font-extrabold text-sky-ink">
+          👋 {friend ? `${friend.display_name}'s` : 'Your'} first day: {E.formatShortDate(start)}. The days before don&apos;t count
+        </p>
+      )}
+      {start <= last && <MonthSkipsStrip userId={personId} month={month} ownerName={friend?.display_name} />}
       {/* My own are in the header, which the popup covers. */}
       {!friend && selected && (
         <p className="mt-2 text-center text-xs font-extrabold text-amber-ink">
@@ -210,6 +221,7 @@ export function MonthCalendar({
               isSelected={date === selected}
               helpPlanned={helpDays.has(date)}
               hasChat={!!activeGroup}
+              before={date < start && !E.isSettledStatus(findLogIn(snapshot, personId, date)?.status)}
               disabled={!!pickFrom && date < pickFrom}
               onOpen={() => onOpenDay(date)}
             />
