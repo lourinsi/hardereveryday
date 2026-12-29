@@ -1,4 +1,4 @@
-import { Lock, Sparkles, Unlock } from 'lucide-react'
+import { Lock, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
@@ -6,7 +6,7 @@ import type { MissionPath } from './missionPath'
 import { StarProgress } from './StarProgress'
 import { Badge } from './ui'
 
-/** Chunky Regular-vs-Special switcher shown at the top of the mission card on Days 100 / 200 / 300. */
+/** The switch at the top of the mission card: strength or cardio on any day, and the Special Event on Days 100 / 200 / 300. */
 export function PathSwitcher({
   info,
   path,
@@ -23,17 +23,19 @@ export function PathSwitcher({
   specialBlocked?: string
   note?: ReactNode
 }) {
-  const regular = E.missionFor(info.date)
-  const options: { id: MissionPath; title: string; sub: string; special: boolean }[] = [
-    { id: 'REGULAR', title: `Regular Cardio (${E.targetText(regular.family, regular.target)})`, sub: 'Split it any way · 0 skips earned', special: false },
-    { id: 'SPECIAL', title: `Special Event: ${E.formatCount(info.specialPushups)} Push-ups`, sub: 'Push-ups only · +3 Reserved Skips!', special: true },
+  const options: { id: MissionPath; icon: string; title: string; sub: string; special: boolean }[] = [
+    { id: 'STRENGTH', icon: '💪', title: 'Strength', sub: E.targetText('STRENGTH', info.target), special: false },
+    { id: 'CARDIO_CORE', icon: '🏃', title: 'Cardio', sub: E.targetText('CARDIO_CORE', info.target), special: false },
   ]
-  if (E.SPECIAL_EVENT_ALLOW_CARDIO_ALT) {
-    options.push({ id: 'SPECIAL_CARDIO', title: `Special Event: ${E.formatKm(info.dayOfYear)}`, sub: '+3 Reserved Skips!', special: true })
+  if (info.isSpecialEvent) {
+    options.push({ id: 'SPECIAL', icon: '⭐', title: `Special Event: ${E.formatCount(info.specialPushups)} Push-ups`, sub: 'Push-ups only · +3 Reserved Skips!', special: true })
+    if (E.SPECIAL_EVENT_ALLOW_CARDIO_ALT) {
+      options.push({ id: 'SPECIAL_CARDIO', icon: '⭐', title: `Special Event: ${E.formatKm(info.dayOfYear)}`, sub: '+3 Reserved Skips!', special: true })
+    }
   }
   return (
     <div className="relative mb-4 space-y-2">
-      <div role="radiogroup" aria-label="Choose today's path" className={cx('grid gap-2', options.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+      <div role="radiogroup" aria-label="Strength or cardio" className="grid grid-cols-2 gap-2">
         {options.map((o) => {
           const active = path === o.id
           const blocked = o.special && !!specialBlocked
@@ -48,6 +50,7 @@ export function PathSwitcher({
               title={blocked ? specialBlocked : undefined}
               className={cx(
                 'btn-press rounded-2xl border-[3px] px-3 py-2.5 text-left transition-colors',
+                o.special && 'col-span-2',
                 active && o.special && 'border-white bg-gradient-to-br from-violet-400 to-violet-500 text-white shadow-[0_5px_0_0_#7c3aed]',
                 active && !o.special && 'border-white bg-gradient-to-br from-mint-pop to-emerald-500 text-white shadow-[0_5px_0_0_#15803d]',
                 !active && o.special && 'border-violet-200 bg-violet-50 text-violet-800 shadow-[0_4px_0_0_#ddd6fe]',
@@ -55,7 +58,7 @@ export function PathSwitcher({
               )}
             >
               <div className="flex items-center gap-1.5 font-display text-[15px] leading-tight font-semibold sm:text-base">
-                <span aria-hidden="true">{o.special ? '⭐' : '🏃'}</span>
+                <span aria-hidden="true">{o.icon}</span>
                 {o.title}
               </div>
               <div className={cx('mt-0.5 text-xs font-extrabold', active ? 'text-white/90' : o.special ? 'text-violet-600' : 'text-ink-soft')}>
@@ -66,7 +69,11 @@ export function PathSwitcher({
         })}
       </div>
       <p className="text-center text-xs font-bold text-sky-ink/80">
-        {specialBlocked ?? note ?? '…or rest with 1 skip below. Your pick locks when you mark the day done.'}
+        {specialBlocked ??
+          note ??
+          (info.isSpecialEvent
+            ? '…or rest with 1 skip below. Strength and cardio can be mixed. Your pick locks when you mark the day done.'
+            : 'This is how your calendar shows it. You can mix both either way. It locks when you mark the day done.')}
       </p>
     </div>
   )
@@ -102,15 +109,13 @@ export function MissionCard({
 }) {
   const strength = mission.family === 'STRENGTH'
   const special = mission.mode === 'SPECIAL_EVENT'
-  const own = mission.requiredUnits
-  const ownUnits = Math.max(0, units - carryUnits)
-  const percent = own > 0 ? (ownUnits * 100) / own : 0
-  const goal = own + carryUnits
+  const goal = mission.requiredUnits + carryUnits
+  const percent = goal > 0 ? (units * 100) / goal : 0
   const amount = (u: number) => (strength ? E.formatPoints(u) : E.formatKmUnits(u))
   // A Special Event is one exercise (push-ups): no mix & match, so count reps instead of points.
   const only = mission.exercises.length === 1 ? mission.exercises[0] : null
-  const unitWord = only && strength ? only.label.toUpperCase() : strength ? 'POINTS' : 'KM'
-  const status = percent >= 100 ? (special ? 'SPECIAL CLEARED!' : 'CLEARED!') : 'TO GO'
+  const unitWord = only && strength ? only.label.toUpperCase() : !strength ? 'KM' : amount(goal) === '1' ? 'POINT' : 'POINTS'
+  const status = percent >= 100 ? (special ? 'SPECIAL CLEARED!' : 'CLEARED!') : 'DONE'
   return (
     <section
       className={cx(
@@ -138,16 +143,16 @@ export function MissionCard({
       ) : (
         <>
           <p className="relative mt-1 text-center text-[15px] font-semibold text-ink">
-            Mix &amp; match exercises to reach{' '}
+            Mix &amp; match strength and cardio to reach{' '}
             <b className="font-extrabold">
-              {strength ? `${E.formatCount(mission.target)} points` : E.formatKm(mission.target)}
+              {strength ? `${E.formatCount(mission.target)} point${mission.target === 1 ? '' : 's'}` : E.formatKm(mission.target)}
             </b>
             !
           </p>
           <p className="relative text-center text-[13px] font-semibold text-ink-soft">
             {strength
-              ? '(1 Pull-up = 4 pts · 1 Push-up = 1 pt · 1 Squat = 0.33 pt)'
-              : '(1 km run/walk = 1:30 plank = 200 jumps · 0.1 km = 9 sec = 20 jumps)'}
+              ? '(1 pt = 1 push-up = 3 squats = 0.1 km = 9 sec plank = 20 jumps · 1 pull-up = 4 pts)'
+              : '(0.1 km = 9 sec plank = 20 jumps = 1 push-up = 3 squats · 1 pull-up = 0.4 km)'}
           </p>
           <p className="relative mb-3 text-center text-xs font-bold text-sky-ink/80">
             Solo options: {E.missionEquivalents(mission).join(' · ')}
@@ -177,11 +182,6 @@ export function MissionCard({
         {special && (
           <Badge tone="violet" icon={<Sparkles className="size-3.5" />}>
             Clearing it pays a flat +3 reserved skips
-          </Badge>
-        )}
-        {info.isUnlockDay && (
-          <Badge tone="amber" icon={<Unlock className="size-3.5" />}>
-            May 1 unlock: Save a Friend!
           </Badge>
         )}
         {info.isSeptGiftDay && <Badge tone="mint">🎁 Sept 1 gift: +3 reserved skips</Badge>}

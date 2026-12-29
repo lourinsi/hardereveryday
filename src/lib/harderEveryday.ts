@@ -1,15 +1,18 @@
 /**
- * Harder Everyday — pure, deterministic 2027 rule engine + 3-checkbox auto-balancer.
+ * Harder Everyday — pure, deterministic 2027 rule engine + checkbox auto-balancer.
  *
- * Zero React / Supabase imports. Every calendar date is an Asia/Manila (UTC+8,
- * no DST) calendar date expressed as a 'YYYY-MM-DD' string, so browser
- * timezones can never shift a day. Targets are computed from the date — the
- * 365 days are never stored. All scoring is integer-safe:
+ * Zero React / Supabase imports. Every date is an Asia/Manila (UTC+8, no DST) date
+ * expressed as a 'YYYY-MM-DD' string, so browser timezones can never shift a day.
+ * A challenge day opens at midnight and runs until 4:00 AM the next morning (isOpenDay). Targets
+ * are computed from the date — the 365 days are never stored. All six exercises score on one integer scale:
  *
- *   STRENGTH  strengthUnits = pullups*12 + pushups*3 + squats          (points × 3)
- *             (a squat is exactly 1/3 pt — 3 squats = 1 pt; shown rounded as 0.33)
- *   CARDIO    cardioPoints = distanceTenths*180 + plankSeconds*20 + jumps*9
- *             (LCM(1, 9, 20) = 180: 0.1 km = 9 sec plank = 20 jumps)
+ *   units = pushups*180 + pullups*720 + squats*60 + distanceTenths*180 + plankSeconds*20 + jumps*9
+ *   1 point = 180 units = 1 push-up = 3 squats = 0.1 km = 9 sec plank = 20 jumps; a pull-up is 4 points
+ *   (a squat is exactly 1/3 pt, shown rounded as 0.33)
+ *
+ * Every day has one number: that many push-ups, or that many tenths of a km, so 10 push-ups = 1 km. Strength and
+ * cardio can be mixed in one workout. Whether a day is shown as strength (points) or as cardio (km) is up to each
+ * player: a plan for the year, and a switch on every day.
  *
  * supabase/schema.sql mirrors this file 1:1 (he_* helpers + RPCs).
  */
@@ -37,8 +40,6 @@ export const TIMEZONE = 'Asia/Manila'
 export const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000
 export const CHALLENGE_START = '2027-01-01'
 export const CHALLENGE_END = '2027-12-31'
-/** Save a Friend (rescues) unlocks on this date. */
-export const UNLOCK_DATE = '2027-05-01'
 export const SEPT_GIFT_DATE = '2027-09-01'
 export const SEPT_GIFT_SKIPS = 3
 export const EXPIRING_SKIPS_PER_MONTH = 4
@@ -47,13 +48,30 @@ export const BANKED_SKIPS_PER_MONTH = 1
 /** The only days that can earn the flat +3 reserved-skip bonus. */
 export const SPECIAL_EVENT_DAYS = [100, 200, 300] as const
 export const SPECIAL_EVENT_BONUS = 3
-/** Resting on a Month-End Boss Day (the last 2 days of each month) costs this many skips. */
-export const BOSS_SKIP_COST = 3
+/** Resting on a Month-End Boss Day (the last day of each month) costs this many skips. Twin of he_skip_cost. */
+export const BOSS_SKIP_COST = 2
 export const RESCUE_BONUS = 1
-/** Strength scores in thirds of a point so a squat (1/3 pt) stays integer-exact: push-up 3, pull-up 12, squat 1. */
-export const STRENGTH_UNITS_PER_POINT = 3
+/** A missed day can be saved by friends this many times a month, over all of someone's groups. Twin of he_max_rescues. */
+export const MAX_RESCUES_PER_MONTH = 2
+/** Full challenge days after a missed one to sort it out: once a month, or whenever a skip covers the day meanwhile. */
+export const GRACE_DAYS = 3
+/** Shortest note that clears a missed day by itself. */
+export const GRACE_NOTE_MIN = 3
+/** Reserved skips for a perfect month: every day of it worked out yourself (logged late is fine), no skips used. */
+export const PERFECT_MONTH_BONUS = 1
+/** One point: a push-up, or 0.1 km. In units of 1/180, a squat (60), a second of plank (20) and a jump (9) are whole numbers too. */
+export const UNITS_PER_POINT = 180
+/** Friends' loads are stored in thirds of a point (loadFor), so that half of any day is a whole number of squats. */
+const LOAD_PER_POINT = 3
 /** Instant of Jan 1, 2027 00:00 in Manila (= Dec 31, 2026 16:00 UTC). */
 export const LAUNCH_INSTANT_MS = Date.UTC(2027, 0, 1) - MANILA_OFFSET_MS
+const DAY_MS = 86_400_000
+/** Challenge days end at 4:00 AM the next morning, so a late-night workout still counts for the day before. The next day is open by then. */
+const ROLLOVER_MS = 4 * 60 * 60 * 1000
+/** The cutoff in words. */
+export const CUTOFF = '4:00 AM'
+/** The evening reminders start at 9:00 PM in Manila: this long before the day closes. */
+export const EVENING_MS = 7 * 60 * 60 * 1000
 
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -67,12 +85,22 @@ export const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] a
 // ---------------------------------------------------------------------------
 
 export type ISODate = string
+/** What a day is shown as: push-ups and points, or km. Exercises of both kinds count either way. */
 export type DayType = 'STRENGTH' | 'CARDIO_CORE'
+/** What a player's days are until they switch one: push-ups every day, or strength and cardio every other day. */
+export type DayPlan = 'STRENGTH' | 'ALTERNATE'
 /** REGULAR = the day's own workout; SPECIAL_EVENT = Days 100/200/300 bonus workout. */
 export type DayMode = 'REGULAR' | 'SPECIAL_EVENT'
 export type LogStatus = 'PENDING' | 'CLEARED' | 'SPECIAL_CLEARED' | 'SKIPPED' | 'SAVED' | 'MISSED'
 export type SkipBucket = 'EXPIRING' | 'BANKED'
-export type MemberStatus = 'ACTIVE' | 'ELIMINATED'
+/** GRACE and LAST_CHANCE: still in the game, but with a missed day to sort out before a cutoff. */
+export type MemberStatus = 'ACTIVE' | 'GRACE' | 'LAST_CHANCE' | 'ELIMINATED'
+/**
+ * How a day got settled. 'auto_skip': it closed unfinished and a free skip covers it, which comes back if they log it late
+ * (lateUntil). 'missed_skip': a missed day that a skip has paid for since. 'elsewhere': worked out in another group while
+ * they were away from this one.
+ */
+export type ResolvedVia = 'normal' | 'skip' | 'auto_skip' | 'missed_skip' | 'pulled_scheduled_skip' | 'rescue' | 'grace_self' | 'elsewhere'
 export type RescueMode = 'SOLO' | 'COOP'
 export type RescueStatus = 'OPEN' | 'COMPLETED' | 'CANCELLED'
 
@@ -96,11 +124,12 @@ export interface ExerciseDef {
   label: string
   /** Short unit shown next to the label, e.g. "km" or "M:SS". */
   unitHint?: string
-  /** Scaled integer units contributed by ONE step of `value`. */
+  /** Units (1/180 of a point) for ONE of `value`: a rep, 0.1 km, a second or a jump. */
   unitValue: number
   /** Stepper +/- increment (in value units). */
   step: number
-  rateLabel: string
+  /** What it's worth on a day shown as strength (points) or as cardio (km). */
+  rate: Record<DayType, string>
   singular: string
   plural: string
 }
@@ -112,47 +141,36 @@ export interface DayInfo {
   daysInMonth: number
   dayOfYear: number
   weekday: number
-  /** True day-of-year parity: odd = STRENGTH, even = CARDIO_CORE. Skips never shift it. */
-  dayType: DayType
-  /** Last 2 days of every month: target = the month's final day-of-year; resting costs BOSS_SKIP_COST (3) skips. */
+  /** Last day of every month: target = its day-of-year; resting costs BOSS_SKIP_COST skips. */
   isBoss: boolean
   /** Day-of-year of the month's last day (Jan = 31 … Dec = 365). */
   doyOfMonthEnd: number
-  /** Regular target on STRENGTH days (push-ups), else 0. */
-  targetPushups: number
-  /** Regular target on CARDIO_CORE days (tenths of a km), else 0. */
-  targetTenths: number
-  /** 1× requirement of the REGULAR mission in scaled integer units. */
-  requiredUnits: number
+  /** The day's number: push-ups, or tenths of a km (dayNumber). */
+  target: number
   skipCost: 1 | typeof BOSS_SKIP_COST
-  unlocksActive: boolean
-  isUnlockDay: boolean
   /** Only true while ENABLE_SEPT_GIFT is on. */
   isSeptGiftDay: boolean
   /** Days 100 / 200 / 300 — the only days that can earn +3 reserved skips. */
   isSpecialEvent: boolean
   /** Special Event push-up target (100 / 200 / 300), else 0. */
   specialPushups: number
-  /** First normal day of the month: push-ups (monthIndex*10 + 1) and tenths (monthIndex*10). */
-  monthStartPushups: number
-  monthStartTenths: number
 }
 
 /** What actually has to be done on a date in a given mode. */
 export interface Mission {
   date: ISODate
   mode: DayMode
-  /** Exercise family that scores this mission. */
+  /** What it is shown as. A REGULAR day weighs the same either way. */
   family: DayType
-  /** 1× target: push-ups (STRENGTH family) or tenths of a km (CARDIO_CORE family). */
+  /** 1× target: push-ups (STRENGTH) or tenths of a km (CARDIO_CORE). */
   target: number
-  /** 1× requirement in scaled integer units. */
+  /** 1× requirement in units: target × UNITS_PER_POINT. */
   requiredUnits: number
   /** Reserved skips granted for clearing (Special Event: +3, otherwise 0). */
   clearBonus: number
   /**
-   * The exercises that count: the family's three (mix & match), or push-ups alone for a
-   * Special Event — it can't be split into pull-ups or squats.
+   * The exercises that count: all six on a Regular day (mix & match), its own kind first, or push-ups alone for a
+   * Special Event — it can't be split into anything else.
    */
   exercises: readonly ExerciseDef[]
 }
@@ -213,12 +231,12 @@ function fromUtcMs(ms: number): ISODate {
 }
 
 export function addDays(iso: ISODate, days: number): ISODate {
-  return fromUtcMs(utcMs(iso) + days * 86_400_000)
+  return fromUtcMs(utcMs(iso) + days * DAY_MS)
 }
 
 /** Whole days from `a` to `b` (b - a). */
 export function diffDays(a: ISODate, b: ISODate): number {
-  return Math.round((utcMs(b) - utcMs(a)) / 86_400_000)
+  return Math.round((utcMs(b) - utcMs(a)) / DAY_MS)
 }
 
 export const compareDates = (a: ISODate, b: ISODate) => (a < b ? -1 : a > b ? 1 : 0)
@@ -239,15 +257,59 @@ export const yearMonthOf = (iso: ISODate) => iso.slice(0, 7)
 export const isInChallenge = (iso: ISODate) => iso >= CHALLENGE_START && iso <= CHALLENGE_END
 export const clampToChallenge = (iso: ISODate) => minDate(maxDate(iso, CHALLENGE_START), CHALLENGE_END)
 
-/** Today's calendar date in Manila for a given instant. */
-export function manilaToday(nowMs: number = Date.now()): ISODate {
-  return fromUtcMs(Math.floor((nowMs + MANILA_OFFSET_MS) / 86_400_000) * 86_400_000)
+/** The date on a calendar in Manila at a given instant. It is also the newest day that is open (isOpenDay). */
+export function manilaDate(nowMs: number = Date.now()): ISODate {
+  return fromUtcMs(Math.floor((nowMs + MANILA_OFFSET_MS) / DAY_MS) * DAY_MS)
 }
 
-export function msUntilManilaMidnight(nowMs: number = Date.now()): number {
-  const local = nowMs + MANILA_OFFSET_MS
-  return 86_400_000 - (((local % 86_400_000) + 86_400_000) % 86_400_000)
+/**
+ * The challenge day it is, the one that closes next: the Manila date 4 hours ago, so until 4:00 AM it is still the day
+ * before, though the next one has opened by then (isOpenDay). Day 1 is it from launch on. Twin of he_effective_today.
+ */
+export function getEffectiveToday(nowMs: number = Date.now()): ISODate {
+  const day = manilaDate(nowMs - ROLLOVER_MS)
+  return nowMs >= LAUNCH_INSTANT_MS ? maxDate(day, CHALLENGE_START) : day
 }
+
+/**
+ * The first day that counts for someone: the date in Manila when they joined, from 9:00 PM on the next one, or Day 1 if they
+ * were there before it. The days before cost them nothing, also the one that is still open that night. Twin of he_first_day.
+ */
+export const firstDay = (joinedMs: number): ISODate => maxDate(manilaDate(joinedMs + EVENING_MS - ROLLOVER_MS), CHALLENGE_START)
+
+/**
+ * In from the 1st of the month `iso` is in, or already before: only then does it bring its reserved skip, and can it be a
+ * perfect one. Twin of he_full_month.
+ */
+export const isFullMonth = (first: ISODate, iso: ISODate): boolean => first <= `${yearMonthOf(iso)}-01`
+
+/**
+ * The expiring skips someone gets for the month `iso` is in: all of them, one less for each full week of it that was over
+ * before their first day (so starting on the 8th costs one, on the 29th all four), and none for a month before that.
+ * Twin of he_expiring_skips.
+ */
+export function expiringSkipsFor(first: ISODate, iso: ISODate): number {
+  const month = yearMonthOf(iso)
+  if (yearMonthOf(first) !== month) return yearMonthOf(first) < month ? EXPIRING_SKIPS_PER_MONTH : 0
+  return Math.max(0, EXPIRING_SKIPS_PER_MONTH - Math.floor((parseISODate(first).day - 1) / 7))
+}
+
+/** The instant a challenge day closes: 4:00 AM in Manila the next morning. */
+export const closesAt = (iso: ISODate): number => utcMs(iso) + DAY_MS + ROLLOVER_MS - MANILA_OFFSET_MS
+
+export const msUntilRollover = (nowMs: number = Date.now()) => closesAt(getEffectiveToday(nowMs)) - nowMs
+
+/**
+ * Whether a day can be worked out now: from midnight on its date until 4:00 AM the next morning. So between midnight and
+ * 4:00 AM two days are open. Twin of he_can_log_date.
+ */
+export const isOpenDay = (iso: ISODate, nowMs: number = Date.now()) => isInChallenge(iso) && iso >= getEffectiveToday(nowMs) && iso <= manilaDate(nowMs)
+
+/** Between midnight and 4:00 AM: the next day is open while the one before it is still closing. */
+export const isLateNight = (nowMs: number = Date.now()) => manilaDate(nowMs) > getEffectiveToday(nowMs)
+
+/** From 9:00 PM until the challenge day closes: time to remind whoever isn't done yet. */
+export const isEvening = (nowMs: number = Date.now()) => msUntilRollover(nowMs) <= EVENING_MS
 
 export const msUntilLaunch = (nowMs: number = Date.now()) => Math.max(0, LAUNCH_INSTANT_MS - nowMs)
 
@@ -279,18 +341,26 @@ export function formatShortDate(iso: ISODate): string {
 
 export const formatWeekdayDate = (iso: ISODate) => `${WEEKDAY_SHORT[weekdayOf(iso)]}, ${formatShortDate(iso)}`
 
+/** A cutoff: "Apr 15 · 4:00 AM". */
+export const formatCutoff = (iso: ISODate) => `${formatShortDate(iso)} · ${CUTOFF}`
+
 // ---------------------------------------------------------------------------
 // Daily targets
 // ---------------------------------------------------------------------------
 
 export const ceilDiv = (a: number, b: number) => (a <= 0 ? 0 : Math.floor((a + b - 1) / b))
 
-export const dayTypeOf = (iso: ISODate): DayType => (dayOfYear(iso) % 2 === 1 ? 'STRENGTH' : 'CARDIO_CORE')
+/**
+ * What a day is on someone's plan, before they switch it. ALTERNATE goes by the day of the year, odd = strength and
+ * even = cardio, so skips never shift it. Twin of he_plan_type in supabase/schema.sql.
+ */
+export const planDayType = (plan: DayPlan | null | undefined, iso: ISODate): DayType =>
+  plan === 'ALTERNATE' && dayOfYear(iso) % 2 === 0 ? 'CARDIO_CORE' : 'STRENGTH'
 
-/** Month-End Boss Days: the last 2 days of every month. */
+/** Month-End Boss Day: the last day of every month. */
 export function isBossDay(iso: ISODate): boolean {
   const { year, monthIndex, day } = parseISODate(iso)
-  return day >= daysInMonth(year, monthIndex) - 1
+  return day === daysInMonth(year, monthIndex)
 }
 
 export function doyOfMonthEnd(iso: ISODate): number {
@@ -299,30 +369,24 @@ export function doyOfMonthEnd(iso: ISODate): number {
 }
 
 /**
- * Regular target for the day's own type.
- *  Normal days  — STRENGTH: monthIndex*10 + dayOfMonth push-ups
- *               — CARDIO:   monthIndex*10 + (dayOfMonth - 1) tenths of a km
- *  Boss days    — the month's final day-of-year (push-ups or tenths, by parity)
+ * The day's number: that many push-ups, or that many tenths of a km. Twin of he_day_number.
+ *  Normal days  — monthIndex*10 + dayOfMonth
+ *  Boss Day     — the month's final day-of-year
  */
-export function regularTarget(iso: ISODate): number {
+export function dayNumber(iso: ISODate): number {
   if (isBossDay(iso)) return doyOfMonthEnd(iso)
   const { monthIndex, day } = parseISODate(iso)
-  return dayTypeOf(iso) === 'STRENGTH' ? monthIndex * 10 + day : monthIndex * 10 + (day - 1)
+  return monthIndex * 10 + day
 }
 
 export const isSpecialEventDay = (iso: ISODate) => (SPECIAL_EVENT_DAYS as readonly number[]).includes(dayOfYear(iso))
 
-/** Boss days cost 3 skips; Days 100/200/300 (never month-end in 2027) and every other day cost 1. */
+/** A Boss Day costs BOSS_SKIP_COST; Days 100/200/300 (never month-end in 2027) and every other day cost 1. */
 export const skipCostOf = (iso: ISODate): 1 | typeof BOSS_SKIP_COST => (isSpecialEventDay(iso) ? 1 : isBossDay(iso) ? BOSS_SKIP_COST : 1)
-export const unlocksActive = (iso: ISODate) => iso >= UNLOCK_DATE
 export const isSeptGiftDay = (iso: ISODate) => ENABLE_SEPT_GIFT && iso === SEPT_GIFT_DATE
-
-export const unitsForTarget = (family: DayType, target: number) => (family === 'STRENGTH' ? target * STRENGTH_UNITS_PER_POINT : target * 180)
 
 export function getDayInfo(iso: ISODate): DayInfo {
   const { year, monthIndex, day } = parseISODate(iso)
-  const dayType = dayTypeOf(iso)
-  const target = regularTarget(iso)
   const doy = dayOfYear(iso)
   const special = isSpecialEventDay(iso)
   return {
@@ -332,90 +396,79 @@ export function getDayInfo(iso: ISODate): DayInfo {
     daysInMonth: daysInMonth(year, monthIndex),
     dayOfYear: doy,
     weekday: weekdayOf(iso),
-    dayType,
     isBoss: isBossDay(iso),
     doyOfMonthEnd: doyOfMonthEnd(iso),
-    targetPushups: dayType === 'STRENGTH' ? target : 0,
-    targetTenths: dayType === 'CARDIO_CORE' ? target : 0,
-    requiredUnits: unitsForTarget(dayType, target),
+    target: dayNumber(iso),
     skipCost: skipCostOf(iso),
-    unlocksActive: unlocksActive(iso),
-    isUnlockDay: iso === UNLOCK_DATE,
     isSeptGiftDay: isSeptGiftDay(iso),
     isSpecialEvent: special,
     specialPushups: special ? doy : 0,
-    monthStartPushups: monthIndex * 10 + 1,
-    monthStartTenths: monthIndex * 10,
   }
 }
 
 /**
- * The mission for a date. REGULAR follows DOY parity (+ boss override).
- * SPECIAL_EVENT (Days 100/200/300 only) is `dayOfYear` push-ups via the
- * strength mix — or, with SPECIAL_EVENT_ALLOW_CARDIO_ALT, `dayOfYear` tenths.
+ * The mission for a date, done as `type`. REGULAR is the day's number in push-ups or tenths of a km.
+ * SPECIAL_EVENT (Days 100/200/300 only) is `dayOfYear` push-ups whatever the type is
+ * — or, with SPECIAL_EVENT_ALLOW_CARDIO_ALT, `dayOfYear` tenths.
  */
-export function missionFor(iso: ISODate, mode: DayMode = 'REGULAR', family?: DayType): Mission {
+export function missionFor(iso: ISODate, type: DayType, mode: DayMode = 'REGULAR'): Mission {
   const info = getDayInfo(iso)
   if (mode === 'SPECIAL_EVENT') {
     if (!info.isSpecialEvent) throw new Error('Special Event is only on Days 100, 200 and 300')
-    const fam: DayType = family === 'CARDIO_CORE' && SPECIAL_EVENT_ALLOW_CARDIO_ALT ? 'CARDIO_CORE' : 'STRENGTH'
+    const fam: DayType = SPECIAL_EVENT_ALLOW_CARDIO_ALT ? type : 'STRENGTH'
     return {
       date: iso,
       mode,
       family: fam,
       target: info.dayOfYear,
-      requiredUnits: unitsForTarget(fam, info.dayOfYear),
+      requiredUnits: info.dayOfYear * UNITS_PER_POINT,
       clearBonus: SPECIAL_EVENT_BONUS,
       exercises: fam === 'STRENGTH' ? SPECIAL_EVENT_EXERCISES : CARDIO_EXERCISES,
     }
   }
-  const target = info.dayType === 'STRENGTH' ? info.targetPushups : info.targetTenths
   return {
     date: iso,
     mode: 'REGULAR',
-    family: info.dayType,
-    target,
-    requiredUnits: info.requiredUnits,
+    family: type,
+    target: info.target,
+    requiredUnits: info.target * UNITS_PER_POINT,
     clearBonus: 0,
-    exercises: exercisesFor(info.dayType),
+    exercises: exercisesFor(type),
   }
 }
-
-/** Regular 1× requirement in scaled units (rescue loads always use this). */
-export const requiredUnitsFor = (iso: ISODate) => getDayInfo(iso).requiredUnits
 
 // ---------------------------------------------------------------------------
 // Exercises & scoring
 // ---------------------------------------------------------------------------
 
 export const STRENGTH_EXERCISES: readonly ExerciseDef[] = [
-  { key: 'pushups', family: 'STRENGTH', label: 'Push-ups', unitValue: 3, step: 1, rateLabel: '1 pt each', singular: 'push-up', plural: 'push-ups' },
-  { key: 'pullups', family: 'STRENGTH', label: 'Pull-ups', unitValue: 12, step: 1, rateLabel: '4 pts each', singular: 'pull-up', plural: 'pull-ups' },
-  { key: 'squats', family: 'STRENGTH', label: 'Squats', unitValue: 1, step: 1, rateLabel: '0.33 pt each · 3 = 1 pt', singular: 'squat', plural: 'squats' },
+  { key: 'pushups', family: 'STRENGTH', label: 'Push-ups', unitValue: 180, step: 1, rate: { STRENGTH: '1 pt each', CARDIO_CORE: '1 = 0.1 km' }, singular: 'push-up', plural: 'push-ups' },
+  { key: 'pullups', family: 'STRENGTH', label: 'Pull-ups', unitValue: 720, step: 1, rate: { STRENGTH: '4 pts each', CARDIO_CORE: '1 = 0.4 km' }, singular: 'pull-up', plural: 'pull-ups' },
+  { key: 'squats', family: 'STRENGTH', label: 'Squats', unitValue: 60, step: 1, rate: { STRENGTH: '0.33 pt each · 3 = 1 pt', CARDIO_CORE: '3 = 0.1 km' }, singular: 'squat', plural: 'squats' },
 ]
 
 export const CARDIO_EXERCISES: readonly ExerciseDef[] = [
-  { key: 'distanceTenths', family: 'CARDIO_CORE', label: 'Run / Walk', unitHint: 'km', unitValue: 180, step: 1, rateLabel: '0.1 km steps · walk or run', singular: 'km', plural: 'km' },
-  { key: 'plankSeconds', family: 'CARDIO_CORE', label: 'Plank', unitHint: 'M:SS', unitValue: 20, step: 9, rateLabel: '9 sec = 0.1 km', singular: 'plank', plural: 'plank' },
-  { key: 'jumps', family: 'CARDIO_CORE', label: 'Skip Rope / Jumping Jacks', unitHint: 'jumps', unitValue: 9, step: 20, rateLabel: '20 jumps = 0.1 km', singular: 'jump', plural: 'jumps' },
+  { key: 'distanceTenths', family: 'CARDIO_CORE', label: 'Run / Walk', unitHint: 'km', unitValue: 180, step: 1, rate: { STRENGTH: '0.1 km = 1 pt · walk or run', CARDIO_CORE: '0.1 km steps · walk or run' }, singular: 'km', plural: 'km' },
+  { key: 'plankSeconds', family: 'CARDIO_CORE', label: 'Plank', unitHint: 'M:SS', unitValue: 20, step: 9, rate: { STRENGTH: '9 sec = 1 pt', CARDIO_CORE: '9 sec = 0.1 km' }, singular: 'plank', plural: 'plank' },
+  { key: 'jumps', family: 'CARDIO_CORE', label: 'Skip Rope / Jumping Jacks', unitHint: 'jumps', unitValue: 9, step: 20, rate: { STRENGTH: '20 jumps = 1 pt', CARDIO_CORE: '20 jumps = 0.1 km' }, singular: 'jump', plural: 'jumps' },
 ]
 
-const ALL_EXERCISES = [...STRENGTH_EXERCISES, ...CARDIO_EXERCISES]
-export const exercisesFor = (family: DayType) => (family === 'STRENGTH' ? STRENGTH_EXERCISES : CARDIO_EXERCISES)
-/** A Special Event done as strength is the day number in push-ups — no splitting into pull-ups or squats. */
+export const ALL_EXERCISES: readonly ExerciseDef[] = [...STRENGTH_EXERCISES, ...CARDIO_EXERCISES]
+const CARDIO_FIRST: readonly ExerciseDef[] = [...CARDIO_EXERCISES, ...STRENGTH_EXERCISES]
+/** All six, those of the day's own kind first. */
+export const exercisesFor = (type: DayType) => (type === 'STRENGTH' ? ALL_EXERCISES : CARDIO_FIRST)
+/** A Special Event done as strength is the day number in push-ups — no splitting into anything else. */
 export const SPECIAL_EVENT_EXERCISES: readonly ExerciseDef[] = STRENGTH_EXERCISES.filter((d) => d.key === 'pushups')
 export const exerciseDef = (key: ExerciseKey) => ALL_EXERCISES.find((e) => e.key === key) as ExerciseDef
 
 export const emptyWorkout = (): WorkoutValues => ({ pushups: 0, pullups: 0, squats: 0, distanceTenths: 0, plankSeconds: 0, jumps: 0 })
 
-export const strengthUnits = (v: Pick<WorkoutValues, StrengthKey>) => v.pullups * 12 + v.pushups * 3 + v.squats
-export const cardioPoints = (v: Pick<WorkoutValues, CardioKey>) => v.distanceTenths * 180 + v.plankSeconds * 20 + v.jumps * 9
-export const workoutUnits = (family: DayType, v: WorkoutValues) =>
-  family === 'STRENGTH' ? strengthUnits(v) : cardioPoints(v)
+/** What a workout is worth, strength and cardio together. Twin of he_units. */
+export const workoutUnits = (v: WorkoutValues, exercises: readonly ExerciseDef[] = ALL_EXERCISES) =>
+  exercises.reduce((sum, d) => sum + v[d.key] * d.unitValue, 0)
 
-/** Units toward a mission: only its own exercises count (a Special Event ignores pull-ups and squats). */
-export const missionUnits = (mission: Mission, v: WorkoutValues) =>
-  mission.exercises.reduce((sum, d) => sum + v[d.key] * d.unitValue, 0)
+/** Units toward a mission: only its own exercises count (a Special Event ignores all but push-ups). */
+export const missionUnits = (mission: Mission, v: WorkoutValues) => workoutUnits(v, mission.exercises)
 
 /** Matches SQL: round(distance_km * 10)::int (numeric(5,1) is already exact). */
 export const kmToTenths = (km: number) => Math.round(km * 10)
@@ -424,12 +477,12 @@ export const tenthsToKm = (tenths: number) => Math.round(tenths) / 10
 /** Which family a saved Special Event log is scored in (cardio only with the policy flag). */
 export function specialFamilyOf(v: WorkoutValues): DayType {
   if (!SPECIAL_EVENT_ALLOW_CARDIO_ALT) return 'STRENGTH'
-  return strengthUnits(v) === 0 && cardioPoints(v) > 0 ? 'CARDIO_CORE' : 'STRENGTH'
+  return workoutUnits(v, STRENGTH_EXERCISES) === 0 && workoutUnits(v, CARDIO_EXERCISES) > 0 ? 'CARDIO_CORE' : 'STRENGTH'
 }
 
-/** Mission for stored values (resolves the Special Event family from the values). */
-export function missionForValues(iso: ISODate, mode: DayMode, v: WorkoutValues): Mission {
-  return mode === 'SPECIAL_EVENT' ? missionFor(iso, mode, specialFamilyOf(v)) : missionFor(iso, 'REGULAR')
+/** Mission for a stored day (resolves the Special Event family from the values). */
+export function missionForValues(iso: ISODate, type: DayType, mode: DayMode, v: WorkoutValues): Mission {
+  return missionFor(iso, mode === 'SPECIAL_EVENT' ? specialFamilyOf(v) : type, mode)
 }
 
 /** Clamp to integers 0..99,999 and zero every exercise the mission doesn't count. */
@@ -464,7 +517,7 @@ export function singleExerciseTarget(mission: Mission, key: ExerciseKey, multipl
 }
 
 // ---------------------------------------------------------------------------
-// Auto-balancer (3-checkbox splitter)
+// Auto-balancer (checkbox splitter). `defs` are the mission's exercises; values of any others are kept as they are.
 // ---------------------------------------------------------------------------
 
 /**
@@ -505,26 +558,25 @@ function applyAllocation(base: WorkoutValues, alloc: Map<ExerciseKey, number>): 
   return next
 }
 
-/** Zero the family's unchecked rows; values of the other family are kept as-is. */
-function zeroUnchecked(family: DayType, values: WorkoutValues, checked: readonly ExerciseKey[]): WorkoutValues {
+function zeroUnchecked(defs: readonly ExerciseDef[], values: WorkoutValues, checked: readonly ExerciseKey[]): WorkoutValues {
   const next = { ...values }
-  for (const def of exercisesFor(family)) if (!checked.includes(def.key)) next[def.key] = 0
+  for (const def of defs) if (!checked.includes(def.key)) next[def.key] = 0
   return next
 }
 
-const defsFor = (family: DayType, keys: readonly ExerciseKey[]) => exercisesFor(family).filter((d) => keys.includes(d.key))
+const only = (defs: readonly ExerciseDef[], keys: readonly ExerciseKey[]) => defs.filter((d) => keys.includes(d.key))
 
-/** Fresh equal split of `totalUnits` across the checked exercises of `family`. */
+/** Fresh equal split of `totalUnits` across the checked exercises. */
 export function autoFill(
-  family: DayType,
+  defs: readonly ExerciseDef[],
   checked: readonly ExerciseKey[],
   totalUnits: number,
   base: WorkoutValues = emptyWorkout(),
 ): WorkoutValues {
-  const cleared = zeroUnchecked(family, base, [])
-  const defs = defsFor(family, checked)
-  if (defs.length === 0) return cleared
-  return applyAllocation(cleared, allocate(defs, defs.map(() => 1), totalUnits))
+  const cleared = zeroUnchecked(defs, base, [])
+  const picked = only(defs, checked)
+  if (picked.length === 0) return cleared
+  return applyAllocation(cleared, allocate(picked, picked.map(() => 1), totalUnits))
 }
 
 /**
@@ -532,15 +584,15 @@ export function autoFill(
  * checked rows (by their current ratio) so the total lands on `totalUnits`.
  */
 export function rebalance(
-  family: DayType,
+  defs: readonly ExerciseDef[],
   values: WorkoutValues,
   checked: readonly ExerciseKey[],
   changedKey: ExerciseKey,
   newValue: number,
   totalUnits: number,
 ): WorkoutValues {
-  const next = zeroUnchecked(family, { ...values, [changedKey]: Math.max(0, Math.round(newValue)) }, checked)
-  const others = defsFor(family, checked).filter((d) => d.key !== changedKey)
+  const next = zeroUnchecked(defs, { ...values, [changedKey]: Math.max(0, Math.round(newValue)) }, checked)
+  const others = only(defs, checked).filter((d) => d.key !== changedKey)
   if (others.length === 0) return next
   const fixedUnits = next[changedKey] * exerciseDef(changedKey).unitValue
   const weights = others.map((d) => values[d.key] * d.unitValue)
@@ -549,15 +601,15 @@ export function rebalance(
 
 /** A box was unchecked (or the target changed): zero unchecked rows and refill the checked ones. */
 export function redistribute(
-  family: DayType,
+  defs: readonly ExerciseDef[],
   values: WorkoutValues,
   checked: readonly ExerciseKey[],
   totalUnits: number,
 ): WorkoutValues {
-  const next = zeroUnchecked(family, values, checked)
-  const defs = defsFor(family, checked)
-  if (defs.length === 0) return next
-  return applyAllocation(next, allocate(defs, defs.map((d) => next[d.key] * d.unitValue), totalUnits))
+  const next = zeroUnchecked(defs, values, checked)
+  const picked = only(defs, checked)
+  if (picked.length === 0) return next
+  return applyAllocation(next, allocate(picked, picked.map((d) => next[d.key] * d.unitValue), totalUnits))
 }
 
 // ---------------------------------------------------------------------------
@@ -575,19 +627,23 @@ export const formatCount = (n: number) => Math.max(0, Math.round(n)).toLocaleStr
 export const formatKm = (tenths: number) =>
   `${(Math.max(0, Math.round(tenths)) / 10).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`
 
-/** Cardio points → km ("1.0", or "0.25" when not a whole 0.1 km). */
+/** `n / d` to 2 decimals, halves up like to_char in SQL: dividing first would leave some of them a hair short. */
+const hundredths = (n: number, d: number) => (Math.round((n * 100) / d) / 100).toFixed(2)
+
+/** Units → km ("1.0", or "0.25" when not a whole 0.1 km). */
 export function formatKmUnits(units: number): string {
   const u = Math.max(0, units)
-  return u % 180 === 0 ? (u / 1800).toFixed(1) : (u / 1800).toFixed(2)
+  const km = UNITS_PER_POINT * 10
+  return u % UNITS_PER_POINT === 0 ? (u / km).toFixed(1) : hundredths(u, km)
 }
 
-/** Strength units (thirds of a point) → points string, rounded to 2 decimals: "15", "15.33", "0.67". */
+/** Units → points string, rounded to 2 decimals: "15", "15.33", "0.67". */
 export function formatPoints(units: number): string {
   const u = Math.max(0, units)
-  return u % STRENGTH_UNITS_PER_POINT === 0 ? String(u / STRENGTH_UNITS_PER_POINT) : (u / STRENGTH_UNITS_PER_POINT).toFixed(2)
+  return u % UNITS_PER_POINT === 0 ? String(u / UNITS_PER_POINT) : hundredths(u, UNITS_PER_POINT)
 }
 
-/** Units → human amount in the family's main currency. */
+/** Units → human amount, the way the day is shown: "15.33 pts" or "1.5 km". */
 export function formatUnits(family: DayType, units: number): string {
   return family === 'STRENGTH' ? `${formatPoints(units)} pts` : `${formatKmUnits(units)} km`
 }
@@ -613,21 +669,19 @@ export function parseExerciseInput(key: ExerciseKey, raw: string): number | null
   return key === 'distanceTenths' ? kmToTenths(n) : Math.round(n)
 }
 
-/** "12 push-ups + 2 pull-ups" / "1.0 km + 0:45 plank + 100 jumps" for one family. */
-export function summarizeWorkout(family: DayType, v: WorkoutValues): string {
-  const parts: string[] = []
-  if (family === 'STRENGTH') {
-    for (const d of STRENGTH_EXERCISES) {
-      const n = v[d.key]
-      if (n > 0) parts.push(`${formatCount(n)} ${n === 1 ? d.singular : d.plural}`)
-    }
-  } else {
-    if (v.distanceTenths > 0) parts.push(formatKm(v.distanceTenths))
-    if (v.plankSeconds > 0) parts.push(`${formatPlank(v.plankSeconds)} plank`)
-    if (v.jumps > 0) parts.push(`${formatCount(v.jumps)} ${v.jumps === 1 ? 'jump' : 'jumps'}`)
-  }
-  return parts.join(' + ')
+/** "12 push-ups", "1.0 km", "0:45 plank", "100 jumps" */
+function amountOf({ key, singular, plural }: ExerciseDef, n: number): string {
+  if (key === 'distanceTenths') return formatKm(n)
+  if (key === 'plankSeconds') return `${formatPlank(n)} plank`
+  return `${formatCount(n)} ${n === 1 ? singular : plural}`
 }
+
+/** "12 push-ups + 2 pull-ups + 1.0 km": all of it, the day's own kind first. */
+export const summarizeWorkout = (type: DayType, v: WorkoutValues): string =>
+  exercisesFor(type)
+    .filter((d) => v[d.key] > 0)
+    .map((d) => amountOf(d, v[d.key]))
+    .join(' + ')
 
 /** "31 PUSH-UPS!" / "3.1 KM!" */
 export function missionHeadline(mission: Mission, multiplier = 1): string {
@@ -640,17 +694,15 @@ export function targetText(family: DayType, target: number): string {
   return family === 'STRENGTH' ? `${formatCount(target)} push-up${target === 1 ? '' : 's'}` : formatKm(target)
 }
 
-/** Pure single-exercise equivalents: ["31 push-ups", "8 pull-ups", "93 squats"] (a Special Event: ["100 push-ups"]). */
-export function missionEquivalents(mission: Mission, multiplier = 1): string[] {
-  if (mission.family === 'STRENGTH') {
-    return mission.exercises.map((d) => {
-      const n = singleExerciseTarget(mission, d.key, multiplier)
-      return `${formatCount(n)} ${n === 1 ? d.singular : d.plural}`
-    })
-  }
-  const tenths = mission.target * multiplier
-  return [`${formatKm(tenths)} run/walk`, `${formatPlank(tenths * 9)} plank`, `${formatCount(tenths * 20)} jumps`]
-}
+/**
+ * The mission with one exercise only: ["31 push-ups", "8 pull-ups", "93 squats", "3.1 km run/walk", "4:39 plank", "620 jumps"]
+ * (a Special Event: ["100 push-ups"]).
+ */
+export const missionEquivalents = (mission: Mission, multiplier = 1): string[] =>
+  mission.exercises.map((d) => amountOf(d, singleExerciseTarget(mission, d.key, multiplier)) + (d.key === 'distanceTenths' ? ' run/walk' : ''))
+
+/** What else counts for a Regular day, after its headline: "8 pull-ups · 93 squats · 3.1 km run/walk · …, or any mix". */
+export const alternativesText = (mission: Mission): string => `${missionEquivalents(mission).slice(1).join(' · ')}, or any mix`
 
 // ---------------------------------------------------------------------------
 // Skip economy, rescues & accountability
@@ -658,7 +710,17 @@ export function missionEquivalents(mission: Mission, multiplier = 1): string[] {
 
 export const totalSkips = (w: WalletState) => w.expiringLeft + w.banked
 
-/** Expiring skips always burn first; reserved covers the rest (mixing allowed on 3-skip Boss Days). */
+/**
+ * Reserved skips someone can use on a day. A month's skip counts from its 1st: one that is already there for a
+ * later month doesn't yet. That happens when a month's last day is closed after the next one has begun, and
+ * while testing jumps around in time.
+ */
+export function bankedOn(iso: ISODate, banked: number, wallets: readonly { year_month: string; banked_granted: boolean }[]): number {
+  const later = wallets.filter((w) => w.banked_granted && w.year_month > yearMonthOf(iso)).length
+  return Math.max(0, banked - later * BANKED_SKIPS_PER_MONTH)
+}
+
+/** Expiring skips always burn first; reserved covers the rest (mixing allowed on Boss Days). */
 export function planSkipSpend(cost: number, wallet: WalletState) {
   const fromExpiring = Math.min(cost, Math.max(0, wallet.expiringLeft))
   const fromBanked = cost - fromExpiring
@@ -702,46 +764,198 @@ export function forecastSkips(
 
 export const canAffordSkip = (iso: ISODate, wallet: WalletState) => planSkipSpend(skipCostOf(iso), wallet).affordable
 
-/** A friend may be saved when they can't afford today's skip (0 normal / <3 boss) and it's May 1+. */
-export const rescueEligible = (iso: ISODate, wallet: WalletState) => unlocksActive(iso) && !canAffordSkip(iso, wallet)
-
-/** Co-op saviors split the target's REGULAR 1× load: [savior1, savior2]. */
-export function coopShares(requiredUnits: number): [number, number] {
-  const half = Math.floor(requiredUnits / 2)
-  return [requiredUnits - half, half]
+/**
+ * What scheduled rest days hold of the skips in hand, soonest first, and the reserved ones that leaves free. They can also
+ * count on reserved skips that later months will add, but only the ones in hand can pay for anything now.
+ */
+function setAside(scheduled: readonly ScheduledSkip[], reserved: number) {
+  let free = reserved
+  const held = scheduled
+    .filter((x) => x.affordable)
+    .map((x) => {
+      const fromBanked = Math.min(x.fromBanked, free)
+      free -= fromBanked
+      return { date: x.date, month: yearMonthOf(x.date), fromExpiring: x.fromExpiring, fromBanked }
+    })
+  return { held, free }
 }
 
-/** Units of a savior's REGULAR log still free to carry someone: beyond their own 1× and other carries. */
-export function carryCapacity(args: { units: number; requiredUnits: number; carryUnits: number; reservedUnits?: number }): number {
-  return args.units - args.requiredUnits - args.carryUnits - (args.reservedUnits ?? 0)
+// ---------------------------------------------------------------------------
+// Missed days: grace, last chance and the skips that can still pay for them
+// ---------------------------------------------------------------------------
+
+export const isOut = (s: MemberStatus | null | undefined) => s === 'ELIMINATED'
+/** In the game, with a missed day to sort out. */
+export const owesDays = (s: MemberStatus | null | undefined) => s === 'GRACE' || s === 'LAST_CHANCE'
+
+/** A day that closed unfinished can still be logged late for 3 full days: until 4:00 AM on this one. Twin of he_late_until. */
+export const lateUntil = (missed: ISODate): ISODate => addDays(missed, GRACE_DAYS + 1)
+
+/**
+ * The time there is to sort out a missed day: 3 full days of grace once a month (that of the missed day), else one last
+ * day on which a friend can still save it. `deadline` is the day whose 4:00 AM ends it. Twin of he_miss_day.
+ */
+export function missedWindow(missed: ISODate, graceUsed: boolean): { status: 'GRACE' | 'LAST_CHANCE'; start: ISODate; deadline: ISODate } {
+  const days = graceUsed ? 1 : GRACE_DAYS
+  return { status: graceUsed ? 'LAST_CHANCE' : 'GRACE', start: addDays(missed, 1), deadline: addDays(missed, days + 1) }
 }
 
-/** Load needed to keep a finished log valid: the 1× mission plus any committed carries. */
-export function finishNeed(mission: Mission, carryUnits: number): number {
-  return mission.requiredUnits + carryUnits
+/** Which grace day it is, 1 to 3. */
+export const graceDay = (today: ISODate, start: ISODate) => Math.min(GRACE_DAYS, Math.max(1, diffDays(start, today) + 1))
+
+/** What can pay for one missed day before its cutoff. */
+export interface MissedFunds {
+  cost: number
+  /** Free skips: the expiring ones of the missed day's own month, and reserved ones in hand. */
+  expiring: number
+  reserved: number
+  /** What each scheduled rest day would add if it were cancelled, soonest first: nothing if it goes by another month's skips. */
+  rests: { date: ISODate; expiring: number; reserved: number }[]
+}
+
+export function fundsForMissed(args: {
+  missed: ISODate
+  /** Reserved skips in hand today. */
+  reserved: number
+  /** Expiring skips left in the missed day's month. */
+  expiringLeft: number
+  /** All rest days scheduled from today on (forecastSkips), soonest first. */
+  scheduled: readonly ScheduledSkip[]
+}): MissedFunds {
+  const { held, free } = setAside(args.scheduled, args.reserved)
+  const rests = args.scheduled.map(({ date }) => {
+    const h = held.find((x) => x.date === date)
+    return { date, expiring: h && h.month === yearMonthOf(args.missed) ? h.fromExpiring : 0, reserved: h?.fromBanked ?? 0 }
+  })
+  return { cost: skipCostOf(args.missed), expiring: rests.reduce((n, x) => n - x.expiring, args.expiringLeft), reserved: free, rests }
+}
+
+/** The skips that pay for it once the rest days in `cancelled` are off, or how many are still missing. Twin of pay_missed_day. */
+export function payForMissed(funds: MissedFunds, cancelled: readonly ISODate[]) {
+  const off = funds.rests.filter((x) => cancelled.includes(x.date))
+  const banked = off.reduce((n, x) => n + x.reserved, funds.reserved)
+  const plan = planSkipSpend(funds.cost, { expiringLeft: off.reduce((n, x) => n + x.expiring, funds.expiring), banked })
+  return { ...plan, short: plan.affordable ? 0 : plan.fromBanked - banked }
+}
+
+/** One skip that pays for (part of) a missed day. */
+export interface OwedCredit {
+  missed: ISODate
+  bucket: SkipBucket
+  /** The scheduled rest day that gave it up, or null for a skip that was free. */
+  source: ISODate | null
+}
+
+/**
+ * How the days someone still owes are paid at the cutoff, 4:00 AM on `at`: one credit per skip, or null when it isn't
+ * enough for all of them, and then nothing is touched. Oldest day first. Each takes the free expiring skips of its own month,
+ * then free reserved ones; after that, scheduled rest days give theirs up: same-month expiring before reserved, the soonest
+ * day first. A rest on `at` itself, which has just begun, only goes when no later one is left, and the one on the day that is
+ * closing right then after that: it makes that day a missed one too, which still beats being out.
+ * What a pulled Boss Day has too much is simply free again. Twin of he_plan_owed in supabase/schema.sql.
+ */
+export function planOwed(args: {
+  owed: readonly ISODate[]
+  at: ISODate
+  /** Reserved skips in hand at the cutoff. */
+  reserved: number
+  /** Expiring skips left in a month ("2027-04"). */
+  expiringLeft: (yearMonth: string) => number
+  /** What scheduled rest days have set aside (forecastSkips), soonest first. */
+  scheduled: readonly ScheduledSkip[]
+}): OwedCredit[] | null {
+  const { at } = args
+  const { held, free } = setAside(args.scheduled, args.reserved)
+  const pools: { bucket: SkipBucket; month: string | null; source: ISODate | null; left: number; free: boolean }[] = []
+  for (const month of new Set(args.owed.map(yearMonthOf))) {
+    const taken = held.reduce((n, h) => n + (h.month === month ? h.fromExpiring : 0), 0)
+    pools.push({ bucket: 'EXPIRING', month, source: null, left: args.expiringLeft(month) - taken, free: true })
+  }
+  pools.push({ bucket: 'BANKED', month: null, source: null, left: free, free: true })
+  const closing = addDays(at, -1)
+  for (const h of held) {
+    if (h.date < closing) continue // a rest day that is over by then
+    pools.push({ bucket: 'EXPIRING', month: h.month, source: h.date, left: h.fromExpiring, free: false })
+    pools.push({ bucket: 'BANKED', month: null, source: h.date, left: h.fromBanked, free: false })
+  }
+  const lastResort = (source: ISODate | null) => (source === closing ? 2 : source === at ? 1 : 0)
+  const rank = (p: (typeof pools)[number]) =>
+    [p.free ? 0 : 1, p.free ? 0 : lastResort(p.source), p.bucket === 'EXPIRING' ? 0 : 1, p.source ?? ''].join('|')
+  const credits: OwedCredit[] = []
+  for (const missed of [...args.owed].sort()) {
+    for (let i = 0; i < skipCostOf(missed); i++) {
+      const [best] = pools
+        .filter((p) => p.left > 0 && (p.bucket === 'BANKED' || p.month === yearMonthOf(missed)))
+        .sort((a, b) => (rank(a) < rank(b) ? -1 : 1))
+      if (!best) return null
+      best.left--
+      if (best.source) for (const p of pools) if (p.source === best.source) p.free = true
+      credits.push({ missed, bucket: best.bucket, source: best.source })
+    }
+  }
+  return credits
+}
+
+/** The rest days a plan calls off, soonest first. */
+export const pulledDays = (credits: readonly OwedCredit[]): ISODate[] =>
+  [...new Set(credits.map((c) => c.source).filter((d) => d !== null))].sort()
+
+// The load of a friend's day (shares, rescue_carry_units) is stored in thirds of a point. It can be carried with any
+// exercises, whatever either of them does that day.
+
+/** What a friend's REGULAR day weighs, as it is stored. Twin of he_day_load. */
+export const loadFor = (iso: ISODate) => dayNumber(iso) * LOAD_PER_POINT
+
+/** A stored load in the units workouts score in. Twin of he_load_units. */
+export const loadUnits = (load: number) => (load * UNITS_PER_POINT) / LOAD_PER_POINT
+
+/** "31 pts" / "3.1 km": a load in words, the way the helper's day is shown. */
+export const formatLoad = (type: DayType, load: number) => formatUnits(type, loadUnits(load))
+
+/** Co-op saviors split the load of the friend's day: [savior1, savior2]. */
+export function coopShares(load: number): [number, number] {
+  const half = Math.floor(load / 2)
+  return [load - half, half]
+}
+
+/** Units of a savior's REGULAR workout still free to carry someone: beyond their own 1× and other loads. */
+export function carryCapacity(mission: Mission, units: number, otherLoads: number): number {
+  return units - finishNeed(mission, otherLoads)
+}
+
+/** Units needed to finish a workout: the 1× mission plus the loads carried on top. */
+export function finishNeed(mission: Mission, load: number): number {
+  return mission.requiredUnits + loadUnits(load)
 }
 
 export const isWorkoutDone = (s: LogStatus | undefined | null) =>
   s === 'CLEARED' || s === 'SPECIAL_CLEARED'
+/** Worked out on the day itself, in this group's game. */
+export const isDoneOnTime = (l: { status: LogStatus; resolved_via: ResolvedVia | null } | undefined) =>
+  isWorkoutDone(l?.status) && (l?.resolved_via ?? 'normal') === 'normal'
+/** Worked out by themselves, on the day or logged late: what a perfect month is made of. */
+export const isOwnWorkout = (l: { status: LogStatus; resolved_via: ResolvedVia | null } | undefined) =>
+  isDoneOnTime(l) || (l?.status === 'CLEARED' && l.resolved_via === 'grace_self')
+/** A perfect month: all of its days are their own workouts. A rest, a skip, a day a friend saved or one before they joined breaks it. */
+export const isPerfectMonth = (iso: ISODate, own: (date: ISODate) => boolean) => monthDates(iso).every(own)
 export const isSettledStatus = (s: LogStatus | undefined | null) =>
   isWorkoutDone(s) || s === 'SKIPPED' || s === 'SAVED'
 
-/** A forgotten GC video can be explained until the end of the following day. */
-export const videoReasonDeadline = (iso: ISODate) => addDays(iso, 1)
+export interface VideoStats {
+  /** Settled days with their video. */
+  verified: number
+  /** How many of them in a row, up to now. */
+  streak: number
+}
 
-export function videoNeedsReason(args: {
-  date: ISODate
-  today: ISODate
-  status: LogStatus | null | undefined
-  videoPosted: boolean
-  reason: string | null | undefined
-}): boolean {
-  return (
-    args.today > args.date &&
-    isSettledStatus(args.status) &&
-    !args.videoPosted &&
-    !(args.reason ?? '').trim()
-  )
+/**
+ * Verified videos over someone's settled days. The first one without a video starts the streak over, but `today`
+ * can't break it yet: its video can still come. Missed days don't count either way. Twin of video_stats in supabase/schema.sql.
+ */
+export function videoStats(days: readonly { date: ISODate; posted: boolean }[], today: ISODate): VideoStats {
+  const gap = days.reduce((last, d) => (!d.posted && d.date < today && d.date > last ? d.date : last), '')
+  const posted = days.filter((d) => d.posted)
+  return { verified: posted.length, streak: posted.filter((d) => d.date > gap).length }
 }
 
 // ---------------------------------------------------------------------------
@@ -759,6 +973,12 @@ export function monthGrid(monthIndex: number, year = CHALLENGE_YEAR): (ISODate |
   return weeks
 }
 
+/** Every date of the month `iso` is in. */
+export function monthDates(iso: ISODate): ISODate[] {
+  const { year, monthIndex } = parseISODate(iso)
+  return Array.from({ length: daysInMonth(year, monthIndex) }, (_, i) => toISODate(year, monthIndex, i + 1))
+}
+
 export function challengeDates(): ISODate[] {
   return Array.from({ length: dayOfYear(CHALLENGE_END) }, (_, i) => dateFromDayOfYear(i + 1))
 }
@@ -770,8 +990,8 @@ export interface PathTotals {
   cardioDays: number
 }
 
-/** Year totals at 1×: the all-regular path, and the path with all 3 Special Events done as push-ups. */
-export function yearTotals(): { regular: PathTotals; withSpecials: PathTotals } {
+/** Year totals of a plan at 1×: every day as planned, and the same with all 3 Special Events done as push-ups. */
+export function yearTotals(plan: DayPlan): { regular: PathTotals; withSpecials: PathTotals } {
   const regular: PathTotals = { pushups: 0, strengthDays: 0, cardioTenths: 0, cardioDays: 0 }
   const withSpecials: PathTotals = { ...regular }
   for (const iso of challengeDates()) {
@@ -781,12 +1001,12 @@ export function yearTotals(): { regular: PathTotals; withSpecials: PathTotals } 
       if (special) {
         path.strengthDays++
         path.pushups += info.specialPushups
-      } else if (info.dayType === 'STRENGTH') {
+      } else if (planDayType(plan, iso) === 'STRENGTH') {
         path.strengthDays++
-        path.pushups += info.targetPushups
+        path.pushups += info.target
       } else {
         path.cardioDays++
-        path.cardioTenths += info.targetTenths
+        path.cardioTenths += info.target
       }
     }
   }
@@ -797,22 +1017,17 @@ export function yearTotals(): { regular: PathTotals; withSpecials: PathTotals } 
 export const PREVIEW_PRESETS: readonly { date: ISODate; tag: string }[] = [
   { date: '2027-01-01', tag: 'Day 1' },
   { date: '2027-01-02', tag: 'Day 2' },
-  { date: '2027-01-30', tag: 'Jan Boss 🔒' },
   { date: '2027-01-31', tag: 'Jan Boss 🔒' },
-  { date: '2027-02-01', tag: 'Parity flip' },
-  { date: '2027-02-02', tag: 'Parity flip' },
+  { date: '2027-02-01', tag: 'New month 🏅' },
   { date: '2027-04-10', tag: 'Day 100 ⭐' },
-  { date: '2027-05-01', tag: 'Unlocks 🔓' },
   { date: '2027-07-19', tag: 'Day 200 ⭐' },
   { date: '2027-10-27', tag: 'Day 300 ⭐' },
-  { date: '2027-12-30', tag: 'Final Boss 🔒' },
   { date: '2027-12-31', tag: 'Final Boss 🔒' },
 ]
 
-/** "31 push-ups" / "0.1 km" / "3.9 km or 100 push-ups" for a preview chip. */
-export function previewHint(iso: ISODate): string {
+/** "31 push-ups" / "0.2 km" / "4.0 km or 100 push-ups" for a preview chip. */
+export function previewHint(iso: ISODate, type: DayType): string {
   const info = getDayInfo(iso)
-  const regular = missionFor(iso)
-  const base = targetText(regular.family, regular.target)
+  const base = targetText(type, info.target)
   return info.isSpecialEvent ? `${base} or ${targetText('STRENGTH', info.specialPushups)}` : base
 }

@@ -1,6 +1,7 @@
 import { Copy, Link2, LogOut, RefreshCw, UserMinus } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
+import * as E from '../lib/harderEveryday'
 import { clearPendingInvite, formatInviteCode, inviteLink, parseInvite, pendingInvite, stripInviteFromUrl } from '../lib/invite'
 import { membersOf } from '../lib/selectors'
 import { MAX_GROUPS, type Group } from '../lib/types'
@@ -75,6 +76,26 @@ function GroupsFull() {
 }
 
 const FRESH_START = 'Each group is its own game, so you start there with fresh skips.'
+/** When someone who joins now begins and with which skips, and that they owe nothing for the days before. */
+function StartNote() {
+  const { me, nowMs } = useApp()
+  const first = E.firstDay(nowMs)
+  if (first > E.CHALLENGE_END) return null
+  const target = E.targetText(E.planDayType(me.day_plan, first), E.dayNumber(first))
+  const { monthIndex } = E.parseISODate(first)
+  const next = monthIndex < 11 && `, and a reserved one every month from ${E.MONTH_SHORT[monthIndex + 1]} 1 on`
+  const expiring = E.expiringSkipsFor(first, first)
+  const month = E.MONTH_NAMES[monthIndex]
+  return (
+    <span className="block pt-1">
+      👋 You start {first <= E.manilaDate(nowMs) ? 'today' : `on ${E.formatShortDate(first)}`} with {target}
+      {first > E.CHALLENGE_START && ", like everyone else that day. The days before don't count, and cost you nothing"}.
+      {!E.isFullMonth(first, first) &&
+        ` You get ${expiring || 'none'} of ${month}'s ${E.EXPIRING_SKIPS_PER_MONTH} expiring skips${expiring < E.EXPIRING_SKIPS_PER_MONTH ? ' (one less for each week that is already over)' : ''}${next || ''}.`}
+    </span>
+  )
+}
+const COMING_BACK = 'Were you in it before? Then you go on where you left off, days in between included.'
 
 function CreateForm() {
   const { backend, run, busy, setActiveGroup, openGroupSheet } = useApp()
@@ -134,7 +155,9 @@ function JoinForm() {
       <ChunkyButton type="submit" tone="sky" className="w-full" disabled={busy || !code.trim()}>
         Join group
       </ChunkyButton>
-      <p className="text-center text-xs font-bold text-ink-soft">{FRESH_START}</p>
+      <p className="text-center text-xs font-bold text-ink-soft">
+        {FRESH_START} {COMING_BACK} <StartNote />
+      </p>
       {backend.mode === 'demo' && (
         <p className="text-xs font-bold text-ink-soft">
           Demo codes: BARKADA2 and GYMBUDS7. You start in both, so leave one first to try joining it again.
@@ -170,8 +193,8 @@ function ManageGroup({ group }: { group: Group }) {
     title: `Leave ${group.emoji} ${group.name}?`,
     body:
       members.length === 1
-        ? 'You are the last member, so this group will be deleted with everything in it: workouts, skips and history. This can\'t be undone.'
-        : `You won't see its members any more, and they won't see you. Your workouts and skips here are kept in case you join again; they don't move to your other group.${isOwner ? ' The longest-standing member becomes the owner.' : ''}`,
+        ? 'You are the last member, so this group will be deleted with everything in it: workouts, skips and history. The app only remembers which days you worked out, so those still count in another group. This can\'t be undone.'
+        : `You won't see its members any more, and they won't see you. Leaving doesn't stop the clock: if you ever join again you go on where you left off, and the days in between count like any other. Workouts you did in another group or on your own cover them; the rest cost skips, or can put you out. Your skips here don't move to your other group.${isOwner ? ' The longest-standing member becomes the owner.' : ''}`,
     label: members.length === 1 ? 'Delete group' : 'Leave group',
     action: async () => {
       const ok = await run(() => backend.leaveGroup(group.id).then(() => true), `You left ${group.name}`)
@@ -227,7 +250,7 @@ function ManageGroup({ group }: { group: Group }) {
                     onClick={() =>
                       setConfirm({
                         title: `Remove ${p.display_name}?`,
-                        body: `${p.display_name} loses access to ${group.name}. Someone who still has the invite code can rejoin, so make a new code afterwards to keep them out.`,
+                        body: `${p.display_name} loses access to ${group.name}. Someone who still has the invite code can rejoin and goes on where they left off, days in between included. Make a new code afterwards to keep them out.`,
                         label: 'Remove',
                         action: () => run(() => backend.removeGroupMember(group.id, p.id), `${p.display_name} was removed`),
                       })
@@ -380,7 +403,9 @@ export function InvitePrompt() {
       <div className="space-y-4 text-center">
         <p className="font-semibold text-ink-soft">Join the group with this invite code?</p>
         <div className="font-display text-3xl font-bold tracking-widest text-violet-900">{formatInviteCode(code)}</div>
-        <p className="text-sm font-semibold text-ink-soft">Its members will see your workouts and skips there, and you&apos;ll see theirs. {FRESH_START}</p>
+        <p className="text-sm font-semibold text-ink-soft">
+          Its members will see your workouts and skips there, and you&apos;ll see theirs. {FRESH_START} {COMING_BACK} <StartNote />
+        </p>
         <div className="flex gap-2">
           <ChunkyButton tone="white" className="flex-1" onClick={done}>
             Not now

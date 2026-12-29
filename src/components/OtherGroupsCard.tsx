@@ -1,14 +1,14 @@
 import { ArrowRight } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { isWorkoutDone, type ISODate } from '../lib/harderEveryday'
+import { CUTOFF, isWorkoutDone, type ISODate } from '../lib/harderEveryday'
 import { findLogIn, myDayIn, myLogIn, summaryOfLog } from '../lib/selectors'
 import type { Group } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { ChunkyButton } from './ui'
 
 /**
- * Today only: what my other group still needs from me, so a day finished here isn't forgotten there
- * (and the other way around). Shows nothing while both are open or both are done.
+ * Today only: how my other group's day stands. A workout finished in one of them counts in the other by itself once the
+ * day closes, or right away with one tap; anything else doesn't. Shows nothing while both are open or both are done.
  */
 export function OtherGroupsCard({ date }: { date: ISODate }) {
   const { otherGroups, isLive } = useApp()
@@ -52,9 +52,9 @@ function OtherGroup({ group, date }: { group: Group; date: ISODate }) {
   if ((hereDay === 'TODO' || hereDay === 'SKIP_PLANNED') && isWorkoutDone(thereLog?.status)) {
     return card(
       `You already worked out in ${there}`,
-      `${summaryOfLog(thereLog)}. ${hereDay === 'SKIP_PLANNED' ? 'Counting it here cancels the skip you scheduled, so you keep it.' : 'No need to do it twice.'}`,
+      `${summaryOfLog(thereLog)}. ${hereDay === 'SKIP_PLANNED' ? `It counts here at ${CUTOFF} instead of the skip you scheduled, so you keep that.` : `No need to do it twice: it counts here by itself at ${CUTOFF}.`}`,
       <ChunkyButton tone="violet" size="sm" disabled={busy} onClick={() => copy(group.id, here, activeGroup?.name ?? 'this group')}>
-        Count it here too
+        Count it here now
       </ChunkyButton>,
     )
   }
@@ -64,16 +64,16 @@ function OtherGroup({ group, date }: { group: Group; date: ISODate }) {
   if (thereDay === 'TODO') {
     const worked = isWorkoutDone(hereLog?.status)
     return card(
-      `${there} still needs today`,
+      worked ? `Not counted in ${there} yet` : `${there} still needs today`,
       worked
-        ? 'This workout only counts here so far.'
+        ? `This workout counts there by itself at ${CUTOFF}, or right away if you like.`
         : hereDay === 'OUT'
           ? 'You’re still in the game there.'
-          : 'Each group has its own day: a skip or rescue here doesn’t cover it.',
+          : 'Each group has its own day: a skip or a friend’s help here doesn’t cover it.',
       <>
         {worked && (
           <ChunkyButton tone="violet" size="sm" disabled={busy} onClick={() => copy(here, group.id, group.name)}>
-            Count it there too
+            Count it there now
           </ChunkyButton>
         )}
         {open}
@@ -83,7 +83,7 @@ function OtherGroup({ group, date }: { group: Group; date: ISODate }) {
   if (thereDay === 'VIDEO') {
     return card(
       `📹 ${there} needs your video too`,
-      'Your day there is done. Send the video to that group chat before midnight.',
+      'Your day there is done. Each group chat gets its own video.',
       <>
         <ChunkyButton
           tone="violet"

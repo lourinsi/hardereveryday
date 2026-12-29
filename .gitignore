@@ -23,5 +23,11 @@ dist-ssr
 *.sln
 *.sw?
 
+# Supabase CLI
+supabase/.temp
+
+# Made by npm run email:build
+/supabase/functions/send-email/bell.js
+
 # Google OAuth client secret: never commit
 /google/

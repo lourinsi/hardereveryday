@@ -9,6 +9,9 @@
     "lint": "oxlint",
     "test:rules": "node scripts/check-rules.ts",
     "test:schema": "node scripts/check-schema.ts",
+    "push:keys": "node scripts/push-keys.ts",
+    "email:build": "node scripts/email-build.ts",
+    "email:setup": "node scripts/email-setup.ts",
     "preview": "vite preview"
   },
   "dependencies": {

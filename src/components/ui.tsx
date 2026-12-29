@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes
 import { createPortal } from 'react-dom'
 
 import { cx } from '../lib/cx'
+import { useOverlay } from '../state/overlays'
 
 export type Tone = 'mint' | 'coral' | 'amber' | 'sky' | 'sos' | 'slate' | 'sun' | 'violet'
 
@@ -191,8 +192,8 @@ export function SectionTitle({ icon, children, right, className }: { icon?: Reac
   )
 }
 
-/** Open sheets, innermost last: Escape closes only the top one, and the page stays locked until the last one closes. */
-const openSheets: symbol[] = []
+/** How many sheets are open: the page stays locked until the last one closes. */
+let openSheets = 0
 let pageOverflow = ''
 
 /**
@@ -212,28 +213,15 @@ export function Sheet({
   children: ReactNode
   className?: string
 }) {
-  // Latest onClose without re-running the effect below: callers pass inline arrows, and re-running
-  // would re-stack this sheet above one opened from inside it.
-  const closeRef = useRef(onClose)
-  useEffect(() => {
-    closeRef.current = onClose
-  })
+  useOverlay(open, onClose)
   useEffect(() => {
     if (!open) return
-    const id = Symbol('sheet')
-    if (openSheets.length === 0) {
+    if (openSheets++ === 0) {
       pageOverflow = document.body.style.overflow
       document.body.style.overflow = 'hidden'
     }
-    openSheets.push(id)
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && openSheets[openSheets.length - 1] === id) closeRef.current()
-    }
-    window.addEventListener('keydown', onKey)
     return () => {
-      window.removeEventListener('keydown', onKey)
-      openSheets.splice(openSheets.indexOf(id), 1)
-      if (openSheets.length === 0) document.body.style.overflow = pageOverflow
+      if (--openSheets === 0) document.body.style.overflow = pageOverflow
     }
   }, [open])
   if (!open) return null
@@ -261,7 +249,7 @@ export function Sheet({
 
 /**
  * Small card hanging off a button (flips above it near the bottom of the screen). Portalled to
- * <body>, so the header's clipped hill can't cut it off. Tap outside or press Escape to close.
+ * <body>, so the header's clipped hill can't cut it off. Tap outside, or press Back or Escape, to close.
  */
 export function Popover({
   anchor,
@@ -269,19 +257,19 @@ export function Popover({
   label,
   children,
   width = 288,
+  align = 'left',
 }: {
   anchor: RefObject<HTMLElement | null>
   onClose: () => void
   label: string
   children: ReactNode
   width?: number
+  /** The edge it shares with the button. */
+  align?: 'left' | 'right'
 }) {
   const panel = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
-  const closeRef = useRef(onClose)
-  useEffect(() => {
-    closeRef.current = onClose
-  })
+  useOverlay(true, onClose)
   useLayoutEffect(() => {
     const button = anchor.current
     const place = () => {
@@ -293,22 +281,17 @@ export function Popover({
       const above = a.bottom + 8 + h > window.innerHeight - navHeight && a.top - 8 - h > 0
       setPos({
         top: window.scrollY + (above ? a.top - 8 - h : a.bottom + 8),
-        left: Math.max(margin, Math.min(a.left, document.documentElement.clientWidth - w - margin)),
+        left: Math.max(margin, Math.min(align === 'left' ? a.left : a.right - w, document.documentElement.clientWidth - w - margin)),
       })
     }
     place()
     panel.current?.focus({ preventScroll: true })
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeRef.current()
-    }
     window.addEventListener('resize', place)
-    window.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('resize', place)
-      window.removeEventListener('keydown', onKey)
       button?.focus({ preventScroll: true })
     }
-  }, [anchor])
+  }, [anchor, align])
   return createPortal(
     <>
       <button type="button" aria-label="Close" tabIndex={-1} className="fixed inset-0 z-[45] cursor-default" onClick={onClose} />

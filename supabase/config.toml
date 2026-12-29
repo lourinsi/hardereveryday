@@ -1,0 +1,10 @@
+# Only what `npx supabase functions deploy` needs.
+project_id = "harder-everyday"
+
+[functions.send-push]
+# The cron job calls it without signing in. See the top of the function for why that is fine.
+verify_jwt = false
+
+[functions.send-email]
+# The same here.
+verify_jwt = false

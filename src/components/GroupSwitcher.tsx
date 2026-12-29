@@ -34,7 +34,7 @@ export function GroupSwitcher() {
     </button>
   )
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex min-w-0 items-center gap-2">
       <button
         ref={anchor}
         type="button"

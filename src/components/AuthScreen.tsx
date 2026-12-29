@@ -1,15 +1,86 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { isAuthRetryableFetchError, type AuthError, type SupabaseClient } from '@supabase/supabase-js'
 import { Mail } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { formatInviteCode, pendingInvite } from '../lib/invite'
 import { isDemoUsername, signInDemo } from '../lib/supabase'
 import { Mascot } from './Mascot'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
 import { ChunkyButton, Notice } from './ui'
 
+const FIELD = 'w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold'
+
+/** "Failed to fetch" helps nobody. */
+const problemOf = (error: AuthError) => (isAuthRetryableFetchError(error) ? "Can't reach the server. Are you online?" : error.message)
+
+function Page({ children }: { children: ReactNode }) {
+  return (
+    <div className="min-h-dvh bg-gradient-to-b from-sun via-sun-deep/40 to-cream px-4 py-10">
+      <div className="mx-auto max-w-sm space-y-5">
+        <div className="text-center">
+          <Mascot className="mx-auto size-28 animate-bob" />
+          <h1 className="font-display text-4xl font-bold">
+            <span className="sticker text-coral">HARDER</span> <span className="sticker text-sky-pop">EVERYDAY!</span>
+          </h1>
+          <p className="mt-1 font-bold text-ink-soft">The 2027 friend-group challenge</p>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/** They came in through the link of a forgotten password, so they are signed in: time to pick a new one. */
+export function NewPasswordScreen({ client, onDone }: { client: SupabaseClient; onDone: () => void }) {
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const save = async () => {
+    setBusy(true)
+    const { error } = await client.auth.updateUser({ password })
+    setBusy(false)
+    if (error) setProblem(problemOf(error))
+    else onDone()
+  }
+  return (
+    <Page>
+      <section className="card space-y-3 p-5">
+        <h2 className="font-display text-xl font-semibold">Pick a new password</h2>
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void save()
+          }}
+        >
+          <input
+            type="password"
+            required
+            minLength={6}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-label="New password"
+            placeholder="New password"
+            autoComplete="new-password"
+            className={FIELD}
+          />
+          <ChunkyButton type="submit" tone="coral" className="w-full" disabled={busy}>
+            Save and open the app
+          </ChunkyButton>
+        </form>
+        {problem && <Notice tone="sos">{problem}</Notice>}
+        <button type="button" className="w-full text-sm font-extrabold text-sky-ink" onClick={onDone}>
+          Not now, open the app
+        </button>
+      </section>
+    </Page>
+  )
+}
+
+const SUBMIT = { signin: 'Sign in', signup: 'Create account', forgot: 'Send me a link' }
+
 /** Without a client (no Supabase project connected) only the demo login works. */
 export function AuthScreen({ client }: { client: SupabaseClient | null }) {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin')
+  const [mode, setMode] = useState<keyof typeof SUBMIT>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
@@ -21,7 +92,7 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
     if (!client) return
     setBusy(true)
     const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } })
-    if (error) setMsg({ tone: 'sos', text: error.message })
+    if (error) setMsg({ tone: 'sos', text: problemOf(error) })
     setBusy(false)
   }
 
@@ -34,32 +105,51 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
     }
     if (!client) return setMsg({ tone: 'sos', text: 'Accounts need a Supabase project. Only the demo login works for now.' })
     setBusy(true)
+    if (mode === 'forgot') {
+      const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
+      const sent = `If ${email} has an account here, a link is on its way. Open it on this device to pick a new password.`
+      setMsg(error ? { tone: 'sos', text: problemOf(error) } : { tone: 'mint', text: sent })
+      return setBusy(false)
+    }
     const res =
       mode === 'signin'
         ? await client.auth.signInWithPassword({ email, password })
         : await client.auth.signUp({ email, password, options: { data: { display_name: name.trim() || email.split('@')[0] }, emailRedirectTo: window.location.origin } })
-    if (res.error) setMsg({ tone: 'sos', text: res.error.message })
+    if (res.error) setMsg({ tone: 'sos', text: problemOf(res.error) })
     else if (mode === 'signup' && !res.data.session) setMsg({ tone: 'mint', text: 'Check your email to confirm, then sign in.' })
     setBusy(false)
   }
 
+  const link = (to: typeof mode, label: string) => (
+    <button
+      type="button"
+      className="w-full text-sm font-extrabold text-sky-ink"
+      onClick={() => {
+        setMsg(null)
+        setMode(to)
+      }}
+    >
+      {label}
+    </button>
+  )
+
   return (
-    <div className="min-h-dvh bg-gradient-to-b from-sun via-sun-deep/40 to-cream px-4 py-10">
-      <div className="mx-auto max-w-sm space-y-5">
-        <div className="text-center">
-          <Mascot className="mx-auto size-28 animate-bob" />
-          <h1 className="font-display text-4xl font-bold">
-            <span className="sticker text-coral">HARDER</span> <span className="sticker text-sky-pop">EVERYDAY!</span>
-          </h1>
-          <p className="mt-1 font-bold text-ink-soft">The 2027 friend-group challenge</p>
-        </div>
-        {invite && (
-          <Notice tone="violet" icon={<span className="text-2xl">💌</span>} title="You're invited to a group!">
-            Sign in or create an account and you can join with code {formatInviteCode(invite)}.
+    <Page>
+      {invite && (
+        <Notice tone="violet" icon={<span className="text-2xl">💌</span>} title="You're invited to a group!">
+          Sign in or create an account and you can join with code {formatInviteCode(invite)}.
+        </Notice>
+      )}
+      <section className="card space-y-3 p-5">
+        {!client && (
+          <Notice tone="sky" title="Not connected yet">
+            This copy of the app has no Supabase project, so only the demo login works.
           </Notice>
         )}
-        <section className="card space-y-3 p-5">
-          {client ? (
+        {mode === 'forgot' ? (
+          <p className="text-sm font-bold text-ink-soft">Enter the email address you signed up with, and you get a link to pick a new password.</p>
+        ) : (
+          client && (
             <>
               <ChunkyButton tone="white" className="w-full" disabled={busy} onClick={() => void google()}>
                 <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true">
@@ -74,60 +164,62 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
                 <span className="h-0.5 flex-1 bg-line" /> or email <span className="h-0.5 flex-1 bg-line" />
               </div>
             </>
-          ) : (
-            <Notice tone="sky" title="Not connected yet">
-              This copy of the app has no Supabase project, so only the demo login works.
-            </Notice>
-          )}
-          <form
-            className="space-y-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void submit()
-            }}
-          >
-            {mode === 'signup' && (
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Display name (e.g. Leo)" className="w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold" />
-            )}
-            <input
-              type={mode === 'signin' ? 'text' : 'email'}
-              inputMode="email"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              aria-label={mode === 'signin' ? 'Email or username' : 'Email'}
-              placeholder={mode === 'signin' ? 'Email or username' : 'you@example.com'}
-              autoComplete={mode === 'signin' ? 'username' : 'email'}
-              className="w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold"
-            />
-            <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} className="w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold" />
-            <ChunkyButton type="submit" tone="coral" className="w-full" disabled={busy}>
-              <Mail className="size-5" /> {mode === 'signin' ? 'Sign in' : 'Create account'}
-            </ChunkyButton>
-          </form>
-          {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
-          {client && (
-            <button type="button" className="w-full text-sm font-extrabold text-sky-ink" onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}>
-              {mode === 'signin' ? 'New here? Create an account' : 'Have an account? Sign in'}
-            </button>
-          )}
-        </section>
-        {!client && (
-          <details className="card p-4">
-            <summary className="cursor-pointer font-display font-semibold">Connect Supabase — setup steps</summary>
-            <div className="space-y-4 pt-3">
-              <SupabaseSetupSteps />
-              <div className="rounded-2xl bg-cream-deep/60 p-3">
-                <div className="mb-2 font-display text-sm font-semibold">No terminal handy? Connect just this device:</div>
-                <ConnectSupabaseForm />
-              </div>
-            </div>
-          </details>
+          )
         )}
-      </div>
-    </div>
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void submit()
+          }}
+        >
+          {mode === 'signup' && <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Display name (e.g. Leo)" className={FIELD} />}
+          <input
+            type={mode === 'signin' ? 'text' : 'email'}
+            inputMode="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            aria-label={mode === 'signin' ? 'Email or username' : 'Email'}
+            placeholder={mode === 'signin' ? 'Email or username' : 'you@example.com'}
+            autoComplete={mode === 'signin' ? 'username' : 'email'}
+            className={FIELD}
+          />
+          {mode !== 'forgot' && (
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Password"
+              autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+              className={FIELD}
+            />
+          )}
+          <ChunkyButton type="submit" tone="coral" className="w-full" disabled={busy}>
+            <Mail className="size-5" /> {SUBMIT[mode]}
+          </ChunkyButton>
+        </form>
+        {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+        {client && mode === 'signin' && link('forgot', 'Forgot your password?')}
+        {client && (mode === 'signin' ? link('signup', 'New here? Create an account') : link('signin', mode === 'signup' ? 'Have an account? Sign in' : 'Back to sign in'))}
+      </section>
+      {!client && (
+        <details className="card p-4">
+          <summary className="cursor-pointer font-display font-semibold">Connect Supabase — setup steps</summary>
+          <div className="space-y-4 pt-3">
+            <SupabaseSetupSteps />
+            <div className="rounded-2xl bg-cream-deep/60 p-3">
+              <div className="mb-2 font-display text-sm font-semibold">No terminal handy? Connect just this device:</div>
+              <ConnectSupabaseForm />
+            </div>
+          </div>
+        </details>
+      )}
+    </Page>
   )
 }

@@ -17,7 +17,7 @@ export function StarProgress({ percent, stars = 15 }: { percent: number; stars?:
           className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-sky-pop via-sky-400 to-mint-pop transition-[width] duration-500 ease-out"
           style={{ width: `${fill}%` }}
         >
-          <div className="shine absolute inset-0 rounded-full" />
+          {fill > 0 && <div className="shine absolute inset-0 rounded-full" />}
         </div>
         <div className="absolute inset-0 flex items-center justify-around px-2" aria-hidden="true">
           {Array.from({ length: stars }, (_, i) => {

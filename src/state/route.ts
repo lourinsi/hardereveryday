@@ -51,10 +51,11 @@ export function routeHash(r: Route): string {
   return s ? `#calendar?${s}` : '#calendar'
 }
 
-/** History-entry markers: a Date View pushed from the grid, and the grid's scroll to restore on Back. */
+/** History-entry markers: a Date View pushed from the grid, the page's scroll to restore on Back, and open sheets (overlays.ts). */
 export interface RouteHistoryState {
   heDateView?: true
   heScrollY?: number
+  heOverlay?: number
 }
 
 export const historyState = (): RouteHistoryState => (window.history.state as RouteHistoryState | null) ?? {}
