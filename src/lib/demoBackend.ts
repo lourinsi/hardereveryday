@@ -11,10 +11,12 @@ import { isInvolved, newPlayer } from './selectors'
 import { signOutDemo } from './supabase'
 import {
   BackendError,
+  BELL_SECTIONS,
   NOTIFICATION_ROWS,
   type ActionResult,
   type Account,
   type Backend,
+  type BellSection,
   type Group,
   type GroupMember,
   type LogWorkoutInput,
@@ -157,6 +159,7 @@ function seed(openedOn: E.ISODate): R.DemoDB {
     avatar_color: color,
     role,
     day_plan: PERSONAS[id]?.alternates ? 'ALTERNATE' : 'STRENGTH',
+    email_sections: BELL_SECTIONS,
     created_at: '2026-12-01T00:00:00.000Z',
   })
   const db: R.DemoDB = {
@@ -639,6 +642,8 @@ export class DemoBackend implements Backend {
         .slice(0, NOTIFICATION_ROWS),
       videos: R.videoStats(db, today).filter(mine),
       pushKey: null,
+      // To try the switches: nothing is ever sent.
+      emails: { from: 'harder-everyday@example.com', to: 'you@example.com' },
       months: null,
     })
   }
@@ -850,6 +855,12 @@ export class DemoBackend implements Backend {
 
   removePushSubscription() {
     return Promise.resolve()
+  }
+
+  setEmailSections(sections: readonly BellSection[]) {
+    return this.mutate((db) => {
+      R.accountOf(db, DEMO_ME).email_sections = sections
+    })
   }
 
   signOut() {

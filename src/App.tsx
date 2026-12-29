@@ -53,7 +53,8 @@ function LiveRoot({ client }: { client: SupabaseClient }) {
     }
   }, [client, check, retry])
   const userId = session?.user.id
-  const backend = useMemo(() => (userId ? new SupabaseBackend(client, userId) : null), [client, userId])
+  const email = session?.user.email
+  const backend = useMemo(() => (userId ? new SupabaseBackend(client, userId, email) : null), [client, userId, email])
   if (session === undefined) {
     return <Splash message={offline ? "Can't reach the server. Are you online?" : 'Checking your session…'} onRetry={offline ? retry : undefined} />
   }

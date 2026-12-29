@@ -53,7 +53,14 @@ The 🔔 in the header covers all your groups, on every tab. Tapping a notificat
 | Coming up | Special Events, Boss Days and the start of the challenge: 7 days, 3 days and 1 day before, and on the day itself. A friend's missed day you can save today, help or a rest day planned for tomorrow, help today that is logged and counts at 4:00 AM, a new month, the last 5 days of a month (a perfect month in reach, or skips about to expire), a video streak about to reach 7, 30, 50, 100, 200, 300 or 365 days. **From 9:00 PM:** friends who aren't done and don't have the skips to rest | Until you've seen it. Big days count as new again at each notice, the end of a month on its last day |
 | Latest | Answers to your offers, your own answers (with a button to change your mind), friends asking for help, joining in or stepping out, help that counted or came too late (for both sides), thank-you Stories, Special Events and perfect months, auto-skips, how a missed day ended, a scheduled skip pulled for one, a friend saving yours, eliminations, comebacks, members joining or leaving, being removed from a group, becoming the group's owner | Until you've seen it |
 
-**📱 On your phone, even while the app is closed:** turn on *Phone notifications* at the bottom of the 🔔, on each device you want them on. Only what can't wait is sent, one message for all your groups:
+**📧 By email:** everything in the 🔔 also goes to the address you sign in with (your Gmail, if you use Google), unless you turn that off under *Rules → Notifications*. You can switch off all of it, or any of the three sections.
+
+- What's new comes in one email for all your groups, within about 5 minutes. Reminders that follow from the date come at 8:00 AM and 9:00 PM.
+- Nothing is sent from 4:00 to 8:00 AM: what came in by then is in the 8:00 AM email.
+- Everything is sent once. Only a missed day comes back, on the last day to sort it out.
+- The switches only show up once the server can send them: see [Email notifications](#email-notifications) below. Demo Mode shows them too, but sends nothing.
+
+**📱 On your phone, even while the app is closed:** turn on *Phone notifications* at the bottom of the 🔔 or under *Rules → Notifications*, on each device you want them on. Only what can't wait is sent, one message for all your groups:
 
 | When (Manila) | What |
 |---|---|
@@ -145,6 +152,20 @@ Optional: without this the app works the same, only the switch in the 🔔 stays
 
 Nothing arrives? `select * from net._http_response order by created desc limit 5;` shows what the function answered (`sent`, `gone` = phones that turned it off, `failed`), and its own logs say why. `select cron.unschedule('send-push');` stops all of it.
 
+### Email notifications
+
+Optional too. They are sent through a Gmail account of yours, for free. `npm run email:setup` prints everything below with your own project filled in.
+
+1. Run the current `supabase/schema.sql`, if you haven't yet.
+2. Pick the Gmail account that sends them. Everyone sees its address, so a new one just for the app is best. Turn on 2-Step Verification for it and make an [app password](https://myaccount.google.com/apppasswords).
+3. **Edge Functions → Secrets**: add `GMAIL_USER`, `GMAIL_APP_PASSWORD` and `APP_URL` (where the app is, for the links). Never commit the password.
+4. `npm run email:build`, then deploy the function in `supabase/functions/send-email` with the Supabase CLI.
+5. Run the printed SQL. It checks every 5 minutes whether there can be something new, and calls the function only then. It also calls it once right away: that sends the first emails to everyone, and makes the switches appear.
+
+The function works out everyone's bell with the app's own code, so the emails say the same as the 🔔. **After changing the rules or the wording, do step 4 again**, or the emails keep the old ones.
+
+Nothing arrives? Look in Spam first. Then `select * from net._http_response order by created desc limit 5;` shows what the function answered, and its own logs say why: `535` means that Google didn't take the app password (changing the account's password cancels it). What couldn't be sent is tried again within the hour, news for up to a day. A personal Gmail account can send about 500 emails a day. `select cron.unschedule('send-email');` stops all of it.
+
 ### Testing live before launch
 
 - With a real account nothing can be logged before Jan 1, 2027 00:00 (Asia/Manila), and after that only an open day (from midnight until 4:00 AM the next morning). Joining groups and planning ahead work right away: rest days, strength or cardio, offers to help. Open two browsers to watch realtime sync.
@@ -189,6 +210,8 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 | `src/lib/supabaseBackend.ts`, `src/lib/supabase.ts` | Live mode: RPC calls, realtime, connection config |
 | `src/lib/notifications.ts` | What the 🔔 shows: the wording of events, and the reminders worked out from the date |
 | `src/lib/push.ts`, `public/sw.js` | Phone notifications on the device: signing up, showing them, opening the right day |
+| `src/lib/emails.ts` | Emails: what of someone's bell goes out, and how it looks |
+| `supabase/functions/send-email/` | Sends the emails through Gmail. When there can be something new is decided in `schema.sql` (`he_emails_due`) |
 | `supabase/functions/send-push/` | Sends the phone notifications. What is due is decided in `schema.sql` (`he_due_pushes`) |
 | `src/lib/invite.ts` | Invite codes and the `?join=` link |
 | `src/state/` | App state: clock, loading and catching up, active group, tabs, open sheets and the Back button, toasts |
@@ -207,3 +230,5 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 | `npm run test:rules` | Check the rule engine against the spec in Node |
 | `npm run test:schema` | Scan `supabase/schema.sql` for unpaired `$$` or stray single `$` |
 | `npm run push:keys` | Make a key for phone notifications and print how to set them up |
+| `npm run email:setup` | Print how to set up email notifications |
+| `npm run email:build` | Bundle the bell for the `send-email` function, before deploying it |

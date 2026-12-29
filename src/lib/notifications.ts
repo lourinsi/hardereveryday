@@ -42,12 +42,12 @@ import {
   unitsOfLog,
   workedOut,
 } from './selectors'
-import type { AppNotification, DailyLog, RescueRequest, Snapshot, World } from './types'
+import type { AppNotification, BellSection, DailyLog, RescueRequest, Snapshot, World } from './types'
 
 export interface BellItem {
+  /** The same for as long as it says the same. Lists of days or people go last, with commas: emails tell those apart (emailKeys). */
   key: string
-  /** TODO: stays on the badge until it's done. SOON: a reminder, until you've seen it. NEWS: something that happened. */
-  section: 'TODO' | 'SOON' | 'NEWS'
+  section: BellSection
   icon: string
   text: string
   /** Who it is about, for their avatar. */
@@ -281,14 +281,14 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
         }
       } else if (helpersOf(r).includes(me) && date <= tomorrow) {
         const name = namesOf(s, [friend])
-        if (!hasAllHelpers(r)) add('TODO', { key: `partner:${id}`, icon: '🙋', actorId: friend, text: `Your co-op for ${name} ${day} still needs a second helper`, date })
+        if (!hasAllHelpers(r)) add('TODO', { key: `partner:${id}:${day}`, icon: '🙋', actorId: friend, text: `Your co-op for ${name} ${day} still needs a second helper`, date })
         else if (date === tomorrow) add('SOON', { key: `promise:${id}`, icon: '🦸', actorId: friend, text: `You're helping ${name} tomorrow, on top of your own workout`, date })
         else if (units >= need) {
           const text = `You did ${name}'s workout too${elsewhere ? `, in ${elsewhere.name}. It` : '. Tap “Mark as helped”, or it'} counts by itself at ${E.CUTOFF}`
           add('SOON', { key: `promise:${id}:done`, icon: '🦸', actorId: friend, text, date })
         } else if (!finishing) {
           const soFar = units > 0 ? `you're at ${amount(units)} of ${amount(need)} with their workout` : `that makes it ${amount(need)} for you`
-          add('TODO', { key: `promise:${id}`, icon: '🦸', actorId: friend, text: `You're helping ${name} today: ${soFar}. Finish before ${E.CUTOFF}, or your help doesn't count`, date })
+          add('TODO', { key: `promise:${id}:today`, icon: '🦸', actorId: friend, text: `You're helping ${name} today: ${soFar}. Finish before ${E.CUTOFF}, or your help doesn't count`, date })
         }
       }
     } else if (r.status === 'COMPLETED' && friend === me) {
@@ -323,7 +323,9 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
     const text = what
       ? `${missed}. ${capital(what)}, before ${E.formatCutoff(self.grace_deadline_date)}${cutoffPlan(s, self, today) ? '' : ", or you're out"}`
       : `${missed}, nor skips or rescues to save it: you're out on ${E.formatCutoff(self.grace_deadline_date)}`
-    add('TODO', { key: `owed:${owed.join()}`, icon: grace ? '⏳' : '🚨', text, date: page })
+    // Another key on the last day, so that it goes out by email once more.
+    const lastDay = self.grace_deadline_date <= tomorrow ? 'last:' : ''
+    add('TODO', { key: `owed:${lastDay}${owed.join()}`, icon: grace ? '⏳' : '🚨', text, date: page })
   }
 
   // A friend's that I can still save.
@@ -364,7 +366,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
   if (hasChat) {
     const older = daysWithoutVideo(s, today)
     if (older.length > 0) {
-      add('TODO', { key: 'videos', icon: '📹', text: `No GC video yet for ${dayList(older)}. Send it and tick it off to keep your streak`, date: older[older.length - 1] })
+      add('TODO', { key: `videos:${older.join()}`, icon: '📹', text: `No GC video yet for ${dayList(older)}. Send it and tick it off to keep your streak`, date: older[older.length - 1] })
     }
     const streak = (s.profiles.find((p) => p.id === me)?.videos.streak ?? 0) + 1
     if (E.isInChallenge(today) && !log?.video_posted && STREAK_MILESTONES.includes(streak)) {

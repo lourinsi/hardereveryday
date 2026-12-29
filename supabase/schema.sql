@@ -61,6 +61,10 @@
 -- PHONE NOTIFICATIONS (optional; the setup is in the README): a cron job wakes the send-push Edge Function at 8:00 AM,
 -- 9:00 PM and 11:00 PM in Manila. claim_pushes tells it what to send to which phones, and hands out everything only once:
 -- in the morning a day you missed and Boss Days or Special Events ahead, in the evening what isn't done yet.
+-- EMAIL NOTIFICATIONS (optional; the setup is in the README): everything in the bell also goes to the address someone signs in
+-- with, unless they turn that off (profiles.email_sections). Every 5 minutes a cron job asks he_emails_due whether there can be
+-- anything new, and only then wakes the send-email Edge Function. It gets the data from email_batch, works out everyone's bell
+-- with the app's own code, and claim_emails hands out every item only once.
 --
 -- UPGRADING from the version where skips and workouts were shared by all your groups: re-running
 -- this file moves each person's data into the group they joined first ("Just me" if they have
@@ -348,6 +352,11 @@ create table if not exists public.profiles (
 alter table public.profiles add column if not exists day_plan text not null default 'STRENGTH';
 alter table public.profiles drop constraint if exists profiles_day_plan_check;
 alter table public.profiles add constraint profiles_day_plan_check check (day_plan in ('STRENGTH', 'ALTERNATE'));
+-- Which sections of the bell they also get by email (set_email_sections); all of them until they choose, none = no emails.
+-- Twin of BELL_SECTIONS in src/lib/types.ts.
+alter table public.profiles add column if not exists email_sections text[] not null default array['TODO', 'SOON', 'NEWS'];
+alter table public.profiles drop constraint if exists profiles_email_sections_check;
+alter table public.profiles add constraint profiles_email_sections_check check (email_sections <@ array['TODO', 'SOON', 'NEWS']);
 -- The Sept gift is now idempotent through the ledger (reason SEPT_MIDWAY_GIFT).
 alter table public.profiles drop column if exists sept_gift_claimed;
 
@@ -648,6 +657,22 @@ create table if not exists public.push_log (
   primary key (user_id, key)
 );
 
+-- The same for emails, by the bell's own keys: 'n123' for news, '<group>:finish:2027-02-10', 'boss:2027-02-28:3', …
+create table if not exists public.email_log (
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  key     text not null,
+  sent_at timestamptz not null default now(),
+  primary key (user_id, key)
+);
+
+-- When the send-email function last looked for something to send, and the newest notification it saw then (single row).
+create table if not exists public.email_state (
+  id        boolean primary key default true check (id),
+  looked_at timestamptz,
+  looked_id bigint not null default 0
+);
+insert into public.email_state (id) values (true) on conflict (id) do nothing;
+
 -- single-row app config
 create table if not exists public.app_config (
   id                  boolean primary key default true check (id),
@@ -663,6 +688,8 @@ alter table public.app_config add column if not exists strength_unit_scale int n
 alter table public.app_config add column if not exists switchable_days boolean not null default false;
 -- Set by the send-push function. While it is empty, the app doesn't offer phone notifications.
 alter table public.app_config add column if not exists push_public_key text;
+-- The same for emails: the address they come from, set by the send-email function once it could sign in there.
+alter table public.app_config add column if not exists email_from text;
 -- When the data was last wiped (RESET at the very bottom): apps that are open then forget what they had loaded.
 alter table public.app_config add column if not exists reset_at timestamptz;
 insert into public.app_config (id) values (true) on conflict (id) do nothing;
@@ -1045,9 +1072,11 @@ alter table public.group_players     enable row level security;
 alter table public.notifications     enable row level security;
 alter table public.push_subscriptions enable row level security;
 alter table public.push_log           enable row level security;
+alter table public.email_log          enable row level security;
+alter table public.email_state        enable row level security;
 
--- No policies either: only the functions touch these two.
-revoke all on public.push_subscriptions, public.push_log from anon, authenticated;
+-- No policies either: only the functions touch these.
+revoke all on public.push_subscriptions, public.push_log, public.email_log, public.email_state from anon, authenticated;
 
 -- Table-level revokes also drop any column grants left by earlier versions.
 revoke all on public.profiles, public.monthly_wallets, public.daily_logs, public.rescue_requests,
@@ -3417,6 +3446,92 @@ as $$
   delete from public.push_log l using jsonb_to_recordset(p_retry) as r(user_id uuid, key text) where l.user_id = r.user_id and l.key = r.key;
 $$;
 
+-- ---- Email notifications ----------------------------------------------------
+-- Which sections of the bell you also get by email. None turns them off.
+create or replace function public.set_email_sections(p_sections text[])
+returns void language plpgsql security definer set search_path = ''
+as $$
+declare v_me public.profiles;
+begin
+  v_me := public.he_me();
+  if p_sections is null or not p_sections <@ array['TODO', 'SOON', 'NEWS'] then raise exception 'Pick which notifications you want by email'; end if;
+  update public.profiles set email_sections = p_sections where id = v_me.id;
+end $$;
+
+-- Whether there can be anything new to send. News comes with a new row. Everything else follows from the date or from what
+-- people do, so that is looked at once an hour. Nothing is sent from 4:00 to 8:00 AM: the day that has just closed can wait
+-- until people are up. The very first time is always due.
+create or replace function public.he_emails_due(p_now timestamptz default now())
+returns boolean language sql stable security definer set search_path = ''
+as $$
+  select s.looked_at is null
+      or (extract(hour from p_now at time zone 'Asia/Manila') not between 4 and 7
+          and (date_trunc('hour', s.looked_at) < date_trunc('hour', p_now)
+               or coalesce((select max(n.id) from public.notifications n), 0) > s.looked_id))
+    from public.email_state s
+$$;
+
+-- For the send-email function only: everything the bells of all players are worked out from, shaped like World in
+-- src/lib/types.ts, plus where to send them. Null when nothing is due. Only confirmed addresses.
+create or replace function public.email_batch()
+returns jsonb language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_today date := public.he_today();
+  v_from  date;
+  v_to    date;
+begin
+  if not public.he_emails_due() then return null; end if;
+  perform public.he_catch_up();
+  update public.email_state set looked_at = now(), looked_id = coalesce((select max(n.id) from public.notifications n), 0);
+  -- Whole months: the last two weeks, and the week ahead.
+  v_from := date_trunc('month', least(greatest(v_today - 14, date '2027-01-01'), date '2027-12-31')::timestamp)::date;
+  v_to   := (date_trunc('month', least(greatest(v_today + 7, date '2027-01-01'), date '2027-12-31')::timestamp) + interval '1 month' - interval '1 day')::date;
+  return jsonb_build_object(
+    'email_from', (select c.email_from from public.app_config c),
+    'people', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'email', u.email)), '[]')
+                 from public.profiles p join auth.users u on u.id = p.id
+                where u.email <> '' and u.email_confirmed_at is not null),
+    'months', (select jsonb_agg(to_char(m, 'YYYY-MM')) from generate_series(v_from::timestamp, v_to::timestamp, interval '1 month') m),
+    'groups', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.groups x),
+    'groupMembers', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.group_members x),
+    'players', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.group_players x),
+    'accounts', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.profiles x),
+    'wallets', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.monthly_wallets x),
+    -- Like the app: from any month, rest days that are scheduled and days that still need a video.
+    'logs', (select coalesce(jsonb_agg(to_jsonb(x) - 'comment' - 'grace_note'), '[]') from public.daily_logs x
+              where x.log_date between v_from and v_to
+                 or (x.skip_planned and x.status = 'PENDING')
+                 or (not x.video_posted and x.status in ('CLEARED', 'SPECIAL_CLEARED', 'SKIPPED', 'SAVED'))),
+    'rescues', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.rescue_requests x
+                 where x.request_date >= v_from or x.status = 'OPEN'
+                    or (x.status = 'COMPLETED' and (not x.fb_story_posted or not x.ig_story_posted or (x.mode = 'COOP' and x.skip_recipient_id is null)))),
+    'notifications', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.notifications x where x.created_at > now() - interval '7 days'),
+    'videos', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from public.video_stats(v_today) x));
+end $$;
+
+-- Which of these [{user_id, key}] haven't been sent. They count as sent from here on, so running this again, or twice at once,
+-- sends nothing again. p_from is the address they come from: the app offers emails once it knows that one.
+create or replace function public.claim_emails(p_from text, p_items jsonb)
+returns jsonb language sql volatile security definer set search_path = ''
+as $$
+  update public.app_config set email_from = p_from where id and email_from is distinct from p_from;
+  with claimed as (
+    insert into public.email_log (user_id, key)
+    select distinct x.user_id, x.key from jsonb_to_recordset(p_items) as x(user_id uuid, key text)
+      join public.profiles p on p.id = x.user_id
+    on conflict do nothing returning email_log.user_id, email_log.key
+  )
+  select coalesce(jsonb_agg(to_jsonb(c)), '[]') from claimed c
+$$;
+
+-- These didn't get through, and can be claimed again.
+create or replace function public.release_emails(p_items jsonb)
+returns void language sql security definer set search_path = ''
+as $$
+  delete from public.email_log l using jsonb_to_recordset(p_items) as x(user_id uuid, key text) where l.user_id = x.user_id and l.key = x.key
+$$;
+
 -- Own display info (name / emoji / color). Table checks validate the values.
 create or replace function public.update_profile(p_display_name text, p_avatar_emoji text, p_avatar_color text)
 returns void language plpgsql security definer set search_path = ''
@@ -3549,12 +3664,17 @@ begin
     'public.he_save_pushes(date)',
     'public.he_due_pushes(timestamptz)',
     'public.claim_pushes(text)',
-    'public.settle_pushes(text[], jsonb)'
+    'public.settle_pushes(text[], jsonb)',
+    'public.he_emails_due(timestamptz)',
+    'public.email_batch()',
+    'public.claim_emails(text, jsonb)',
+    'public.release_emails(jsonb)'
   ] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
-  -- The Edge Function's key.
-  grant execute on function public.claim_pushes(text), public.settle_pushes(text[], jsonb) to service_role;
+  -- The Edge Functions' key.
+  grant execute on function public.claim_pushes(text), public.settle_pushes(text[], jsonb),
+                            public.email_batch(), public.claim_emails(text, jsonb), public.release_emails(jsonb) to service_role;
 
   foreach f in array array[
     'public.ensure_wallets_for_month(text)',
@@ -3589,6 +3709,7 @@ begin
     'public.mark_notifications_read(bigint)',
     'public.save_push_subscription(text, text, text)',
     'public.remove_push_subscription(text)',
+    'public.set_email_sections(text[])',
     'public.update_profile(text, text, text)',
     'public.close_overdue_days()',
     'public.reinstate_member(uuid, uuid)',

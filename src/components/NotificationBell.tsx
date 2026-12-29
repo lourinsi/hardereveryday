@@ -1,4 +1,4 @@
-import { Bell } from 'lucide-react'
+import { Bell, Settings2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cx } from '../lib/cx'
 import { isEvening } from '../lib/harderEveryday'
@@ -83,6 +83,12 @@ export function NotificationBell() {
     if (x.date) setSelectedDate(x.date)
     setTab(x.tab)
   }
+  const openSettings = () => {
+    close()
+    setTab('rules')
+    // After the Rules tab has rendered (and in place of setTab's scroll to the top).
+    setTimeout(() => document.getElementById('notification-settings')?.scrollIntoView({ behavior: 'smooth' }), 60)
+  }
 
   return (
     <>
@@ -131,6 +137,11 @@ export function NotificationBell() {
             </div>
           )}
           {pushKey && <PhoneNotifications publicKey={pushKey} />}
+          {(pushKey || world.emails) && (
+            <button type="button" onClick={openSettings} className="mt-2 flex w-full items-center justify-center gap-1.5 py-1.5 text-xs font-extrabold text-sky-ink">
+              <Settings2 className="size-4" /> Notification settings
+            </button>
+          )}
         </Popover>
       )}
     </>

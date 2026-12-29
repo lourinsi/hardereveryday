@@ -22,6 +22,13 @@ export const COMMENT_MAX = 2000
 /** How far back the bell goes. */
 export const NOTIFICATION_ROWS = 50
 
+/**
+ * The parts of the bell. TODO: stays on the badge until it's done. SOON: a reminder, until you've seen it. NEWS: something that
+ * happened. Each can go out by email too: twin of profiles_email_sections_check in supabase/schema.sql.
+ */
+export const BELL_SECTIONS = ['TODO', 'SOON', 'NEWS'] as const
+export type BellSection = (typeof BELL_SECTIONS)[number]
+
 /** Row shapes mirror supabase/schema.sql exactly (snake_case). Reserved skips are stored as "banked". */
 export interface Account {
   id: string
@@ -31,6 +38,8 @@ export interface Account {
   role: 'member' | 'admin'
   /** What their days are until they switch one, in every group. */
   day_plan: DayPlan
+  /** What of their bell they also get by email. All of it until they choose; empty = no emails. */
+  email_sections: readonly BellSection[]
   created_at: string
 }
 
@@ -257,6 +266,8 @@ export interface World {
   videos: PlayerVideos[]
   /** The server's public key for phone notifications; null = it can't send any. */
   pushKey: string | null
+  /** Where emails come from and where mine go; null = the server can't send any. */
+  emails: { from: string; to: string } | null
   /** Months ("2027-06") whose logs and rescues are loaded; null = the whole year. */
   months: readonly string[] | null
 }
@@ -355,6 +366,8 @@ export interface Backend {
   /** Send my phone notifications to this device too, or no longer. */
   savePushSubscription(device: PushSubscriptionJSON): Promise<void>
   removePushSubscription(endpoint: string): Promise<void>
+  /** Which sections of my bell I also get by email. None turns emails off. */
+  setEmailSections(sections: readonly BellSection[]): Promise<void>
   updateProfile(patch: ProfilePatch): Promise<void>
   /** By group vote. Group owner (or an app admin in the group) only. */
   eliminateMember(groupId: string, userId: string): Promise<void>

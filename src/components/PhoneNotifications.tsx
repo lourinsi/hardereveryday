@@ -11,13 +11,19 @@ const HELP: Record<PushState, string> = {
   UNAVAILABLE: 'This browser can’t show them. Open the app in Chrome or Safari instead.',
 }
 
-/** At the bottom of the bell: get the most important ones on this device too. */
+const CHANGED = 'he:push'
+
+/** At the bottom of the bell and in the settings: get the most important ones on this device too. */
 export function PhoneNotifications({ publicKey }: { publicKey: string }) {
   const { backend, notify } = useApp()
   const [state, setState] = useState<PushState | null>(null)
   const [saving, setSaving] = useState(false)
+  // It is in the bell and in the settings, and both can be on screen.
   useEffect(() => {
-    void pushState().then(setState)
+    const read = () => void pushState().then(setState)
+    read()
+    window.addEventListener(CHANGED, read)
+    return () => window.removeEventListener(CHANGED, read)
   }, [])
   if (!state) return null
   // Not through run(): that can wait for other saves first, and browsers only ask for permission right after a tap.
@@ -25,6 +31,7 @@ export function PhoneNotifications({ publicKey }: { publicKey: string }) {
     setSaving(true)
     try {
       setState(on ? await turnOnPush(backend, publicKey) : await turnOffPush(backend))
+      window.dispatchEvent(new Event(CHANGED))
     } catch (err) {
       notify(`That didn't work: ${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {

@@ -16,6 +16,7 @@ import {
   type ActionResult,
   type AppNotification,
   type Backend,
+  type BellSection,
   type DailyLog,
   type Group,
   type GroupMember,
@@ -65,7 +66,7 @@ const WATCHED: Record<string, { rows: (w: World) => readonly object[]; key: read
   group_members: { rows: (w) => w.groupMembers, key: ['group_id', 'user_id'] },
   group_players: { rows: (w) => w.players, key: ['group_id', 'user_id'] },
   notifications: { rows: (w) => w.notifications, key: ['id'] },
-  // Everything was wiped (reset_at), or push got its key: always loads again.
+  // Everything was wiped (reset_at), or push got its key, or emails their sender: always loads again.
   app_config: { rows: () => [], key: ['id'] },
 }
 
@@ -102,6 +103,7 @@ export class SupabaseBackend implements Backend {
   readonly mode = 'supabase' as const
   private client: SupabaseClient
   private userId: string
+  private email: string | undefined
   private cache: Cache | null = null
   /** Every month asked for so far. */
   private wanted = new Set<string>()
@@ -113,9 +115,10 @@ export class SupabaseBackend implements Backend {
   private startedAt = 0
   private world: World | null = null
 
-  constructor(client: SupabaseClient, userId: string) {
+  constructor(client: SupabaseClient, userId: string, email: string | undefined) {
     this.client = client
     this.userId = userId
+    this.email = email
   }
 
   private async rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -195,7 +198,7 @@ export class SupabaseBackend implements Backend {
     const [groupMembers, players, accounts, wallets, rescues, config, bell, videos] = small
     if (bell.error) throw fail('notifications: ', bell.error)
     if (config.error) throw fail('app_config: ', config.error)
-    const settings = config.data as { push_public_key?: string | null; reset_at?: string | null } | null
+    const settings = config.data as { push_public_key?: string | null; email_from?: string | null; reset_at?: string | null } | null
     const cache = await this.refresh([settings?.reset_at, ...groups.map((g) => g.id).sort()].join(), months)
     this.world = {
       meId: this.userId,
@@ -210,6 +213,7 @@ export class SupabaseBackend implements Backend {
       notifications: (bell.data ?? []) as AppNotification[],
       videos,
       pushKey: settings?.push_public_key ?? null,
+      emails: settings?.email_from && this.email ? { from: settings.email_from, to: this.email } : null,
       months: [...cache.months],
     }
     return this.world
@@ -261,7 +265,7 @@ export class SupabaseBackend implements Backend {
       this.fetchAll<RescueRequest>('rescue_requests', ['created_at', 'id']),
       this.fetchAll<SkipTransaction>('skip_transactions', ['id'], (q) => q.eq('user_id', this.userId)),
     ])
-    return { ...world, logs, rescues, transactions, months: null }
+    return { ...world, logs, rescues, transactions, emails: null, months: null }
   }
 
   subscribe(onChange: () => void, onLive: (live: boolean) => void) {
@@ -418,6 +422,10 @@ export class SupabaseBackend implements Backend {
 
   async removePushSubscription(endpoint: string) {
     await this.rpc('remove_push_subscription', { p_endpoint: endpoint })
+  }
+
+  async setEmailSections(sections: readonly BellSection[]) {
+    await this.rpc('set_email_sections', { p_sections: sections })
   }
 
   async updateProfile(patch: ProfilePatch) {
