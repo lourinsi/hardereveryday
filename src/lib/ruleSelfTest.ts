@@ -231,11 +231,11 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('km rounding matches SQL round(km*10)', E.kmToTenths(3.1), 31)
 
   // --- Skip economy ------------------------------------------------------------
-  eq('Boss Days cost 2 skips', E.BOSS_SKIP_COST, 2)
-  eq('every Boss Day costs 2', E.challengeDates().filter((d) => E.isBossDay(d) && E.skipCostOf(d) !== 2).length, 0)
+  eq('Boss Days cost 3 skips', E.BOSS_SKIP_COST, 3)
+  eq('every Boss Day costs 3', E.challengeDates().filter((d) => E.isBossDay(d) && E.skipCostOf(d) !== 3).length, 0)
   eq('every other day costs 1', E.challengeDates().filter((d) => !E.isBossDay(d) && E.skipCostOf(d) !== 1).length, 0)
   const spend = E.planSkipSpend(E.BOSS_SKIP_COST, { expiringLeft: 1, banked: 3 })
-  eq('boss skip burns expiring first', `${spend.fromExpiring}+${spend.fromBanked}`, '1+1')
+  eq('boss skip burns expiring first', `${spend.fromExpiring}+${spend.fromBanked}`, '1+2')
   const forecast = (dates: E.ISODate[], reserved: number, jan = 4) =>
     E.forecastSkips(
       dates,
@@ -246,12 +246,12 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
       .join(' ')
   eq('scheduled skips burn expiring, then reserved', forecast(['2027-01-05', '2027-01-04', '2027-01-06', '2027-01-07', '2027-01-08'], 1), '1+0 1+0 1+0 1+0 0+1')
   eq('scheduled skips use their own month', forecast(['2027-01-05', '2027-02-05'], 0, 1), '1+0 1+0')
-  eq('a scheduled Boss Day mixes both', forecast(['2027-01-31'], 1, 1), '1+1')
-  eq('an unaffordable scheduled day spends nothing', forecast(['2027-01-29', '2027-01-30', '2027-01-31'], 0, 3), '1+0 1+0 short 1')
+  eq('a scheduled Boss Day mixes both', forecast(['2027-01-31'], 2, 1), '1+2')
+  eq('an unaffordable scheduled day spends nothing', forecast(['2027-01-29', '2027-01-30', '2027-01-31'], 0, 3), '1+0 1+0 short 2')
   eq('reserved skips still to come pay for later months', forecast(['2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05'], 0), '1+0 1+0 1+0 1+0 0+1')
-  ok('boss day with 1 skip total is not affordable', !E.canAffordSkip('2027-01-31', { expiringLeft: 1, banked: 0 }))
+  ok('boss day with 2 skips total is not affordable', !E.canAffordSkip('2027-01-31', { expiringLeft: 1, banked: 1 }))
   ok('the day before costs 1', E.canAffordSkip('2027-01-30', { expiringLeft: 1, banked: 0 }))
-  ok('boss day with 1 expiring + 1 reserved is affordable', E.canAffordSkip('2027-01-31', { expiringLeft: 1, banked: 1 }))
+  ok('boss day with 1 expiring + 2 reserved is affordable', E.canAffordSkip('2027-01-31', { expiringLeft: 1, banked: 2 }))
   ok('normal day with 1 skip is affordable', E.canAffordSkip('2027-01-29', { expiringLeft: 0, banked: 1 }))
   const handedOut = (...months: string[]) => months.map((m) => ({ year_month: `2027-${m}`, banked_granted: true }))
   const onDays = ['2027-01-31', '2027-02-01', '2027-02-28', '2027-03-01'].map((d) => E.bankedOn(d, 3, handedOut('01', '02', '03')))
@@ -390,9 +390,9 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('same-month expiring before reserved', pay(['2027-04-11'], '2027-04-15', 1, 1, ['2027-04-20', '2027-05-02']), '04-11:E<04-20')
   eq('April skips never pay for March', pay(['2027-03-29'], '2027-04-02', 4, 0, ['2027-04-20']), 'out')
   eq('reserved ones do', pay(['2027-03-29'], '2027-04-02', 1, 1, ['2027-04-20', '2027-04-25']), '03-29:B<04-25')
-  eq('a Boss Day takes 1 expiring + 1 reserved', pay(['2027-04-30'], '2027-05-04', 1, 1), '04-30:E 04-30:B')
-  eq('a partial skip is combined with a pulled one', pay(['2027-04-30'], '2027-05-04', 0, 2, ['2027-05-20']), '04-30:B 04-30:B<05-20')
-  eq('a pulled Boss Day pays twice', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 2, 0, ['2027-04-30']), '04-11:E<04-30 04-12:E<04-30')
+  eq('a Boss Day takes 1 expiring + 2 reserved', pay(['2027-04-30'], '2027-05-04', 1, 2), '04-30:E 04-30:B 04-30:B')
+  eq('a partial skip is combined with a pulled one', pay(['2027-04-30'], '2027-05-04', 0, 3, ['2027-05-20']), '04-30:B 04-30:B 04-30:B<05-20')
+  eq('a pulled Boss Day pays twice', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 3, 0, ['2027-04-30']), '04-11:E<04-30 04-12:E<04-30')
   eq('enough for one of two: none is touched', pay(['2027-04-11', '2027-04-12'], '2027-04-15', 1, 0, ['2027-04-20']), 'out')
   eq('a rest day on the cutoff day goes after later ones', pay(['2027-04-11'], '2027-04-15', 2, 0, ['2027-04-15', '2027-04-20']), '04-11:E<04-20')
   eq('but it goes', pay(['2027-04-11'], '2027-04-15', 1, 0, ['2027-04-15']), '04-11:E<04-15')
@@ -417,8 +417,8 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('by hand: until that rest day is cancelled', byHand('2027-04-11', 1, 0, ['2027-04-20'], ['2027-04-20']), '1+0')
   eq('by hand: free ones go first, so nothing has to be cancelled', byHand('2027-04-11', 1, 1, ['2027-04-20']), '0+1')
   eq("by hand: April's expiring skips never pay for March", byHand('2027-03-29', 1, 0, ['2027-04-20'], ['2027-04-20']), 'short 1')
-  eq('by hand: a Boss Day needs both kinds here', byHand('2027-04-30', 1, 1, ['2027-05-20']), 'short 1')
-  eq('by hand: and gets them', byHand('2027-04-30', 1, 1, ['2027-05-20'], ['2027-05-20']), '1+1')
+  eq('by hand: a Boss Day needs both kinds here', byHand('2027-04-30', 1, 2, ['2027-05-20']), 'short 1')
+  eq('by hand: and gets them', byHand('2027-04-30', 1, 2, ['2027-05-20'], ['2027-05-20']), '1+2')
   eq('by hand: a rest day that waits for next month has nothing to give yet', byHand('2027-04-11', 0, 0, ['2027-05-20'], ['2027-05-20']), 'short 1')
 
   // --- Verified videos ------------------------------------------------------------

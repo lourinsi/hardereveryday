@@ -49,7 +49,7 @@ export const BANKED_SKIPS_PER_MONTH = 1
 export const SPECIAL_EVENT_DAYS = [100, 200, 300] as const
 export const SPECIAL_EVENT_BONUS = 3
 /** Resting on a Month-End Boss Day (the last day of each month) costs this many skips. Twin of he_skip_cost. */
-export const BOSS_SKIP_COST = 2
+export const BOSS_SKIP_COST = 3
 export const RESCUE_BONUS = 1
 /** A missed day can be saved by friends this many times a month, over all of someone's groups. Twin of he_max_rescues. */
 export const MAX_RESCUES_PER_MONTH = 2
