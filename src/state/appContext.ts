@@ -32,6 +32,9 @@ export interface AppState {
   setActiveGroup: (id: string) => void
   groupSheet: GroupSheetView | null
   openGroupSheet: (view: GroupSheetView | null) => void
+  /** The guided tour was asked for again (it opens by itself the first time). */
+  tourAgain: boolean
+  setTourAgain: (on: boolean) => void
   /** Me, with my status and skips in the group on screen. */
   me: Profile
   /** The challenge day that closes next: it changes at 4:00 AM in Manila, not at midnight (isLive). In the demo, the day it was moved to (Preview Date). */
@@ -41,7 +44,8 @@ export interface AppState {
   /** The time, moving every second. The demo has its own clock. */
   nowMs: number
   tab: TabId
-  setTab: (t: TabId) => void
+  /** `replace`: in place of the page on screen, so Back doesn't return to it. */
+  setTab: (t: TabId, mode?: 'push' | 'replace') => void
   /** Calendar grid: the month on screen (0–11) and whose calendar it is. Mirrored in the URL hash. */
   calendarMonth: number
   calendarPersonId: string
@@ -140,7 +144,7 @@ export function storeSeenReminders(userId: string, keys: readonly string[]) {
 
 const welcomeKey = (userId: string) => `he.welcomed.${userId}`
 
-/** The welcome shows once for each account on each device. */
+/** The word about emails shows once for each account on each device. */
 export function readWelcomed(userId: string): boolean {
   try {
     return localStorage.getItem(welcomeKey(userId)) !== null
@@ -153,6 +157,28 @@ export function readWelcomed(userId: string): boolean {
 export function storeWelcomed(userId: string) {
   try {
     localStorage.setItem(welcomeKey(userId), '1')
+  } catch {
+    /* ignore */
+  }
+}
+
+const tourKey = (userId: string) => `he.toured.${userId}`
+/** The demo keeps nothing on the device: there it lasts as long as the tab. */
+const tourStorage = (demo: boolean) => (demo ? sessionStorage : localStorage)
+
+/** The guided tour opens by itself once for each account on each device. */
+export function readToured(userId: string, demo: boolean): boolean {
+  try {
+    return tourStorage(demo).getItem(tourKey(userId)) !== null
+  } catch {
+    // Without storage it would come back on every visit.
+    return true
+  }
+}
+
+export function storeToured(userId: string, demo: boolean) {
+  try {
+    tourStorage(demo).setItem(tourKey(userId), '1')
   } catch {
     /* ignore */
   }

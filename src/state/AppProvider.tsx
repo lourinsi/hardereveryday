@@ -101,6 +101,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   // The group on screen. A Calendar link names its own; otherwise it's the last one used on this device.
   const [groupPref, setGroupPref] = useState(() => parseRoute(window.location.hash).group ?? (demo ? null : readStoredGroup()))
   const [groupSheet, openGroupSheet] = useState<GroupSheetView | null>(null)
+  const [tourAgain, setTourAgain] = useState(false)
   const groups = useMemo(() => (world ? myGroups(world) : []), [world])
   const activeGroup = groups.find((g) => g.id === groupPref) ?? groups[0] ?? null
   const activeGroupId = activeGroup?.id ?? null
@@ -489,12 +490,12 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   }, [go])
 
   const setTab = useCallback(
-    (t: TabId) => {
+    (t: TabId, mode: 'push' | 'replace' = 'push') => {
       const cur = parseRoute(window.location.hash)
       // The Calendar tab stays lit inside a Date View; tapping it again goes back to the grid.
       if (t === 'calendar' && cur.tab === 'calendar' && cur.date) return closeDateView()
-      if (t !== cur.tab) go({ tab: t, date: null, friend: null, month: null, group: activeGroupId }, 'push')
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      if (t !== cur.tab) go({ tab: t, date: null, friend: null, month: null, group: activeGroupId }, mode)
+      window.scrollTo({ top: 0, behavior: mode === 'push' ? 'smooth' : 'instant' })
     },
     [go, closeDateView, activeGroupId],
   )
@@ -530,6 +531,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             setActiveGroup,
             groupSheet,
             openGroupSheet,
+            tourAgain,
+            setTourAgain,
             me,
             today,
             selectedDate,
@@ -575,6 +578,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       otherGroups,
       setActiveGroup,
       groupSheet,
+      tourAgain,
       me,
       today,
       selectedDate,

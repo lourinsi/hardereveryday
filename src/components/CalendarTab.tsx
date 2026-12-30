@@ -39,7 +39,7 @@ export function CalendarTab() {
         </div>
       )}
 
-      <section className="card p-3 sm:p-4">
+      <section data-tour="calendar" className="card p-3 sm:p-4">
         <MonthCalendar personId={personId} month={month} onMonth={(m) => setCalendarView({ month: m })} onOpenDay={openDateView} />
       </section>
 

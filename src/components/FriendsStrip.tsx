@@ -17,7 +17,7 @@ export function FriendsStrip({ date, includeMe = false, title = 'Friends progres
   const people = snapshot.profiles.filter((p) => includeMe || p.id !== snapshot.meId)
   if (!activeGroup) return <NoGroupCard />
   return (
-    <section>
+    <section data-tour="friends">
       <SectionTitle icon="🤝" className="mb-5">
         {title} ({done} of {total} done)
       </SectionTitle>

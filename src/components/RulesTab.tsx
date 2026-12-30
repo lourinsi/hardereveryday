@@ -6,7 +6,7 @@ import { useApp } from '../state/appContext'
 import { ExerciseIcon } from './ExerciseIcon'
 import { GroupSwitcher } from './GroupSwitcher'
 import { SettingsPanel } from './SettingsPanel'
-import { SectionTitle } from './ui'
+import { ChunkyButton, SectionTitle } from './ui'
 
 function RuleCard({ emoji, title, tone, children, className }: { emoji: string; title: string; tone: string; children: ReactNode; className?: string }) {
   return (
@@ -80,7 +80,7 @@ function SpecialEventDays() {
 }
 
 export function RulesTab() {
-  const { snapshot, activeGroup, groups, today } = useApp()
+  const { snapshot, activeGroup, groups, today, setTourAgain } = useApp()
   const daily = E.yearTotals('STRENGTH')
   const alternating = E.yearTotals('ALTERNATE')
   // A later month's skips aren't mine yet, even if testing has already handed them out.
@@ -92,7 +92,18 @@ export function RulesTab() {
   const finalBoss = E.dayNumber(E.CHALLENGE_END)
   return (
     <div className="space-y-6">
-      <SectionTitle icon="📜">The rules</SectionTitle>
+      <SectionTitle
+        icon="📜"
+        right={
+          <span data-tour="replay" className="shrink-0">
+            <ChunkyButton tone="white" size="sm" onClick={() => setTourAgain(true)}>
+              👋 Take the tour
+            </ChunkyButton>
+          </span>
+        }
+      >
+        The rules
+      </SectionTitle>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <RuleCard emoji="🔀" title="Strength, cardio or both: you pick" tone="bg-sun/50" className="sm:col-span-2">

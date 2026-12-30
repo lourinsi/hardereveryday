@@ -16,7 +16,7 @@ function Tip({ icon, title, children }: { icon: string; title: string; children:
   )
 }
 
-/** The first time someone is signed in here: the app emails them, and those emails shouldn't end up in Spam. */
+/** The first time someone is signed in here, after the tour: the app emails them, and those emails shouldn't end up in Spam. */
 export function WelcomeSheet() {
   const { world, me, demo } = useApp()
   const [seen, setSeen] = useState(() => readWelcomed(me.id))
@@ -28,7 +28,7 @@ export function WelcomeSheet() {
     setSeen(true)
   }
   return (
-    <Sheet open onClose={done} title="👋 Welcome to Harder Everyday!">
+    <Sheet open onClose={done} title="📬 One more thing: your email">
       <div className="space-y-4">
         <p className="text-sm font-semibold text-ink-soft">What’s new in your 🔔 also comes to your email, so you don’t miss a thing.</p>
         <ul className="space-y-2.5">

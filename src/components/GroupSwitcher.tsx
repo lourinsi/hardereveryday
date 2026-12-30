@@ -112,7 +112,7 @@ export function GroupSwitcher() {
 export function NoGroupCard() {
   const { openGroupSheet } = useApp()
   return (
-    <section className="rounded-[1.75rem] border-[3px] border-white bg-gradient-to-br from-violet-100 via-rose-50 to-cream-deep p-5 text-center shadow-[0_5px_0_0_#ddd6fe]">
+    <section data-tour="friends" className="rounded-[1.75rem] border-[3px] border-white bg-gradient-to-br from-violet-100 via-rose-50 to-cream-deep p-5 text-center shadow-[0_5px_0_0_#ddd6fe]">
       <Mascot mood="party" className="mx-auto size-24 animate-bob" />
       <h2 className="mt-1 font-display text-2xl font-bold">Better with friends!</h2>
       <p className="mx-auto mt-1 max-w-sm text-sm font-bold text-ink-soft">
