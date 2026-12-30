@@ -3483,7 +3483,7 @@ declare
 begin
   if not public.he_emails_due() then return null; end if;
   perform public.he_catch_up();
-  update public.email_state set looked_at = now(), looked_id = coalesce((select max(n.id) from public.notifications n), 0);
+  update public.email_state set looked_at = now(), looked_id = coalesce((select max(n.id) from public.notifications n), 0) where id;
   -- Whole months: the last two weeks, and the week ahead.
   v_from := date_trunc('month', least(greatest(v_today - 14, date '2027-01-01'), date '2027-12-31')::timestamp)::date;
   v_to   := (date_trunc('month', least(greatest(v_today + 7, date '2027-01-01'), date '2027-12-31')::timestamp) + interval '1 month' - interval '1 day')::date;

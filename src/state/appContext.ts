@@ -133,3 +133,23 @@ export function storeSeenReminders(userId: string, keys: readonly string[]) {
     /* ignore */
   }
 }
+
+const welcomeKey = (userId: string) => `he.welcomed.${userId}`
+
+/** The welcome shows once for each account on each device. */
+export function readWelcomed(userId: string): boolean {
+  try {
+    return localStorage.getItem(welcomeKey(userId)) !== null
+  } catch {
+    // Without storage it would come back on every visit.
+    return true
+  }
+}
+
+export function storeWelcomed(userId: string) {
+  try {
+    localStorage.setItem(welcomeKey(userId), '1')
+  } catch {
+    /* ignore */
+  }
+}
