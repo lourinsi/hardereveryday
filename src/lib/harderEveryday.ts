@@ -683,6 +683,9 @@ export const summarizeWorkout = (type: DayType, v: WorkoutValues): string =>
     .map((d) => amountOf(d, v[d.key]))
     .join(' + ')
 
+/** One exercise with nothing else around to say what the km are: "1.0 km run/walk". The rest reads as in a summary. */
+export const exerciseText = (def: ExerciseDef, n: number): string => amountOf(def, n) + (def.key === 'distanceTenths' ? ' run/walk' : '')
+
 /** "31 PUSH-UPS!" / "3.1 KM!" */
 export function missionHeadline(mission: Mission, multiplier = 1): string {
   const t = mission.target * multiplier
@@ -699,7 +702,7 @@ export function targetText(family: DayType, target: number): string {
  * (a Special Event: ["100 push-ups"]).
  */
 export const missionEquivalents = (mission: Mission, multiplier = 1): string[] =>
-  mission.exercises.map((d) => amountOf(d, singleExerciseTarget(mission, d.key, multiplier)) + (d.key === 'distanceTenths' ? ' run/walk' : ''))
+  mission.exercises.map((d) => exerciseText(d, singleExerciseTarget(mission, d.key, multiplier)))
 
 /** What else counts for a Regular day, after its headline: "8 pull-ups · 93 squats · 3.1 km run/walk · …, or any mix". */
 export const alternativesText = (mission: Mission): string => `${missionEquivalents(mission).slice(1).join(' · ')}, or any mix`

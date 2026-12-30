@@ -157,6 +157,38 @@ export function Toggle({
   )
 }
 
+/**
+ * A bubble with `text` while the mouse is over `children`: what an emoji means, say. Portalled to <body>, so a sheet
+ * can't cut it off. A finger can't hover: what a phone needs to know has to be written on the page too.
+ */
+export function Hint({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
+  const [over, setOver] = useState<HTMLElement | null>(null)
+  const hide = () => setOver(null)
+  /** Centered above, or below near the top of the screen. Inside a button it clears the whole button, to hide none of it. */
+  const place = (bubble: HTMLElement | null) => {
+    if (!over || !bubble) return
+    const { left, width } = over.getBoundingClientRect()
+    const { top, bottom } = (over.closest('button') ?? over).getBoundingClientRect()
+    const { offsetWidth: w, offsetHeight: h } = bubble
+    const gap = 6
+    const above = top - gap - h
+    bubble.style.top = `${window.scrollY + (above > 0 ? above : bottom + gap)}px`
+    bubble.style.left = `${Math.max(gap, Math.min(left + (width - w) / 2, document.documentElement.clientWidth - w - gap))}px`
+  }
+  return (
+    <span className={className} onPointerEnter={(e) => e.pointerType !== 'touch' && setOver(e.currentTarget)} onPointerLeave={hide} onPointerDown={hide}>
+      {children}
+      {over &&
+        createPortal(
+          <span ref={place} role="tooltip" className="pointer-events-none absolute z-[60] w-max max-w-60 animate-hint rounded-xl bg-ink px-2.5 py-1.5 text-xs font-bold text-white shadow-lg">
+            {text}
+          </span>,
+          document.body,
+        )}
+    </span>
+  )
+}
+
 export function Checkbox({ checked, onChange, label, disabled }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button

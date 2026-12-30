@@ -1,12 +1,16 @@
 import { ChevronLeft, ChevronRight, Lock, VideoOff } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
+import { capital } from '../lib/notifications'
 import { findLogIn, firstDayOf, isInvolved, lacksVideo, missionIn, reservedBreakdown, scheduledSkips, summaryOfLog, unitsOfLog, valuesOfLog } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { dayMeta } from './badgeMeta'
 import { DayLoading } from './DayLoading'
+import { ExerciseEmoji } from './ExerciseEmoji'
 import { MonthSkipsStrip, PerfectMonthNote, ScheduledSkipsButton } from './SkipBadges'
+import { Hint } from './ui'
 
 const STATUS_STYLE: Partial<Record<E.LogStatus, string>> = {
   CLEARED: 'bg-mint-pop text-white border-mint-deep/30',
@@ -16,10 +20,16 @@ const STATUS_STYLE: Partial<Record<E.LogStatus, string>> = {
   MISSED: 'bg-sos text-white border-sos-ink/30',
 }
 
-const isPlannedSkip = (log?: DailyLog) => log?.status === 'PENDING' && log.skip_planned
+/** The month's totals, under its days. */
+const TOTALS: readonly { status: E.LogStatus; icon: string; words: string }[] = [
+  { status: 'CLEARED', icon: '✅', words: 'Cleared' },
+  { status: 'SPECIAL_CLEARED', icon: '🌟', words: 'Special Event cleared' },
+  { status: 'SKIPPED', icon: '😴', words: 'Skipped' },
+  { status: 'SAVED', icon: '🤝', words: 'Helped by a friend' },
+  { status: 'MISSED', icon: '❌', words: 'Missed' },
+]
 
-/** Names that fit a phone's cell. Wider screens have room for the full ones. */
-const SHORT_NAME: Partial<Record<E.ExerciseKey, string>> = { pushups: 'push', pullups: 'pull', squats: 'squat', jumps: 'jump' }
+const isPlannedSkip = (log?: DailyLog) => log?.status === 'PENDING' && log.skip_planned
 
 /** The exercises saved for a day, planned or done, its own kind first. */
 function savedExercises(mission: E.Mission, log?: DailyLog) {
@@ -27,55 +37,67 @@ function savedExercises(mission: E.Mission, log?: DailyLog) {
   return mission.exercises.filter((d) => values[d.key] > 0).map((def) => ({ def, n: values[def.key] }))
 }
 
-/** What a day still open needs on top of what is saved: "5" push-ups' worth, "0.5km". */
-function stillToAdd(mission: E.Mission, log?: DailyLog): string | null {
-  if (log?.status !== 'PENDING') return null
-  const units = E.finishNeed(mission, log.rescue_carry_units) - unitsOfLog(log)
-  if (units <= 0) return null
-  return mission.family === 'STRENGTH' ? E.formatPoints(units) : `${E.formatKmUnits(units)}km`
+/** The units a day still open needs on top of what is saved. */
+const unitsToAdd = (mission: E.Mission, log?: DailyLog) =>
+  log?.status === 'PENDING' ? Math.max(0, E.finishNeed(mission, log.rescue_carry_units) - unitsOfLog(log)) : 0
+
+/**
+ * Under the date: a big emoji with its number, or a small one for each exercise of a mix. It's the workout saved for the
+ * day, or else its target, or what happened instead. Hovering says it in words.
+ */
+function CellBody({ mission, log, live }: { mission: E.Mission; log?: DailyLog; live: boolean }) {
+  const meta = dayMeta(log, live)
+  if (meta?.caption) return <BigEmoji icon={meta.icon} text={meta.caption} hint={capital(meta.words)} />
+  const saved = savedExercises(mission, log)
+  const more = saved.length > 0 ? unitsToAdd(mission, log) : 0
+  if (saved.length > 1 || more > 0) {
+    return (
+      <span className="flex flex-col gap-px text-[9px] leading-none @2xs:text-[10px] @lg:text-xs">
+        {saved.map(({ def, n }) => (
+          <Hint key={def.key} text={E.exerciseText(def, n)} className="flex items-center gap-px @lg:gap-0.5">
+            <ExerciseEmoji kind={def.key} className="w-[1.3em] text-center text-[9px] @2xs:text-[11px] @lg:w-[1.4em] @lg:text-sm" />
+            {E.formatExerciseValue(def.key, n)}
+          </Hint>
+        ))}
+        {more > 0 && (
+          <Hint text={`${E.formatUnits(mission.family, more)} left to add`} className="text-center text-[8px] opacity-70 @2xs:text-[9px] @lg:text-[10px]">
+            +{mission.family === 'STRENGTH' ? E.formatPoints(more) : `${E.formatKmUnits(more)}km`} left
+          </Hint>
+        )}
+      </span>
+    )
+  }
+  const { def, n } = saved[0] ?? { def: mission.exercises[0], n: mission.target }
+  return <BigEmoji icon={<ExerciseEmoji kind={def.key} />} text={E.formatExerciseValue(def.key, n)} hint={E.exerciseText(def, n)} />
 }
 
-function cellIcon(info: E.DayInfo, mission: E.Mission, log?: DailyLog) {
-  const meta = dayMeta(log)
-  if (meta?.caption) return meta.icon
-  if (log?.status === 'SPECIAL_CLEARED' || info.isSpecialEvent) return '🌟'
-  if (info.isSeptGiftDay) return '🎁'
-  const saved = savedExercises(mission, log).map((x) => x.def.family)
-  const families = saved.length > 0 ? [...new Set(saved)] : [mission.family]
-  return families.map((f) => (f === 'STRENGTH' ? '💪' : '🏃')).join('')
-}
-
-/** "10 squats", "1.5km", "1min plank", each on its own line. Push-ups on their own are just the number, like a day's target. */
-function ExerciseLine({ def, n, alone }: { def: E.ExerciseDef; n: number; alone: boolean }) {
-  if (def.key === 'distanceTenths') return <span>{n / 10}km</span>
-  if (def.key === 'plankSeconds') return <span>{n % 60 === 0 ? `${n / 60}min` : E.formatPlank(n)} plank</span>
-  if (def.key === 'pushups' && alone) return <span>{E.formatCount(n)}</span>
+function BigEmoji({ icon, text, hint }: { icon: ReactNode; text: string; hint: string }) {
   return (
-    <span>
-      {E.formatCount(n)} <span className="sm:hidden">{SHORT_NAME[def.key]}</span>
-      <span className="whitespace-nowrap max-sm:hidden">{n === 1 ? def.singular : def.plural}</span>
+    <Hint text={hint} className="flex flex-col items-center gap-0.5 text-[10px] leading-none @2xs:text-[11px] @lg:gap-1 @lg:text-[13px]">
+      <span className="text-base leading-[1.15] @2xs:text-lg @lg:text-2xl">{icon}</span>
+      {text}
+    </Hint>
+  )
+}
+
+/** A small icon in a corner of the day, and what it says. */
+interface Mark {
+  icon: ReactNode
+  words: string
+}
+
+/** Marks go down the side, clear of the numbers at the bottom. */
+function Corner({ marks, className }: { marks: readonly Mark[]; className: string }) {
+  return (
+    <span className={cx('absolute top-0.5 flex flex-col items-center gap-0.5 text-[8px] leading-none @lg:top-1 @lg:text-[11px]', className)} aria-hidden="true">
+      {marks.map((m) => (
+        <Hint key={m.words} text={capital(m.words)}>
+          {m.icon}
+        </Hint>
+      ))}
     </span>
   )
 }
-
-/** Under the icon: what happened instead of a workout, the workout saved for the day, or else its target ("10" push-ups, "1km"). */
-function CellLabel({ mission, log }: { mission: E.Mission; log?: DailyLog }) {
-  const caption = dayMeta(log)?.caption
-  if (caption) return caption
-  const saved = savedExercises(mission, log)
-  if (saved.length === 0) return mission.family === 'STRENGTH' ? `${mission.target}` : `${mission.target / 10}km`
-  const more = stillToAdd(mission, log)
-  return (
-    <>
-      {saved.map(({ def, n }) => (
-        <ExerciseLine key={def.key} def={def} n={n} alone={saved.length === 1} />
-      ))}
-      {more && <span className="opacity-60">+{more} left</span>}
-    </>
-  )
-}
-
-const CORNER = 'absolute top-0.5 flex flex-col items-center gap-0.5 text-[8px] leading-none sm:text-[10px]'
 
 /** One tap opens the day. Today (or the Preview Date) keeps a coral border and dot. */
 function DayCell({
@@ -119,21 +141,25 @@ function DayCell({
   const noVideo = hasChat && !!log && lacksVideo(log)
   /** The skip that was scheduled here had to pay for a missed day. */
   const pulled = log?.status === 'PENDING' && !log.skip_planned && log.pulled_for
+  const left: Mark[] = []
+  if (log?.comment) left.push({ icon: '💬', words: 'has a comment' })
+  if (pulled) left.push({ icon: '🪝', words: `its skip paid for ${E.formatShortDate(pulled)}` })
+  if (noVideo) left.push({ icon: <VideoOff className="size-2 opacity-80 @lg:size-3" strokeWidth={2.75} />, words: 'no video yet' })
+  const right: Mark[] = []
+  if (info.isBoss) right.push({ icon: <Lock className="size-2 text-amber-ink @lg:size-3.5" strokeWidth={2.5} />, words: 'Boss Day' })
+  if (info.isSpecialEvent) right.push({ icon: '🌟', words: 'Special Event' })
+  if (info.isSeptGiftDay) right.push({ icon: '🎁', words: 'Sept 1 gift' })
+  if (helpPlanned) right.push({ icon: '🤝', words: 'help planned' })
   const summary = summaryOfLog(log)
-  const more = summary && stillToAdd(mission, log)
+  const more = summary ? unitsToAdd(mission, log) : 0
   const words = [
     `${E.formatWeekdayDate(date)}, Day ${info.dayOfYear}`,
     isToday && 'today',
     isSelected && 'on screen',
-    info.isBoss && 'boss day',
-    info.isSpecialEvent && 'special event',
     before ? 'before joining' : !planned && ((!dayMeta(log)?.caption && summary) || E.targetText(mission.family, mission.target)),
-    !before && !planned && more && `${more} left to add`,
+    !before && !planned && more > 0 && `${E.formatUnits(mission.family, more)} left to add`,
     !before && log && (dayMeta(log, isLive)?.words ?? 'pending'),
-    pulled && `its skip paid for ${E.formatShortDate(pulled)}`,
-    noVideo && 'no video yet',
-    helpPlanned && 'help planned',
-    log?.comment && 'has a comment',
+    ...[...right, ...left].map((m) => m.words),
   ]
   return (
     <button
@@ -144,38 +170,54 @@ function DayCell({
       aria-label={words.filter(Boolean).join(', ')}
       className={cx(
         // touch-manipulation: no tap delay or double-tap zoom on the grid; select-none: no highlighted numbers.
-        'relative flex aspect-[4/5] w-full touch-manipulation self-stretch flex-col items-center justify-center gap-0.5 rounded-xl border-2 py-0.5 text-center transition-transform select-none enabled:hover:-translate-y-0.5 disabled:opacity-40 sm:aspect-square sm:rounded-2xl',
+        'relative flex aspect-[4/5] w-full touch-manipulation self-stretch flex-col items-center gap-0.5 rounded-xl border-2 py-0.5 text-center transition-transform select-none enabled:hover:-translate-y-0.5 disabled:opacity-40 sm:aspect-square sm:rounded-2xl @lg:pt-1',
         status ??
-          (info.isSpecialEvent
-            ? 'border-violet-300 bg-violet-100'
-            : info.isSeptGiftDay
-              ? 'border-mint-pop/40 bg-mint-wash'
-              : 'border-line bg-white'),
+          (pulled
+            ? 'border-dashed border-amber-pop bg-amber-wash text-ink-soft'
+            : info.isBoss
+              ? 'border-amber-pop bg-sun/65 text-amber-ink'
+              : info.isSpecialEvent
+                ? 'border-violet-300 bg-violet-100 text-ink-soft'
+                : info.isSeptGiftDay
+                  ? 'border-mint-pop/40 bg-mint-wash text-ink-soft'
+                  : 'border-line bg-white text-ink-soft'),
         before && 'border-dashed bg-transparent! opacity-45',
-        pulled && 'border-dashed border-amber-pop bg-amber-wash',
-        info.isBoss && 'ring-2 ring-amber-pop ring-offset-1 ring-offset-cream',
+        info.isBoss && status && 'ring-2 ring-amber-pop ring-offset-1 ring-offset-cream',
         isSelected && 'outline-3 outline-offset-1 outline-sky-pop',
         isToday && 'border-coral! after:absolute after:-bottom-1 after:h-1.5 after:w-1.5 after:rounded-full after:bg-coral',
       )}
     >
-      <span className="font-display text-sm leading-none font-semibold sm:text-lg">{info.dayOfMonth}</span>
-      <span className="text-[10px] leading-none sm:text-xs" aria-hidden="true">
-        {before ? '·' : cellIcon(info, mission, log)}
+      <span className={cx('font-display text-xs leading-none font-semibold @2xs:text-sm @lg:text-lg', !status && 'text-ink')}>{info.dayOfMonth}</span>
+      <span className="flex flex-1 items-center font-bold tracking-tight" aria-hidden="true">
+        {before ? '–' : <CellBody mission={mission} log={log} live={isLive} />}
       </span>
-      <span className="flex flex-col items-center gap-px text-[8px] leading-none font-extrabold tracking-tight min-[350px]:text-[9px] sm:text-xs" aria-hidden="true">
-        {before ? '–' : <CellLabel mission={mission} log={log} />}
-      </span>
-      {/* Down the sides, clear of the words at the bottom. */}
-      <span className={cx(CORNER, 'left-0.5')} aria-hidden="true">
-        {log?.comment && <span>💬</span>}
-        {pulled && <span>🪝</span>}
-        {noVideo && <VideoOff className="size-2.5 opacity-80 sm:size-3" strokeWidth={2.75} />}
-      </span>
-      <span className={cx(CORNER, 'right-0.5')} aria-hidden="true">
-        {info.isBoss && <Lock className="size-2.5 text-amber-ink sm:size-3" />}
-        {helpPlanned && <span>🤝</span>}
-      </span>
+      <Corner marks={left} className="left-0 @2xs:left-px @lg:left-1" />
+      <Corner marks={right} className="right-0 @2xs:right-px @lg:right-1" />
     </button>
+  )
+}
+
+/** "1 💪" in a line of text. */
+function Amount({ kind, n }: { kind: E.ExerciseKey; n: number }) {
+  return (
+    <Hint text={E.exerciseText(E.exerciseDef(kind), n)} className="whitespace-nowrap">
+      {E.formatExerciseValue(kind, n)} <ExerciseEmoji kind={kind} />
+    </Hint>
+  )
+}
+
+/** The exercises' emojis by name: a phone has nothing to hover with. */
+function EmojiLegend() {
+  return (
+    <div className="mt-3 grid grid-cols-3 gap-x-2 gap-y-2 text-center text-[11px] leading-tight font-bold text-ink-soft @lg:grid-cols-6" aria-hidden="true">
+      {E.ALL_EXERCISES.map((d) => (
+        <span key={d.key} className="flex flex-col items-center gap-0.5">
+          <ExerciseEmoji kind={d.key} className="text-lg" />
+          {d.label}
+          {(d.key === 'distanceTenths' || d.key === 'plankSeconds') && ` (${d.unitHint})`}
+        </span>
+      ))}
+    </div>
   )
 }
 
@@ -210,7 +252,8 @@ export function MonthCalendar({
   const helpDays = new Set(snapshot.rescues.filter((r) => r.status === 'OPEN' && r.accepted_at && isInvolved(r, personId)).map((r) => r.request_date))
 
   return (
-    <>
+    // Its days are sized by the calendar's own width: in the popup they are smaller than in the tab, on the same screen.
+    <div className="@container">
       <div className="flex items-center justify-between">
         <button type="button" aria-label="Previous month" disabled={month === 0} onClick={() => onMonth(month - 1)} className="grid size-10 place-items-center rounded-full bg-cream-deep disabled:opacity-30">
           <ChevronLeft className="size-6" strokeWidth={3} />
@@ -243,10 +286,10 @@ export function MonthCalendar({
       </div>
       <div className="mt-2 mb-3 text-center text-xs font-extrabold">
         <div className="text-ink-soft">
-          Starts at {E.targetText('STRENGTH', E.dayNumber(first))} or {E.targetText('CARDIO_CORE', E.dayNumber(first))} · +1 / +0.1 km a day
+          Starts at <Amount kind="pushups" n={E.dayNumber(first)} /> or <Amount kind="distanceTenths" n={E.dayNumber(first)} /> · +1 / +0.1 km a day
         </div>
         <div className="text-amber-ink">
-          🔒 Boss Day {E.formatShortDate(last)}: target = Day {E.dayOfYear(last)}
+          🔒 Boss Day {E.formatShortDate(last)}: target = {E.dayOfYear(last)}
         </div>
       </div>
       {loading && loadError && (
@@ -281,21 +324,22 @@ export function MonthCalendar({
           ),
         )}
       </div>
+      <EmojiLegend />
       <div className="mt-3 flex flex-wrap justify-center gap-x-3 gap-y-1.5 text-[11px] font-bold text-ink-soft">
-        <span>✅ {count('CLEARED')}</span>
-        <span>🌟 {count('SPECIAL_CLEARED')}</span>
-        <span>😴 {count('SKIPPED')}</span>
-        <span>🤝 {count('SAVED')}</span>
-        <span>❌ {count('MISSED')}</span>
+        {TOTALS.map((t) => (
+          <Hint key={t.status} text={t.words}>
+            {t.icon} {count(t.status)}
+          </Hint>
+        ))}
       </div>
       <p className="mt-2 text-center text-[11px] font-bold text-ink-soft">
-        Each day shows the workout saved for it, or else its target: 💪 number = push-ups · 🏃 km = run/walk (or the same in other exercises) · 💬 comment · 🤝 help planned · ⏰ auto-skipped · 🪙 missed, paid for with a skip
-        · 🪝 its skip went to a missed day, or the missed day it paid for{activeGroup && <> · <VideoOff className="inline size-3 align-[-2px]" strokeWidth={2.75} aria-hidden="true" /> no video yet</>}
+        Each day shows the workout saved for it, or else its target · 💬 comment · 🤝 help planned · ⏰ auto-skipped · 🪙 missed, paid for with a skip · 🪝 its skip went to a missed day, or the missed day it paid for
+        {activeGroup && <> · <VideoOff className="inline size-3 align-[-2px]" strokeWidth={2.75} aria-hidden="true" /> no video yet</>}
       </p>
       <p className="mt-1 text-center text-xs font-extrabold text-sky-ink">
         👆 {pickFrom ? 'Tap the day you want' : 'Tap a day to open it'}
         {pickFrom ? '' : friend ? ` · ${friend.display_name}'s days open read-only` : ' · switch it between 💪 and 🏃, plan ahead, look back'}
       </p>
-    </>
+    </div>
   )
 }
