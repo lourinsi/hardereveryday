@@ -335,6 +335,10 @@ drop function if exists public.he_commit_carry(uuid, uuid, uuid, date, integer);
 drop function if exists public.he_evening_push(uuid, date);
 drop function if exists public.he_due_players();
 drop function if exists public.he_catch_up();
+-- From when a day also counted without FINISHED, if enough was saved.
+drop function if exists public.he_counts(public.daily_logs);
+drop function if exists public.he_enough_saved(public.daily_logs);
+drop function if exists public.he_finish_saved(public.daily_logs);
 
 -- -----------------------------------------------------------------------------
 -- 3. Tables
@@ -720,29 +724,10 @@ as $$
   select public.he_log_units(l) >= public.he_mission_units(l.log_date, l.mode) + public.he_load_units(l.rescue_carry_units)
 $$;
 
--- Worked out on the day itself: finished, or enough saved to count as finished once the day closes.
+-- Worked out on the day itself. Only FINISHED makes it so: what is ticked and saved before that is a plan. Twin of workedOut.
 create or replace function public.he_worked_out(l public.daily_logs)
 returns boolean language sql stable set search_path = ''
-as $$
-  select case when l.status in ('CLEARED', 'SPECIAL_CLEARED') then coalesce(l.resolved_via, 'normal') = 'normal'
-              else l.status = 'PENDING' and not l.skip_planned and public.he_load_done(l) end
-$$;
-
--- Is enough saved for the day to count once it closes? The whole workout, or on the Special Event at least the Regular one: it
--- counts as that then, without the bonus. Twin of enoughSaved in src/lib/selectors.ts.
-create or replace function public.he_enough_saved(l public.daily_logs)
-returns boolean language sql stable set search_path = ''
-as $$
-  select public.he_load_done(l)
-      or (l.mode = 'SPECIAL_EVENT'
-          and public.he_units(l.pullups, l.pushups, l.squats, l.distance_km, l.plank_seconds, l.jumps)
-              >= public.he_mission_units(l.log_date, 'REGULAR') + public.he_load_units(l.rescue_carry_units))
-$$;
-
--- Worked out on the day itself, or it will count as that when the day closes. Twin of countsAtClose.
-create or replace function public.he_counts(l public.daily_logs)
-returns boolean language sql stable set search_path = ''
-as $$ select public.he_worked_out(l) or (l.status = 'PENDING' and not l.skip_planned and public.he_enough_saved(l)) $$;
+as $$ select l.status in ('CLEARED', 'SPECIAL_CLEARED') and coalesce(l.resolved_via, 'normal') = 'normal' $$;
 
 -- A day that closed unfinished and that free skips cover for now: logging it late brings them back. Twin of isOpenLate.
 create or replace function public.he_open_late(l public.daily_logs, p_today date)
@@ -1267,7 +1252,7 @@ begin
   select * into v_log from public.daily_logs where group_id = p_group and user_id = p_user and log_date = p_date;
   return case
     when v_log.status in ('SKIPPED', 'SAVED', 'MISSED') then 'You must do your own workout that day to help a friend'
-    when v_log.status = 'PENDING' and v_log.skip_planned then 'You have a rest day scheduled then. Cancel it before you help a friend'
+    when v_log.status = 'PENDING' and v_log.skip_planned then 'You have a rest day then. Cancel it before you help a friend'
     when v_log.mode = 'SPECIAL_EVENT' then 'You''re on the Special Event that day — helping uses the Regular workout'
     when exists (select 1 from public.rescue_requests q
                   where q.group_id = p_group and q.target_user_id = p_user and q.request_date = p_date
@@ -1398,17 +1383,6 @@ begin
   return jsonb_build_object('status', v_status, 'special_bonus', v_bonus);
 end $$;
 
--- The day closes, and what is saved for it counts (he_enough_saved): a Special Event that isn't complete as the Regular workout.
-create or replace function public.he_finish_saved(l public.daily_logs)
-returns void language plpgsql security definer set search_path = ''
-as $$
-begin
-  if not public.he_load_done(l) then
-    update public.daily_logs set mode = 'REGULAR' where group_id = l.group_id and user_id = l.user_id and log_date = l.log_date;
-  end if;
-  perform public.he_finish_log(l.group_id, l.user_id, l.log_date);
-end $$;
-
 -- Perfect month: +1 reserved skip for someone who did all of its workouts themselves, logged late or not (so no rest, no skip,
 -- no day a friend saved, and in the game since the 1st: never for the month they joined in, even if they did its 1st as an
 -- extra). Called when its last day closes, and when a day of a closed month is logged late. Paid once, through the ledger.
@@ -1449,7 +1423,7 @@ begin
      or not exists (select 1 from public.group_players
                      where group_id = p_to and user_id = p_user and status <> 'ELIMINATED') then return null; end if;
   select * into v_src from public.daily_logs where group_id = p_from and user_id = p_user and log_date = p_date;
-  if not found or not public.he_counts(v_src) then return null; end if;
+  if not found or not public.he_worked_out(v_src) then return null; end if;
   insert into public.daily_logs (group_id, user_id, log_date) values (p_to, p_user, p_date) on conflict do nothing;
   select * into v_dst from public.daily_logs where group_id = p_to and user_id = p_user and log_date = p_date for update;
   if v_dst.status <> 'PENDING' then return null; end if;
@@ -1510,6 +1484,10 @@ begin
   if v_missing > 0 then
     raise exception '% % more to carry this load',
       case when v_you then 'You need' else v_name || ' needs' end, public.he_fmt_units(v_log.day_type, v_missing);
+  end if;
+  -- Ticked is not done: nobody else can finish it for them.
+  if v_log.status = 'PENDING' then
+    raise exception '%', case when v_you then 'Finish your own workout first' else v_name || ' hasn''t finished their workout yet' end;
   end if;
 end $$;
 
@@ -1952,8 +1930,8 @@ begin
   perform public.he_back_if_clear(p_group, p_user);
 end $$;
 
--- A day that is over counts as worked out if enough was saved for it, here or in another of their groups: finished, exactly as
--- tapping FINISHED (a Special Event still pays +3). A complete Special Event goes first. p_away: see he_settle_player.
+-- A day that is over counts as worked out if they finished it in another of their groups. Here it takes their own FINISHED.
+-- A Special Event goes first. p_away: see he_settle_player.
 create or replace function public.he_count_workout(p_group uuid, p_user uuid, p_day date, p_away boolean)
 returns void language plpgsql security definer set search_path = ''
 as $$
@@ -1964,21 +1942,17 @@ begin
   insert into public.daily_logs (group_id, user_id, log_date) values (p_group, p_user, p_day) on conflict do nothing;
   select * into v_log from public.daily_logs where group_id = p_group and user_id = p_user and log_date = p_day for update;
   if v_log.status <> 'PENDING' then return; end if;
-  if not public.he_worked_out(v_log) then
-    select l.group_id into v_from from public.daily_logs l
-     where l.user_id = p_user and l.log_date = p_day and l.group_id <> p_group
-       and (public.he_counts(l) or p_away and l.status in ('CLEARED', 'SPECIAL_CLEARED'))
-       and (l.mode = 'SPECIAL_EVENT' and public.he_load_done(l) or not public.he_counts(v_log))
-     order by (l.mode = 'SPECIAL_EVENT' and public.he_load_done(l)) desc, l.group_id limit 1;
-    if found and p_away then
-      update public.daily_logs set status = 'CLEARED', resolved_via = 'elsewhere', mode = 'REGULAR', skip_planned = false, finished_at = now()
-       where group_id = p_group and user_id = p_user and log_date = p_day;
-      return;
-    elsif found and public.he_copy_workout(p_user, p_day, v_from, p_group) is not null then
-      return;
-    end if;
+  select l.group_id into v_from from public.daily_logs l
+   where l.user_id = p_user and l.log_date = p_day and l.group_id <> p_group
+     and (public.he_worked_out(l) or p_away and l.status in ('CLEARED', 'SPECIAL_CLEARED'))
+   order by (l.mode = 'SPECIAL_EVENT') desc, l.group_id limit 1;
+  if not found then return; end if;
+  if p_away then
+    update public.daily_logs set status = 'CLEARED', resolved_via = 'elsewhere', mode = 'REGULAR', skip_planned = false, finished_at = now()
+     where group_id = p_group and user_id = p_user and log_date = p_day;
+  else
+    perform public.he_copy_workout(p_user, p_day, v_from, p_group);
   end if;
-  if public.he_counts(v_log) then perform public.he_finish_saved(v_log); end if;
 end $$;
 
 -- Did a helper's workout of a day that is over have this load on top? What else they promised doesn't matter any more.
@@ -2077,8 +2051,6 @@ begin
         update public.daily_logs set status = 'MISSED' where group_id = p_group and user_id = p_user and log_date = v_day;
       elsif v_log.skip_planned and coalesce(v_left, 0) + public.he_banked_on(p_group, p_user, v_day) >= public.he_skip_cost(v_day) then
         perform public.he_spend_skip(p_group, p_user, v_day, 'skip');
-      elsif public.he_enough_saved(v_log) then -- a rest day they can't afford, but enough was saved for the workout
-        perform public.he_finish_saved(v_log);
       elsif public.he_free_skips(p_group, p_user, v_day) >= public.he_skip_cost(v_day) then
         v_used := public.he_spend_skip(p_group, p_user, v_day, 'auto_skip');
         perform public.he_notify('AUTO_SKIP', p_group, null, array[p_user], v_day, null,
@@ -2277,8 +2249,9 @@ begin
         end if;
         if v_done > v_best then
           v_best := v_done;
-          v_so_far := 'You''re at ' || public.he_fmt_units(public.he_log_family(v_log), v_done) || ' of '
-            || public.he_fmt_units(public.he_log_family(v_log), v_need) || ' today';
+          v_so_far := case when v_done >= v_need then 'You''ve ticked all of today''s workout, but not finished it'
+            else 'You''re at ' || public.he_fmt_units(public.he_log_family(v_log), v_done) || ' of '
+              || public.he_fmt_units(public.he_log_family(v_log), v_need) || ' today' end;
         end if;
       elsif not g.personal and not coalesce(v_log.video_posted, false) and not (v_end ->> 'out')::boolean
             and v_end ->> 'status' in ('CLEARED', 'SPECIAL_CLEARED', 'SKIPPED', 'SAVED') then
@@ -2290,7 +2263,7 @@ begin
       end if;
 
       -- Help that comes to nothing, because of them: not when the friend works out after all, or only the other helper is short.
-      if v_done < v_need then
+      if v_done < v_need or v_log.status = 'PENDING' then
         select v_friends || coalesce(array_agg(f.display_name order by f.display_name), '{}') into v_friends
           from public.rescue_requests r join public.profiles f on f.id = r.target_user_id
          where r.group_id = g.group_id and r.request_date = p_day and r.status = 'OPEN' and r.accepted_at is not null and not r.late
@@ -2551,7 +2524,7 @@ begin
     select g.id, l.user_id, l.log_date, 'CLEARED', 'elsewhere', coalesce(l.finished_at, l.updated_at)
       from public.daily_logs l join public.groups g on g.personal_of = l.user_id
      where l.group_id = p_group_id and l.log_date < public.he_today()
-       and (l.status in ('CLEARED', 'SPECIAL_CLEARED') or public.he_counts(l))
+       and l.status in ('CLEARED', 'SPECIAL_CLEARED')
     on conflict (group_id, user_id, log_date) do update
        set status = 'CLEARED', resolved_via = 'elsewhere', mode = 'REGULAR', skip_planned = false, finished_at = excluded.finished_at
      where daily_logs.status in ('PENDING', 'MISSED');
@@ -2707,7 +2680,7 @@ begin
     raise exception 'You already finished this day as % — that choice is locked', case when v_log.day_type = 'STRENGTH' then 'strength' else 'cardio' end;
   end if;
   if v_finishing and v_log.skip_planned then
-    raise exception 'Untick your scheduled skip before finishing this workout';
+    raise exception 'Untick your skip before finishing this workout';
   end if;
   if p_date > public.he_today() and not public.he_can_log_date(p_date) and (v_finishing or p_video_posted is not null) then
     raise exception 'Future days can only have workout progress planned';
@@ -3621,7 +3594,6 @@ begin
     'public.he_spend_skip(uuid, uuid, date, text)',
     'public.he_close_own_request(uuid, uuid, date)',
     'public.he_finish_log(uuid, uuid, date)',
-    'public.he_finish_saved(public.daily_logs)',
     'public.he_copy_workout(uuid, date, uuid, uuid)',
     'public.he_bring_workout(uuid, uuid)',
     'public.he_award_perfect_month(uuid, uuid, date)',

@@ -384,3 +384,5 @@ export interface Backend {
 }
 
 export class BackendError extends Error {}
+/** The request never got through, so trying again later makes sense. */
+export class OfflineError extends BackendError {}

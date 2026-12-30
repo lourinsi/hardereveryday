@@ -21,23 +21,23 @@ import { ScheduledSkipsButton } from './SkipBadges'
 import { ChunkyButton, Notice, Pill } from './ui'
 
 /** "Cleared ✅ · 12 push-ups · GC video ✓": what a day holds, at a glance. */
-function statusLine(log: DailyLog | undefined, hasChat: boolean, today: E.ISODate): string {
+function statusLine(log: DailyLog | undefined, hasChat: boolean, today: E.ISODate, live: boolean): string {
   const meta = dayMeta(log)
   const summary = summaryOfLog(log)
   if (!log || !meta) return summary ? `In progress: ${summary}` : 'Nothing logged yet.'
   const video = hasChat && E.isSettledStatus(log.status) && !isOpenLate(log, today) && (log.video_posted ? 'GC video ✓' : 'no GC video')
-  return [`${dayWords(log)} ${meta.icon}`, E.isWorkoutDone(log.status) && summary, video].filter(Boolean).join(' · ')
+  return [`${dayWords(log, live)} ${meta.icon}`, E.isWorkoutDone(log.status) && summary, video].filter(Boolean).join(' · ')
 }
 
 /** Today (live) / Plan ahead / Past day for your own day, or a read-only label on a friend's. */
 function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Profile; liveBanner: boolean }) {
-  const { snapshot, me, today, canLog, activeGroup } = useApp()
+  const { snapshot, me, today, canLog, isLive, activeGroup } = useApp()
   const log = findLogIn(snapshot, person.id, date)
   const day = E.formatWeekdayDate(date)
   /** Nothing was due from them that day, unless they worked out anyway. */
   const before = isBeforeStart(person, date) && !E.isSettledStatus(log?.status)
   const start = E.formatWeekdayDate(firstDayOf(person))
-  const status = before ? `Their first day in this group is ${start}.` : statusLine(log, !!activeGroup, today)
+  const status = before ? `Their first day in this group is ${start}.` : statusLine(log, !!activeGroup, today, isLive(date))
   if (person.id !== me.id) {
     const meta = BADGE_META[badgeFor(snapshot, person, date, today)]
     return (
@@ -93,7 +93,7 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
   }
   return (
     <Notice tone="sky" icon={<span className="text-xl">🔭</span>} title={`Plan ahead · ${day}`}>
-      Tick your exercises and tap Save Partial Progress, or schedule a rest day — its skips are set aside until you cancel or the day closes. Finishing and the GC video
+      Tick your exercises, which are saved as you go, or schedule a rest day — its skips are set aside until you cancel or the day closes. Finishing and the GC video
       check-in open on the day itself.
     </Notice>
   )
@@ -125,7 +125,7 @@ function FriendHelpAction({ person, date }: { person: Profile; date: E.ISODate }
 
 /**
  * One day, full page, exactly as the Today tab lays it out: the mode banner, the mission card with
- * its star bar, the checkbox auto-balancer and steppers, Finish / GC video / Save Partial Progress,
+ * its star bar, the checkbox auto-balancer and steppers, Finish / GC video,
  * the rest-day card and any help on that day, then its comment. Shared by the Today tab and the Calendar's
  * Date View; another member's day (`selectedUserId`) is strictly read-only.
  */

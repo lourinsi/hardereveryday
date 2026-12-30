@@ -57,7 +57,7 @@ export function ReservedSkipsChip() {
             <p className="text-sm font-bold text-ink-soft">Non-expiring · rolls over every month{activeGroup && ` · only for ${activeGroup.name}`}</p>
             {held > 0 && (
               <p className="text-sm font-bold text-ink-soft">
-                You have {owned}, and your scheduled rest days will use {held}.
+                You have {owned}, and your rest days will use {held}.
                 {held > owned && ` The ${E.BANKED_SKIPS_PER_MONTH} you get each month covers the rest.`}
               </p>
             )}
@@ -71,12 +71,12 @@ export function ReservedSkipsChip() {
   )
 }
 
-/** Header chip next to Reserved: every rest day I've scheduled, what it uses, and a way to cancel it. */
+/** Header chip next to Reserved: every rest day I've scheduled for a day still ahead, what it uses, and a way to cancel it. */
 export function ScheduledSkipsChip() {
-  const { snapshot, me, today, busy, canPlan, setSkipPlanned, setSelectedDate, setTab } = useApp()
+  const { snapshot, me, today, busy, canPlan, isLive, setSkipPlanned, setSelectedDate, setTab } = useApp()
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
-  const items = scheduledSkips(snapshot, me.id, today)
+  const items = scheduledSkips(snapshot, me.id, today).filter((x) => !isLive(x.date))
   const short = items.some((x) => !x.affordable)
   const cost = items.reduce((n, x) => n + x.cost, 0)
   return (
@@ -148,13 +148,13 @@ export function ScheduledSkipsChip() {
 }
 
 /**
- * Someone else's scheduled rest days, in every month: a button with the count, opening the list.
+ * Someone else's scheduled rest days still ahead, in every month: a button with the count, opening the list.
  * Picking a date there goes to its month in their calendar.
  */
 export function ScheduledSkipsButton({ person, className }: { person: Profile; className?: string }) {
-  const { snapshot, today, openPersonCalendar } = useApp()
+  const { snapshot, today, isLive, openPersonCalendar } = useApp()
   const [open, setOpen] = useState(false)
-  const items = scheduledSkips(snapshot, person.id, today)
+  const items = scheduledSkips(snapshot, person.id, today).filter((x) => !isLive(x.date))
   const label = `${items.length} scheduled skip${items.length === 1 ? '' : 's'}`
   return (
     <>
@@ -215,7 +215,7 @@ export function MonthSkipsChip({ userId, date, opensCalendar = false, className 
   const total = monthAllowance(snapshot, userId, date)
   return (
     <span
-      title={`${left} of ${total} expiring skips left in ${E.MONTH_NAMES[month]}${held ? ` (${held} more scheduled)` : ''}`}
+      title={`${left} of ${total} expiring skips left in ${E.MONTH_NAMES[month]}${held ? ` (${held} more set aside)` : ''}`}
       className={cx(
         'inline-flex items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap',
         left > 0 ? 'border-sky-pop/40 bg-sky-wash text-sky-ink' : 'border-line-strong bg-cream-deep text-ink-soft',
@@ -243,7 +243,7 @@ export function PerfectMonthNote({ userId, date }: { userId: string; date: E.ISO
   )
 }
 
-/** Calendar month card: a pip per skip the month came with (filled = left, outlined = scheduled, crossed = spent) and when they reset. */
+/** Calendar month card: a pip per skip the month came with (filled = left, outlined = set aside, crossed = spent) and when they reset. */
 export function MonthSkipsStrip({ userId, month, ownerName }: { userId: string; month: number; ownerName?: string }) {
   const { snapshot, today } = useApp()
   const first = E.toISODate(E.CHALLENGE_YEAR, month, 1)
@@ -277,7 +277,7 @@ export function MonthSkipsStrip({ userId, month, ownerName }: { userId: string; 
       </div>
       <span className="text-[11px] font-extrabold text-ink-soft">
         {ownerName && `${ownerName} · `}
-        {held > 0 && `📅 ${held} scheduled · `}
+        {held > 0 && `📅 ${held} set aside · `}
         {next ? `${over ? 'Expired' : 'Resets'} ${next}` : 'Last month · ends Dec 31'}
       </span>
     </div>

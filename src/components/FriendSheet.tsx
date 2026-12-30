@@ -43,7 +43,7 @@ export function FriendSheet({ profile, date, onClose }: { profile: Profile; date
         <section aria-label="Skips" className="space-y-2 rounded-2xl bg-cream p-3 text-center">
           <div className="font-display text-lg font-semibold text-amber-ink">
             🪙 {free} reserved skip{free === 1 ? '' : 's'}
-            {held > 0 && <span className="block text-xs font-bold text-ink-soft">{owned} owned · {held} set aside for scheduled rest days</span>}
+            {held > 0 && <span className="block text-xs font-bold text-ink-soft">{owned} owned · {held} set aside for rest days</span>}
           </div>
           <MonthSkipsStrip userId={profile.id} month={month} />
           <PerfectMonthNote userId={profile.id} date={date} />

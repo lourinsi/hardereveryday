@@ -28,7 +28,7 @@ const DOT: Record<E.LogStatus, string> = {
 }
 
 function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
-  const { snapshot, world, me, today, openPersonCalendar } = useApp()
+  const { snapshot, world, me, today, isLive, openPersonCalendar } = useApp()
   const log = findLogIn(snapshot, p.id, date)
   const badge = badgeFor(snapshot, p, date, today)
   const meta = BADGE_META[badge]
@@ -105,7 +105,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
             return (
               <span
                 key={d}
-                title={`${E.formatShortDate(d)}: ${dayMeta(l)?.words ?? 'nothing logged'}`}
+                title={`${E.formatShortDate(d)}: ${dayMeta(l, isLive(d))?.words ?? 'nothing logged'}`}
                 className={cx('h-3 flex-1 rounded-full', l ? DOT[l.status] : 'bg-cream-deep', d === date && 'ring-2 ring-sky-pop ring-offset-1')}
               />
             )

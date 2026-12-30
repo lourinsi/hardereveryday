@@ -19,9 +19,9 @@ export const BADGE_META: Record<Badge, { label: string; tone: Tone; border: stri
 
 /**
  * What became of a day, in a few words, with its icon. `caption` is what the calendar writes under the date in place of
- * the day's target. Null while nothing has.
+ * the day's target. Null while nothing has. A skip is only "scheduled" ahead of its day: `live` once that day has come.
  */
-export function dayMeta(log: DailyLog | undefined): { icon: string; words: string; caption?: string } | null {
+export function dayMeta(log: DailyLog | undefined, live = false): { icon: string; words: string; caption?: string } | null {
   switch (log?.status) {
     case 'CLEARED':
       if (log.resolved_via === 'grace_self') return { icon: '✅', words: 'cleared, logged late' }
@@ -30,8 +30,8 @@ export function dayMeta(log: DailyLog | undefined): { icon: string; words: strin
     case 'SPECIAL_CLEARED':
       return { icon: '🌟', words: 'Special Event cleared (+3)' }
     case 'SKIPPED':
-      if (log.resolved_via === 'auto_skip') return { icon: '⏰', words: 'auto-skipped', caption: 'Auto' }
-      if (log.resolved_via === 'pulled_scheduled_skip') return { icon: '🪝', words: 'missed, paid for with a scheduled skip', caption: 'Pulled' }
+      if (log.resolved_via === 'auto_skip') return { icon: '⏰', words: 'auto-skipped', caption: 'Skip' }
+      if (log.resolved_via === 'pulled_scheduled_skip') return { icon: '🪝', words: 'missed, paid for with the skip of another rest day', caption: 'Skip' }
       if (log.resolved_via === 'missed_skip') return { icon: '🪙', words: 'missed, paid for with a skip', caption: 'Skip' }
       return { icon: '😴', words: 'rest day', caption: 'Skip' }
     case 'SAVED':
@@ -39,10 +39,10 @@ export function dayMeta(log: DailyLog | undefined): { icon: string; words: strin
     case 'MISSED':
       return { icon: '❌', words: 'missed', caption: 'Missed' }
     case 'PENDING':
-      return log.skip_planned ? { icon: '😴', words: 'rest day scheduled', caption: 'Skip' } : null
+      return log.skip_planned ? { icon: '😴', words: live ? 'skip' : 'rest day scheduled', caption: 'Skip' } : null
   }
   return null
 }
 
 /** Those words to start a line with: "Rest day". */
-export const dayWords = (log: DailyLog | undefined): string => capital(dayMeta(log)?.words ?? '')
+export const dayWords = (log: DailyLog | undefined, live = false): string => capital(dayMeta(log, live)?.words ?? '')
