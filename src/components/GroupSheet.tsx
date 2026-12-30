@@ -6,6 +6,7 @@ import { clearPendingInvite, formatInviteCode, inviteLink, parseInvite, pendingI
 import { membersOf } from '../lib/selectors'
 import { MAX_GROUPS, type Group } from '../lib/types'
 import { useApp } from '../state/appContext'
+import { useNow } from '../state/clock'
 import { Avatar } from './Avatar'
 import { ChunkyButton, Pill, Sheet } from './ui'
 import { FirstVisit } from './Tour'
@@ -79,8 +80,9 @@ function GroupsFull() {
 const FRESH_START = 'Each group is its own game, so you start there with fresh skips.'
 /** When someone who joins now begins and with which skips, and that they owe nothing for the days before. */
 function StartNote() {
-  const { me, nowMs } = useApp()
-  const first = E.firstDay(nowMs)
+  const { me } = useApp()
+  const calendarDay = useNow(E.manilaDate)
+  const first = useNow(E.firstDay)
   if (first > E.CHALLENGE_END) return null
   const target = E.targetText(E.planDayType(me.day_plan, first), E.dayNumber(first))
   const { monthIndex } = E.parseISODate(first)
@@ -89,7 +91,7 @@ function StartNote() {
   const month = E.MONTH_NAMES[monthIndex]
   return (
     <span className="block pt-1">
-      👋 You start {first <= E.manilaDate(nowMs) ? 'today' : `on ${E.formatShortDate(first)}`} with {target}
+      👋 You start {first <= calendarDay ? 'today' : `on ${E.formatShortDate(first)}`} with {target}
       {first > E.CHALLENGE_START && ", like everyone else that day. The days before don't count, and cost you nothing"}.
       {!E.isFullMonth(first, first) &&
         ` You get ${expiring || 'none'} of ${month}'s ${E.EXPIRING_SKIPS_PER_MONTH} expiring skips${expiring < E.EXPIRING_SKIPS_PER_MONTH ? ' (one less for each week that is already over)' : ''}${next || ''}.`}

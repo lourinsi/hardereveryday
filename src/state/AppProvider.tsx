@@ -18,6 +18,7 @@ import {
   type ToastMsg,
   type ToastTone,
 } from './appContext'
+import { ClockContext, createClock, useClock } from './clock'
 import { navigate } from './overlays'
 import { ME_PARAM, historyState, parseRoute, routeHash, type Route, type RouteHistoryState } from './route'
 
@@ -25,6 +26,8 @@ import { ME_PARAM, historyState, parseRoute, routeHash, type Route, type RouteHi
 let toastSeq = 0
 let loadSeq = 0
 let appliedSeq = 0
+/** When the last load was asked for, or 0 if it failed. */
+let lastAsked = 0
 /** What the screen needs, for whichever reload comes next: these months, and video streaks up to this day. */
 let needs: { months: readonly string[]; today: E.ISODate } = { months: [], today: E.CHALLENGE_START }
 let dayEditSeq = 0
@@ -36,6 +39,9 @@ let shownSnapshot: Snapshot | null = null
 const dayWrites = new Map<string, Promise<void>>()
 /** The last write per group and day, whatever its kind, so changes to a day reach the server in order. */
 const dayQueues = new Map<string, Promise<void>>()
+/** Actions under way (run), and whether something else changed meanwhile. The reload that ends an action brings that too. */
+let running = 0
+let reloadOwed = false
 
 /** A change to a day shown before the server has it. Dropped once load number `settledBy` (or later) arrives. */
 interface DayEdit {
@@ -88,10 +94,10 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadedAt, setLoadedAt] = useState(0)
   const [live, setLive] = useState(true)
-  const [nowMs, setNowMs] = useState(() => readClock(demo))
-  const today = E.getEffectiveToday(nowMs)
+  const [clock] = useState(() => createClock(() => readClock(demo)))
+  const today = useClock(clock, E.getEffectiveToday)
   /** The newest day that is open: from midnight to 4:00 AM, the one after `today`. */
-  const newest = E.manilaDate(nowMs)
+  const newest = useClock(clock, E.manilaDate)
   const [selectedDate, setSelectedDate] = useState<E.ISODate>(() => E.clampToChallenge(today))
   const [hash, setHash] = useState(() => window.location.hash)
   const route = useMemo(() => parseRoute(hash), [hash])
@@ -150,9 +156,9 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
 
   // 1-second clock for countdowns (4:00 AM in Manila / launch).
   useEffect(() => {
-    const t = setInterval(() => setNowMs(readClock(demo)), 1000)
+    const t = setInterval(clock.tick, 1000)
     return () => clearInterval(t)
-  }, [demo])
+  }, [clock])
 
   const [popupMonth, setPopupMonth] = useState<number | null>(null)
   // The months the screen needs: around the day and its last two weeks, missed days that can still be sorted out, and
@@ -173,6 +179,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const reload = useCallback(() => {
     const seq = ++loadSeq
     const askedAt = Date.now()
+    lastAsked = askedAt
     return backend.load(needs.months, needs.today).then(
       (next) => {
         if (seq < appliedSeq) return
@@ -183,7 +190,9 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
         setLoadError(null)
       },
       (err: unknown) => {
-        if (seq === loadSeq) setLoadError(err instanceof Error ? err.message : String(err))
+        if (seq !== loadSeq) return
+        lastAsked = 0
+        setLoadError(err instanceof Error ? err.message : String(err))
       },
     )
   }, [backend])
@@ -223,10 +232,12 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   useEffect(
     () =>
       backend.subscribe(() => {
-        setNowMs(readClock(demo))
-        void sync()
+        clock.tick()
+        // An action under way loads everything when it is done.
+        if (running > 0) reloadOwed = true
+        else void sync()
       }, setLive),
-    [backend, demo, sync],
+    [backend, clock, sync],
   )
 
   const isLoaded = useCallback((date: E.ISODate) => !loaded?.months || loaded.months.includes(E.yearMonthOf(date)), [loaded])
@@ -256,9 +267,13 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     if (demo) return
     const wake = () => {
       if (document.hidden) return
-      setNowMs(Date.now())
+      clock.tick()
       // On another day than before it syncs by itself, see above.
-      if (E.getEffectiveToday() === today && (unclosed || Date.now() - loadedAt > STALE_MS)) void sync()
+      if (E.getEffectiveToday() !== today || !(unclosed || Date.now() - loadedAt > STALE_MS)) return
+      // Several of these events come at once: only the first one asks.
+      if (Date.now() - lastAsked < STALE_MS) return
+      lastAsked = Date.now()
+      void sync()
     }
     document.addEventListener('visibilitychange', wake)
     window.addEventListener('pageshow', wake)
@@ -268,7 +283,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       window.removeEventListener('pageshow', wake)
       window.removeEventListener('online', wake)
     }
-  }, [demo, today, loadedAt, unclosed, sync])
+  }, [demo, clock, today, loadedAt, unclosed, sync])
   const outdated = !!loadError || !live
   const retryMs = demo ? null : loadError || unclosed ? RETRY_MS : live ? null : POLL_MS
   useEffect(() => {
@@ -338,19 +353,28 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const run = useCallback(
     async <T,>(fn: () => Promise<T>, success?: string | ((result: T) => string | undefined)) => {
       setBusy(true)
+      running++
       try {
         // Anything else I do (finishing, resting) must reach the server after the days I just changed.
         await Promise.all(dayWrites.values())
         const result = await fn()
         const msg = typeof success === 'function' ? success(result) : success
         if (msg) notify(msg, 'success')
+        reloadOwed = false
         await reload()
         return result
       } catch (err) {
         notify(capital(err instanceof Error ? err.message : String(err)), 'error')
         return undefined
       } finally {
-        setBusy(false)
+        running--
+        if (running === 0) {
+          setBusy(false)
+          if (reloadOwed) {
+            reloadOwed = false
+            void reload()
+          }
+        }
       }
     },
     [notify, reload],
@@ -379,7 +403,9 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
         .then(() => {
           if (dayQueues.get(day) === write) dayQueues.delete(day)
           if (dayWrites.get(key) === write) dayWrites.delete(key)
-          if (dayWrites.size === 0) void reload()
+          if (dayWrites.size > 0) return
+          if (running > 0) reloadOwed = true
+          else void reload()
         })
       dayWrites.set(key, write)
       dayQueues.set(day, write)
@@ -560,7 +586,6 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             today,
             selectedDate,
             setSelectedDate,
-            nowMs,
             tab,
             setTab,
             calendarMonth,
@@ -606,7 +631,6 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       me,
       today,
       selectedDate,
-      nowMs,
       tab,
       setTab,
       calendarMonth,
@@ -655,10 +679,12 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   }
 
   return (
-    <AppContext.Provider value={value}>
-      {children}
-      <Toasts toasts={toasts} onDismiss={(id) => setToasts((l) => l.filter((t) => t.id !== id))} />
-      <Confetti burstKey={confettiKey} />
-    </AppContext.Provider>
+    <ClockContext.Provider value={clock}>
+      <AppContext.Provider value={value}>
+        {children}
+        <Toasts toasts={toasts} onDismiss={(id) => setToasts((l) => l.filter((t) => t.id !== id))} />
+        <Confetti burstKey={confettiKey} />
+      </AppContext.Provider>
+    </ClockContext.Provider>
   )
 }

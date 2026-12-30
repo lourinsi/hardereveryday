@@ -5,6 +5,7 @@ import * as E from '../lib/harderEveryday'
 import { cx } from '../lib/cx'
 import { dayTypeIn } from '../lib/selectors'
 import { useApp } from '../state/appContext'
+import { useNow } from '../state/clock'
 import { DemoSosButtons } from './DemoSosButtons'
 import { ChunkyButton, Sheet } from './ui'
 
@@ -54,7 +55,8 @@ export function PreviewDateButton() {
 }
 
 function PreviewDateSwitcher({ demo, onDone }: { demo: DemoBackend; onDone: () => void }) {
-  const { today, nowMs, run, notify, snapshot, me, activeGroup } = useApp()
+  const { today, busy, run, notify, snapshot, me, activeGroup } = useApp()
+  const time = useNow((nowMs) => CLOCK.format(nowMs))
   const realToday = E.getEffectiveToday()
   const moved = today !== realToday
   const travel = (go: () => void) => {
@@ -122,7 +124,7 @@ function PreviewDateSwitcher({ demo, onDone }: { demo: DemoBackend; onDone: () =
       <div className="space-y-2 rounded-2xl border-2 border-dashed border-violet-300 bg-violet-50 p-3">
         <div className="font-display font-semibold text-violet-800">Demo test controls</div>
         <p className="text-xs font-semibold text-violet-700">
-          It is <b>{CLOCK.format(nowMs)}</b> in the demo, and the challenge day is <b>{E.formatShortDate(today)}</b>. Days end at {E.CUTOFF}. See for yourself:
+          It is <b>{time}</b> in the demo, and the challenge day is <b>{E.formatShortDate(today)}</b>. Days end at {E.CUTOFF}. See for yourself:
         </p>
         <div className="flex flex-wrap gap-2">
           <ChunkyButton size="sm" tone="white" onClick={() => travel(() => demo.goToEvening())}>
@@ -147,7 +149,7 @@ function PreviewDateSwitcher({ demo, onDone }: { demo: DemoBackend; onDone: () =
           <ChunkyButton
             size="sm"
             tone="white"
-            disabled={!E.isInChallenge(today)}
+            disabled={busy || !E.isInChallenge(today)}
             onClick={() => void run(() => demo.drainMySkips(snapshot.groupId), `Your free ${activeGroup?.name ?? ''} skips are gone 😬`.replace('  ', ' '))}
           >
             Drain my free skips

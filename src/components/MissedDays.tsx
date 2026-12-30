@@ -188,7 +188,7 @@ function SkipSheet({ date, onClose }: { date: E.ISODate; onClose: () => void }) 
               <p className="text-sm font-bold">
                 {me.status === 'GRACE'
                   ? `Do it yourself after all and log it late, before ${E.formatCutoff(me.grace_deadline_date ?? '')}.`
-                  : 'Friends can only save a day on the day after it, and not more than 3 a month.'}
+                  : `Friends can only save a day on the day after it, and not more than ${E.MAX_RESCUES_PER_MONTH} a month.`}
               </p>
             )}
           </>

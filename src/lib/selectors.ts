@@ -1,8 +1,16 @@
 import * as E from './harderEveryday'
 import type { DailyLog, Group, GroupMember, GroupPlayer, MonthlyWallet, Profile, RescueRequest, Snapshot, World } from './types'
 
-export function findLogIn(s: Snapshot, userId: string, date: E.ISODate): DailyLog | undefined {
-  return s.logs.find((l) => l.user_id === userId && l.log_date === date)
+/** A game's days by person and date. Every change comes as a new list, so a list only has to be sorted out once. */
+const logIndexes = new WeakMap<Snapshot['logs'], Map<string, DailyLog>>()
+
+export function findLogIn({ logs }: Snapshot, userId: string, date: E.ISODate): DailyLog | undefined {
+  let index = logIndexes.get(logs)
+  if (!index) {
+    index = new Map(logs.map((l) => [`${l.user_id}|${l.log_date}`, l]))
+    logIndexes.set(logs, index)
+  }
+  return index.get(`${userId}|${date}`)
 }
 
 /** What someone's day is: strength or cardio. Their own pick, or what their plan says. */

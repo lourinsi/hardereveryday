@@ -145,7 +145,7 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
         <div className="flex flex-wrap gap-2">
           <SaveDayButton person={target} />
           {demo && (isTarget || isSavior) && r.request_date === E.addDays(today, -1) && (
-            <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.simulateSaviors(r.id, 'COOP'), 'A second friend did the other half (demo)')}>
+            <ChunkyButton tone="white" size="sm" disabled={busy} onClick={() => void run(() => demo.simulateSaviors(r.id, 'COOP'), 'A second friend did the other half (demo)')}>
               <Bot className="size-4" /> Ask a friend for the other half
             </ChunkyButton>
           )}
@@ -166,10 +166,10 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
           )}
           {demo && waiting && simulatedTarget && (
             <>
-              <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.answerFor(r.id, true), `${target.display_name} accepted 🎉 (demo)`)}>
+              <ChunkyButton tone="white" size="sm" disabled={busy} onClick={() => void run(() => demo.answerFor(r.id, true), `${target.display_name} accepted 🎉 (demo)`)}>
                 <Bot className="size-4" /> {target.display_name} accepts
               </ChunkyButton>
-              <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.answerFor(r.id, false), `${target.display_name} said no thanks (demo)`)}>
+              <ChunkyButton tone="white" size="sm" disabled={busy} onClick={() => void run(() => demo.answerFor(r.id, false), `${target.display_name} said no thanks (demo)`)}>
                 <Bot className="size-4" /> {target.display_name} says no
               </ChunkyButton>
             </>
@@ -177,12 +177,12 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
           {demo && (isTarget || (isSavior && !full)) && (
             <>
               {!r.savior_1_id && (
-                <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.simulateSaviors(r.id, 'SOLO'), 'A friend is helping you (demo)')}>
+                <ChunkyButton tone="white" size="sm" disabled={busy} onClick={() => void run(() => demo.simulateSaviors(r.id, 'SOLO'), 'A friend is helping you (demo)')}>
                   <Bot className="size-4" /> Ask a friend (solo)
                 </ChunkyButton>
               )}
               {(!r.savior_1_id || (r.mode === 'COOP' && !r.savior_2_id)) && (
-                <ChunkyButton tone="white" size="sm" onClick={() => void run(() => demo.simulateSaviors(r.id, 'COOP'), 'Two friends are helping you (demo)')}>
+                <ChunkyButton tone="white" size="sm" disabled={busy} onClick={() => void run(() => demo.simulateSaviors(r.id, 'COOP'), 'Two friends are helping you (demo)')}>
                   <Bot className="size-4" /> {r.savior_1_id ? 'Ask a friend to join' : 'Ask 2 friends (co-op)'}
                 </ChunkyButton>
               )}
@@ -244,7 +244,8 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
                 <Checkbox
                   checked={on}
                   label={label}
-                  disabled={!isTarget}
+                  // Each tick sends both, so the next one waits until this one is in.
+                  disabled={!isTarget || busy}
                   onChange={(next) =>
                     void run(() =>
                       backend.confirmThankYou(r.id, k === 'fb' ? next : r.fb_story_posted, k === 'ig' ? next : r.ig_story_posted),

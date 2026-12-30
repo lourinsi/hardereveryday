@@ -5,6 +5,7 @@ import { isEvening } from '../lib/harderEveryday'
 import { bellItems, timeAgo, type BellItem } from '../lib/notifications'
 import { refreshPush } from '../lib/push'
 import { readSeenReminders, storeSeenReminders, useApp } from '../state/appContext'
+import { useNow } from '../state/clock'
 import { AnswerOffer } from './AnswerOffer'
 import { Avatar } from './Avatar'
 import { PhoneNotifications } from './PhoneNotifications'
@@ -17,10 +18,11 @@ const SECTIONS: { id: BellItem['section']; title: string }[] = [
 ]
 
 function BellRow({ item, onOpen }: { item: BellItem; onOpen: () => void }) {
-  const { world, groups, nowMs } = useApp()
+  const { world, groups } = useApp()
+  const ago = useNow((nowMs) => item.at && timeAgo(item.at, nowMs))
   const person = world.accounts.find((a) => a.id === item.actorId)
   const group = groups.length > 1 && groups.find((g) => g.id === item.groupId)
-  const details = [group && `${group.emoji} ${group.name}`, item.at && timeAgo(item.at, nowMs)].filter(Boolean).join(' · ')
+  const details = [group && `${group.emoji} ${group.name}`, ago].filter(Boolean).join(' · ')
   return (
     <li className={cx('rounded-2xl', item.unread ? 'bg-sky-wash' : 'bg-cream')}>
       <button type="button" onClick={onOpen} className="flex w-full items-start gap-3 px-3 py-2 text-left">
@@ -55,11 +57,11 @@ function BellRow({ item, onOpen }: { item: BellItem; onOpen: () => void }) {
 
 /** Header bell, for all my groups: what needs me, what's coming up, and what happened. Closing it marks it as read. */
 export function NotificationBell() {
-  const { world, snapshot, me, today, nowMs, backend, demo, reload, setActiveGroup, setSelectedDate, setTab } = useApp()
+  const { world, snapshot, me, today, backend, demo, reload, setActiveGroup, setSelectedDate, setTab } = useApp()
   const [open, setOpen] = useState(false)
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set(demo ? [] : readSeenReminders(me.id)))
   const anchor = useRef<HTMLButtonElement>(null)
-  const evening = isEvening(nowMs)
+  const evening = useNow(isEvening)
   const items = useMemo(() => bellItems(world, today, snapshot.groupId, seen, evening), [world, today, snapshot.groupId, seen, evening])
   const count = items.filter((x) => x.unread).length
 
