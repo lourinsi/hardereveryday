@@ -3,6 +3,7 @@ import { Mail } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { formatInviteCode, pendingInvite } from '../lib/invite'
 import { isDemoUsername, signInDemo } from '../lib/supabase'
+import { InAppBrowserNotice } from './InstallApp'
 import { Mascot } from './Mascot'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
 import { ChunkyButton, Notice } from './ui'
@@ -135,6 +136,7 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
 
   return (
     <Page>
+      <InAppBrowserNotice />
       {invite && (
         <Notice tone="violet" icon={<span className="text-2xl">💌</span>} title="You're invited to a group!">
           Sign in or create an account and you can join with code {formatInviteCode(invite)}.

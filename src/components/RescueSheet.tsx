@@ -43,7 +43,7 @@ export function ModeButton({
 
 /** Solo or co-op for one friend on one day, or why it can't be that day. */
 function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODate; onClose: () => void }) {
-  const { snapshot, backend, run, me, today, isLive, setTab, setSelectedDate } = useApp()
+  const { snapshot, backend, run, me, today, isLive, setTab, setSelectedDate, practice } = useApp()
   const name = friend.display_name
   const day = dayPhrase(date, today)
   const info = E.getDayInfo(date)
@@ -69,7 +69,12 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
   const offer = (mode: E.RescueMode) =>
     void run(
       () => backend.offerHelp(friend.id, date, snapshot.groupId, mode),
-      (x) => (x.accepted_at ? `You're helping ${name} ${day} 💪` : `Offer sent! ${name} can accept it in their 🔔`),
+      (x) =>
+        practice
+          ? `That's how you offer help! This was practice, so ${name} won't hear about it.`
+          : x.accepted_at
+            ? `You're helping ${name} ${day} 💪`
+            : `Offer sent! ${name} can accept it in their 🔔`,
     ).then((x) => {
       if (!x) return
       onClose()

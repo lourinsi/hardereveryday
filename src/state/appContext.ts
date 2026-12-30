@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { DemoBackend } from '../lib/demoBackend'
 import type { DayType, ISODate, Mission, WorkoutValues } from '../lib/harderEveryday'
+import type { Practice } from '../lib/practice'
 import type { Backend, Group, Profile, Snapshot, World } from '../lib/types'
 
 export type TabId = 'today' | 'calendar' | 'friends' | 'rules'
@@ -35,6 +36,9 @@ export interface AppState {
   /** The guided tour was asked for again (it opens by itself the first time). */
   tourAgain: boolean
   setTourAgain: (on: boolean) => void
+  /** What has been tried out during the guided tour. While it isn't null, nothing I do is saved. */
+  practice: Practice | null
+  setPractice: (practice: Practice | null) => void
   /** Me, with my status and skips in the group on screen. */
   me: Profile
   /** The challenge day that closes next: it changes at 4:00 AM in Manila, not at midnight (isLive). In the demo, the day it was moved to (Preview Date). */

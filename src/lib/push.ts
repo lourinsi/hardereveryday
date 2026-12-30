@@ -2,6 +2,7 @@
  * Phone notifications on this device. The service worker (public/sw.js) shows them, and supabase/functions/send-push
  * sends them, also while the app is closed.
  */
+import { isInstalled, isIOS } from './install'
 import type { Backend } from './types'
 
 /**
@@ -9,10 +10,6 @@ import type { Backend } from './types'
  * browser's settings can undo that. UNAVAILABLE: this browser can't (or `npm run dev`, which has no service worker).
  */
 export type PushState = 'UNAVAILABLE' | 'NEEDS_INSTALL' | 'BLOCKED' | 'OFF' | 'ON'
-
-// An iPad says it is a Mac.
-const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1)
-const isInstalled = () => window.matchMedia('(display-mode: standalone)').matches
 
 /** What they are for, after "you get them". Twin of the cron times and claim_pushes. */
 export const PUSH_WHEN = 'from 9 PM if your day isn’t done, the next morning if you missed it, and for event days'

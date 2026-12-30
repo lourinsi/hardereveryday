@@ -93,7 +93,7 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
     const sources = snapshot.logs.filter((l) => l.user_id === person.id && l.pulled_for === date).map((l) => l.log_date)
     const [title, text] = restedAs(log, today, sources.sort())
     return (
-      <section className="card flex flex-col items-center gap-3 p-5 text-center">
+      <section data-tour="rest" className="card flex flex-col items-center gap-3 p-5 text-center">
         <Mascot mood="sleepy" className="size-24" />
         <div className="font-display text-2xl font-semibold">{title}</div>
         <p className="text-sm font-bold text-ink-soft">{[text, used && `${used} used`, log.note].filter(Boolean).join(' · ')}</p>
@@ -179,7 +179,7 @@ function MyHelpLine({ r }: { r: RescueRequest }) {
 
 /** Use-a-skip / ask-for-help card for a PENDING day. */
 export function SkipCard({ date }: { date: E.ISODate }) {
-  const { snapshot, world, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet } = useApp()
+  const { snapshot, world, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet, practice } = useApp()
   const [confirm, setConfirm] = useState(false)
   const info = E.getDayInfo(date)
   const wallet = walletOf(snapshot, me.id, date)
@@ -188,13 +188,15 @@ export function SkipCard({ date }: { date: E.ISODate }) {
   const log = findLogIn(snapshot, me.id, date)
   const day = dayPhrase(date, today)
   const ask = () => {
-    if (activeGroup) void run(() => backend.requestRescue(date, activeGroup.id), `Asked ${activeGroup.name} for help ${day}. They each get a 🔔 🤝`)
+    if (!activeGroup) return
+    const asked = practice ? "That's how you ask for help! This was practice, so nobody hears about it." : `Asked ${activeGroup.name} for help ${day}. They each get a 🔔 🤝`
+    void run(() => backend.requestRescue(date, activeGroup.id), asked)
   }
 
   const helping = helpingOn(snapshot, me.id, date)
   if (helping.length > 0) {
     return (
-      <section className="card p-4">
+      <section data-tour="rest" className="card p-4">
         <div className="font-display text-lg font-semibold">🦸 No rest {day}</div>
         <p className="text-sm font-bold text-ink-soft">
           {helping.some((r) => r.accepted_at) ? "You're helping" : 'You offered to help'} {namesOf(snapshot, helping.map((r) => r.target_user_id))}, so your
@@ -216,7 +218,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
       ? `Not enough skips left: this Boss Day costs ${info.skipCost}.`
       : `You have no more skips for ${E.MONTH_NAMES[E.parseISODate(date).monthIndex]}.`
     return (
-      <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
+      <section data-tour="rest" className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
         <div className="flex-1">
           <div className="font-display text-lg font-semibold">😴 {!live ? 'Plan a rest day?' : log?.skip_planned ? `Skipping ${date === today ? 'today' : E.formatWeekdayDate(date)}` : 'Need a rest day?'}</div>
           <p className="text-sm font-bold text-ink-soft">
@@ -247,12 +249,12 @@ export function SkipCard({ date }: { date: E.ISODate }) {
             </div>
           )}
           {activeGroup && !sos && !log?.skip_planned && (
-            <button type="button" disabled={busy} onClick={ask} className="mt-1 text-sm font-extrabold text-sky-ink underline underline-offset-2">
+            <button type="button" data-tour="rest-tap" disabled={busy} onClick={ask} className="mt-1 text-sm font-extrabold text-sky-ink underline underline-offset-2">
               🤝 Or ask a friend to do this workout
             </button>
           )}
         </div>
-        <div className="relative">
+        <div data-tour="rest-tap" className="relative">
           <Toggle
             checked={!!log?.skip_planned}
             disabled={busy || blocked}
@@ -283,7 +285,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
     // With every skip set aside, leaving today open isn't covered.
     const uncovered = !sos && !doneElsewhere(world, snapshot.groupId, me.id, date) && ['MISSED', 'OUT'].includes(endingOf(snapshot, me, today))
     return (
-      <section className="card flex flex-col items-center gap-3 p-4 sm:flex-row">
+      <section data-tour="rest" className="card flex flex-col items-center gap-3 p-4 sm:flex-row">
         <div className="flex-1 text-center sm:text-left">
           <div className="font-display text-lg font-semibold">😴 Need a rest day?</div>
           <p className="text-sm font-bold text-ink-soft">
@@ -298,11 +300,11 @@ export function SkipCard({ date }: { date: E.ISODate }) {
           {sos && <MyHelpLine r={sos} />}
         </div>
         <div className="flex flex-wrap justify-center gap-2">
-          <ChunkyButton tone="white" onClick={() => setConfirm(true)}>
+          <ChunkyButton data-tour="rest-tap" tone="white" onClick={() => setConfirm(true)}>
             {info.isBoss && <Lock className="size-4 text-amber-ink" />} Use {info.skipCost} skip{info.skipCost > 1 ? 's' : ''}
           </ChunkyButton>
           {activeGroup && !sos && (
-            <ChunkyButton tone="white" disabled={busy} onClick={ask}>
+            <ChunkyButton data-tour="rest-tap" tone="white" disabled={busy} onClick={ask}>
               🤝 Ask for help
             </ChunkyButton>
           )}
@@ -358,7 +360,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
         ? "only a friend can still save it, tomorrow: this month's grace period is used up"
         : `your ${E.GRACE_DAYS} grace days for this month start`
   return (
-    <section className="card space-y-3 border-sos/60 bg-sos-wash/40 p-4">
+    <section data-tour="rest" className="card space-y-3 border-sos/60 bg-sos-wash/40 p-4">
       <div className="font-display text-lg font-semibold text-sos-ink">🆘 Not enough skips to rest today</div>
       <p className="text-sm font-bold text-ink">
         You have {wallet.expiringLeft} expiring + {wallet.banked} reserved{info.isBoss ? ` and this Boss Day costs ${E.BOSS_SKIP_COST}` : ''}.
@@ -366,7 +368,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
         {activeGroup && ` If it closes unfinished at ${E.CUTOFF}, ${ifMissed}.`}
       </p>
       {!sos && activeGroup && (
-        <ChunkyButton tone="sos" disabled={busy} onClick={ask}>
+        <ChunkyButton data-tour="rest-tap" tone="sos" disabled={busy} onClick={ask}>
           Ask {activeGroup.emoji} {activeGroup.name} for help
         </ChunkyButton>
       )}

@@ -5,6 +5,7 @@ import { isOwner } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { DayPlanSetting } from './DayPlanSetting'
+import { InstallSetting } from './InstallApp'
 import { NotificationSettings } from './NotificationSettings'
 import { ReinstateButton, StatusPills } from './PlayerBadges'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
@@ -85,6 +86,7 @@ export function SettingsPanel() {
   return (
     <div className="space-y-4">
       <DayPlanSetting />
+      <InstallSetting />
       <NotificationSettings />
       <GroupAdmin />
       <section className="card space-y-3 p-4">
