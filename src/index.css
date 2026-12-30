@@ -37,6 +37,7 @@
   --animate-pulse-soft: pulse-soft 1.8s ease-in-out infinite;
 
   --animate-late: late 0.2s ease-out 0.7s both;
+  --animate-hint: late 0.12s ease-out 0.12s both;
 
   @keyframes late {
     from { opacity: 0; }

@@ -15,7 +15,7 @@ const LEGEND: { label: string; swatch: string }[] = [
   { label: 'Its skip was pulled 🪝', swatch: 'bg-amber-wash border-2 border-dashed border-amber-pop' },
   { label: 'Helped', swatch: 'bg-sky-pop' },
   { label: 'Missed', swatch: 'bg-sos' },
-  { label: `Boss Day 🔒 (${E.BOSS_SKIP_COST} skips)`, swatch: 'bg-white ring-2 ring-amber-pop' },
+  { label: `Boss Day 🔒 (${E.BOSS_SKIP_COST} skips)`, swatch: 'bg-sun/65 border-2 border-amber-pop' },
   { label: 'Day 100/200/300 🌟', swatch: 'bg-violet-100 ring-2 ring-violet-300' },
   ...(E.ENABLE_SEPT_GIFT ? [{ label: 'Sept 1 +3 gift 🎁', swatch: 'bg-mint-wash' }] : []),
 ]
