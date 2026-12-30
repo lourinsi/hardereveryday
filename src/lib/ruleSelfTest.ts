@@ -40,7 +40,7 @@ const ANCHORS: Anchor[] = [
   { date: '2027-12-28', doy: 362, type: 'CARDIO_CORE', tenths: 138 },
   { date: '2027-12-29', doy: 363, type: 'STRENGTH', pushups: 139 },
   { date: '2027-12-30', doy: 364, type: 'CARDIO_CORE', tenths: 140, plank: '21:00', jumps: 2800 },
-  { date: '2027-12-31', doy: 365, type: 'STRENGTH', boss: true, pushups: 365, pullups: 92, squats: 1095 },
+  { date: '2027-12-31', doy: 365, type: 'STRENGTH', boss: true, pushups: 365, pullups: 73, squats: 1095 },
 ]
 
 const SPECIALS = [
@@ -179,10 +179,10 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('all-specials cardio days', withSpecials.cardioDays, 179)
 
   // --- Integer scoring --------------------------------------------------------
-  eq('one of each exercise', E.workoutUnits(w({ pullups: 1, pushups: 1, squats: 1, distanceTenths: 1, plankSeconds: 1, jumps: 1 })), 720 + 180 + 60 + 180 + 20 + 9)
-  eq('1 pull-up = 4 push-ups = 12 squats',
-    [E.workoutUnits(w({ pullups: 1 })), E.workoutUnits(w({ pushups: 4 })), E.workoutUnits(w({ squats: 12 }))].join(),
-    '720,720,720')
+  eq('one of each exercise', E.workoutUnits(w({ pullups: 1, pushups: 1, squats: 1, distanceTenths: 1, plankSeconds: 1, jumps: 1 })), 900 + 180 + 60 + 180 + 20 + 9)
+  eq('1 pull-up = 5 push-ups = 15 squats',
+    [E.workoutUnits(w({ pullups: 1 })), E.workoutUnits(w({ pushups: 5 })), E.workoutUnits(w({ squats: 15 }))].join(),
+    '900,900,900')
   eq('10 push-ups = 1 km', E.workoutUnits(w({ pushups: 10 })), E.workoutUnits(w({ distanceTenths: 10 })))
   eq('points display rounds to 2 decimals', [60, 120, 180, 2760, 2820, 0].map(E.formatPoints).join(), '0.33,0.67,1,15.33,15.67,0')
   eq('units text', [E.formatUnits('STRENGTH', 240), E.formatUnits('CARDIO_CORE', 1800), E.formatUnits('CARDIO_CORE', 450)].join(), '1.33 pts,1.0 km,0.25 km')
@@ -209,8 +209,8 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('the same on a day shown as cardio', E.summarizeWorkout('CARDIO_CORE', split), '0.5 km + 5 push-ups')
   eq('8 of them push-ups: the run makes up the rest', E.summarizeWorkout('STRENGTH', E.rebalance(d10.exercises, split, ['pushups', 'distanceTenths'], 'pushups', 8, d10.requiredUnits)), '8 push-ups + 0.2 km')
   eq('without the run it is all push-ups', E.summarizeWorkout('STRENGTH', E.redistribute(d10.exercises, split, ['pushups'], d10.requiredUnits)), '10 push-ups')
-  eq('D31 alternatives', E.alternativesText(E.missionFor('2027-01-31', 'STRENGTH')), '8 pull-ups · 93 squats · 3.1 km run/walk · 4:39 plank · 620 jumps, or any mix')
-  eq('D30 alternatives as cardio', E.alternativesText(E.missionFor('2027-01-30', 'CARDIO_CORE')), '4:30 plank · 600 jumps · 30 push-ups · 8 pull-ups · 90 squats, or any mix')
+  eq('D31 alternatives', E.alternativesText(E.missionFor('2027-01-31', 'STRENGTH')), '7 pull-ups · 93 squats · 3.1 km run/walk · 4:39 plank · 620 jumps, or any mix')
+  eq('D30 alternatives as cardio', E.alternativesText(E.missionFor('2027-01-30', 'CARDIO_CORE')), '4:30 plank · 600 jumps · 30 push-ups · 6 pull-ups · 90 squats, or any mix')
   const may1 = E.missionFor('2027-05-01', 'STRENGTH')
   ok('May 1: 41 push-ups clear', E.evaluateWorkout(may1, w({ pushups: 41 })).cleared)
   // No 2× farming: finishing always needs exactly 1× (plus any friend you carry), and only

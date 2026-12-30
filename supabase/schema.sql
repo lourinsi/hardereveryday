@@ -91,9 +91,9 @@
 --   Special Event Days 100 / 200 / 300 only: the day number in push-ups for a
 --                 flat +3 reserved skips (once per member). Push-ups only — the event
 --                 can't be split into anything else (the Regular workout still can).
---   units = pushups*180 + pullups*720 + squats*60 + round(km*10)*180 + plank_seconds*20 + jumps*9
+--   units = pushups*180 + pullups*900 + squats*60 + round(km*10)*180 + plank_seconds*20 + jumps*9
 --                 1 point = 180 units = 1 push-up = 3 squats = 0.1 km = 9 s plank = 20 jumps, and a
---                 pull-up is 4 points. Points are shown rounded to 2 decimals (a squat: 0.33).
+--                 pull-up is 5 points. Points are shown rounded to 2 decimals (a squat: 0.33).
 --   Cleared at ≥ target×180. The load of a friend's day is stored in thirds of a point (target×3) and
 --   can be carried with any exercises (he_load_units). No 2× farming: the only ways
 --   to earn skips are a Special Event (+3), Help a Friend (+1, any day, skips left or not) and a
@@ -236,10 +236,10 @@ as $$
   end
 $$;
 
--- Units are 1/180 of a point, for all six exercises: pull-up 4 pts (720), push-up 1 pt (180), squat 1/3 pt (60).
+-- Units are 1/180 of a point, for all six exercises: pull-up 5 pts (900), push-up 1 pt (180), squat 1/3 pt (60).
 create or replace function public.he_strength_units(p_pullups int, p_pushups int, p_squats int)
 returns int language sql immutable set search_path = ''
-as $$ select coalesce(p_pullups, 0) * 720 + coalesce(p_pushups, 0) * 180 + coalesce(p_squats, 0) * 60 $$;
+as $$ select coalesce(p_pullups, 0) * 900 + coalesce(p_pushups, 0) * 180 + coalesce(p_squats, 0) * 60 $$;
 
 -- 0.1 km is a point as well (180), 1 s plank = 20, 1 jump = 9.
 create or replace function public.he_cardio_units(p_distance_km numeric, p_plank_seconds int, p_jumps int)

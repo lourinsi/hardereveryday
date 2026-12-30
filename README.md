@@ -8,7 +8,7 @@ A mobile-first PWA checklist for a small friend group (3–5 people) doing a 365
 |---|---|
 | Calendar | 💪 Push-ups every day: Jan 1 = 1, Jan 2 = 2, Jan 3 = 3. Every date is Asia/Manila time. |
 | 🔀 Your pick | Any day from today on can be switched to 🏃 Cardio / Core, or back, and it weighs the same: 10 push-ups = 1 km. The pick is per day and per group, and locks when the day is marked done. |
-| 🧩 Mix & match | All six exercises count on any day, whichever way it is shown: 10 push-ups are also done with 5 push-ups + 0.5 km. 1 point = 1 push-up = 3 squats = 0.1 km run/walk = 9 s plank = 20 jumps (skip rope or jumping jacks), and a pull-up is 4 points. A squat is shown as 0.33. |
+| 🧩 Mix & match | All six exercises count on any day, whichever way it is shown: 10 push-ups are also done with 5 push-ups + 0.5 km. 1 point = 1 push-up = 3 squats = 0.1 km run/walk = 9 s plank = 20 jumps (skip rope or jumping jacks), and a pull-up is 5 points. A squat is shown as 0.33. |
 | 🔁 Workout plan | What your days start as, for each person: *Push-ups every day* (the default) or *Every other day* (odd day-of-year = Strength, even = Cardio; skips never shift it). Every day can still be switched. Changing the plan leaves days you switched yourself, or already logged something on, as they are. |
 | ⏰ When a day runs | It opens at **midnight** and closes at **4:00 AM** the next morning. Between the two times both days are open, so a workout at 1 AM can finish yesterday or start today. Skips change over at 4:00 AM: until then on Feb 1, January's are the ones in use. A rest on a day that has just opened can be scheduled, and is paid when it closes. |
 | 👋 Joining late | Any time in the year. Your first day is the date you join, with the number everyone has that day (join on Mar 10: 30 push-ups). The days before don't count: no missed days, no skips used, nothing to catch up on. Join after 9:00 PM, and you start the next day. Of the month you join you get the 4 expiring skips less one for each full week of it you missed (start on the 8th–14th: 3, 15th–21st: 2, 22nd–28th: 1, later: none), but not its reserved one, and nothing of earlier months: the reserved one, and the perfect month, start with the next 1st. |
@@ -115,11 +115,11 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 |---|---|
 | Jan 1 · Day 1 | 1 push-up (or 1 pull-up, or 3 squats) |
 | Jan 2 · Day 2 | 2 push-ups. Switch it to cardio: 0.2 km = 0:18 plank = 40 jumps. Tick all three boxes and the split still adds up to 100% |
-| Jan 31 · Jan Boss 🔒 | 31 push-ups or 3.1 km. Push-ups + Pull-ups splits into 19 + 3, Push-ups + Run into 15 + 1.6 km. Resting costs 3 skips; Jan 30 is a normal day |
+| Jan 31 · Jan Boss 🔒 | 31 push-ups or 3.1 km. Push-ups + Pull-ups splits into 16 + 3, Push-ups + Run into 15 + 1.6 km. Resting costs 3 skips; Jan 30 is a normal day |
 | Feb 1 · New month 🏅 | Day 32 is 11 push-ups or 1.1 km. If you used no skips in January, your ledger shows +1 for the perfect month |
 | Apr 10 · Day 100 ⭐ | Three choices at the top of the mission card: Strength (40 push-ups), Cardio (4.0 km), or 100 push-ups for +3 reserved skips |
 | Jul 19 · Day 200 ⭐ / Oct 27 · Day 300 ⭐ | 79 push-ups, 7.9 km or 200 push-ups; 117 push-ups, 11.7 km or 300 push-ups |
-| Dec 31 · Final Boss 🔒 | 365 push-ups (92 pull-ups, 1,095 squats) or 36.5 km (54:45 plank, 7,300 jumps) |
+| Dec 31 · Final Boss 🔒 | 365 push-ups (73 pull-ups, 1,095 squats) or 36.5 km (54:45 plank, 7,300 jumps) |
 
 - Dates you jump over with a preset are played for you, the way you planned them. To see a day close the way *you* left it, use the clock instead: at **9:00 PM** the evening reminders start in the 🔔, **2:00 AM** is still the same challenge day, and at **4:05 AM** it has just closed. Finished if you tapped FINISHED, otherwise a skip covers it, otherwise missed.
 - To forget a day: leave it open and go to 4:05 AM. The app asks about it, and logging it late (with a note, or the proof box) brings the skip back.

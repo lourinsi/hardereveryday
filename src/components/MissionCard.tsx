@@ -152,8 +152,8 @@ export function MissionCard({
           </p>
           <p className="relative text-center text-[13px] font-semibold text-ink-soft">
             {strength
-              ? '(1 pt = 1 push-up = 3 squats = 0.1 km = 9 sec plank = 20 jumps · 1 pull-up = 4 pts)'
-              : '(0.1 km = 9 sec plank = 20 jumps = 1 push-up = 3 squats · 1 pull-up = 0.4 km)'}
+              ? '(1 pt = 1 push-up = 3 squats = 0.1 km = 9 sec plank = 20 jumps · 1 pull-up = 5 pts)'
+              : '(0.1 km = 9 sec plank = 20 jumps = 1 push-up = 3 squats · 1 pull-up = 0.5 km)'}
           </p>
           <p className="relative mb-3 text-center text-xs font-bold text-sky-ink/80">
             Solo options: {E.missionEquivalents(mission).join(' · ')}
