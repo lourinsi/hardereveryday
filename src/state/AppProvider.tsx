@@ -5,8 +5,9 @@ import { Splash } from '../components/Splash'
 import type { DemoBackend } from '../lib/demoBackend'
 import * as E from '../lib/harderEveryday'
 import { capital } from '../lib/notifications'
+import { practiceBackend, withPractice, type Practice } from '../lib/practice'
 import { membersOf, myGroups, personalSpace, scopeToGroup, withDayEdits, workoutPatch, type DayPatch } from '../lib/selectors'
-import { OfflineError, type Backend, type World } from '../lib/types'
+import { OfflineError, type Backend, type DailyLog, type Snapshot, type World } from '../lib/types'
 import {
   AppContext,
   readStoredGroup,
@@ -29,6 +30,8 @@ let needs: { months: readonly string[]; today: E.ISODate } = { months: [], today
 let dayEditSeq = 0
 /** The address on screen. */
 let shownHash = ''
+/** The game on screen, for what is tried out during the tour. */
+let shownSnapshot: Snapshot | null = null
 /** The last write per group, day and kind of change (skip, strength / cardio, workout). A newer one takes the place of any still waiting. These never reject. */
 const dayWrites = new Map<string, Promise<void>>()
 /** The last write per group and day, whatever its kind, so changes to a day reach the server in order. */
@@ -79,7 +82,9 @@ const POLL_MS = 60_000
 export function AppProvider({ backend, demo, children }: { backend: Backend; demo: DemoBackend | null; children: ReactNode }) {
   const [loaded, setLoaded] = useState<World | null>(null)
   const [dayEdits, setDayEdits] = useState<DayEdit[]>([])
-  const world = useMemo(() => loaded && withDayEdits(loaded, dayEdits), [loaded, dayEdits])
+  const edited = useMemo(() => loaded && withDayEdits(loaded, dayEdits), [loaded, dayEdits])
+  const [practice, setPractice] = useState<Practice | null>(null)
+  const practising = practice !== null
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadedAt, setLoadedAt] = useState(0)
   const [live, setLive] = useState(true)
@@ -102,13 +107,26 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const [groupPref, setGroupPref] = useState(() => parseRoute(window.location.hash).group ?? (demo ? null : readStoredGroup()))
   const [groupSheet, openGroupSheet] = useState<GroupSheetView | null>(null)
   const [tourAgain, setTourAgain] = useState(false)
-  const groups = useMemo(() => (world ? myGroups(world) : []), [world])
+  const groups = useMemo(() => (edited ? myGroups(edited) : []), [edited])
   const activeGroup = groups.find((g) => g.id === groupPref) ?? groups[0] ?? null
   const activeGroupId = activeGroup?.id ?? null
   const otherGroups = useMemo(() => groups.filter((g) => g.id !== activeGroupId), [groups, activeGroupId])
   /** The game on screen: a group's, or my "Just me" space while I'm in none. */
-  const spaceId = activeGroupId ?? (world && personalSpace(world)?.id) ?? null
+  const spaceId = activeGroupId ?? (edited && personalSpace(edited)?.id) ?? null
+  const world = useMemo(() => (edited && practice && spaceId ? withPractice(edited, spaceId, practice) : edited), [edited, practice, spaceId])
   const snapshot = useMemo(() => (world && spaceId ? scopeToGroup(world, spaceId) : null), [world, spaceId])
+  useEffect(() => {
+    shownSnapshot = snapshot
+  }, [snapshot])
+  const practise = useCallback(
+    (date: E.ISODate, patch: Partial<DailyLog>) => setPractice((p) => p && { ...p, [date]: { ...p[date], ...patch } }),
+    [],
+  )
+  /** The backend the pages get: during the tour, one that saves nothing. */
+  const pageBackend = useMemo(
+    () => (practising ? practiceBackend(backend, () => shownSnapshot, practise) : backend),
+    [practising, backend, practise],
+  )
   const savingSkips = useMemo(
     () => new Set(dayEdits.filter((x) => 'skip_planned' in x.patch && x.settledBy === undefined && x.groupId === spaceId).map((x) => x.date)),
     [dayEdits, spaceId],
@@ -373,12 +391,13 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     (kind: string, date: E.ISODate, patch: DayPatch, what: string, save: (groupId: string) => Promise<unknown>, typing = false) => {
       const groupId = spaceId
       if (!groupId) return
+      if (practising) return practise(date, patch)
       const key = [groupId, date, kind].join('|')
       const edit: DayEdit = { id: ++dayEditSeq, key, groupId, date, patch, what, save: () => save(groupId), keep: typing }
       setDayEdits((list) => [...list.filter((x) => x.key !== key), edit])
       sendEdit(edit, typing ? pauseInTyping() : undefined)
     },
-    [sendEdit, spaceId],
+    [sendEdit, spaceId, practising, practise],
   )
   // Workouts that couldn't be sent go out once there is a connection, unless the day has been settled since.
   useEffect(() => {
@@ -461,12 +480,14 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const openDateView = useCallback(
     (date: E.ISODate) => {
       const grid: Route = { tab: 'calendar', date: null, month: calendarMonth, friend: friendParam(calendarPersonId), group: activeGroupId }
+      // The tour leaves no trail of pages behind for the Back button.
+      if (practising) return go({ ...grid, date, month: null }, 'replace', historyState())
       // Pin the grid's month and friend on its own entry, so Back lands exactly where you were.
       go(grid, 'replace', historyState())
       go({ ...grid, date, month: null }, 'push', { heDateView: true })
       window.scrollTo({ top: 0, behavior: 'instant' })
     },
-    [go, calendarMonth, calendarPersonId, friendParam, activeGroupId],
+    [go, calendarMonth, calendarPersonId, friendParam, activeGroupId, practising],
   )
 
   const stepDateView = useCallback(
@@ -521,7 +542,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     () =>
       snapshot && world && me
         ? {
-            backend,
+            backend: pageBackend,
             demo,
             snapshot,
             world,
@@ -533,6 +554,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             openGroupSheet,
             tourAgain,
             setTourAgain,
+            practice,
+            setPractice,
             me,
             today,
             selectedDate,
@@ -569,7 +592,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
           }
         : null,
     [
-      backend,
+      pageBackend,
       demo,
       snapshot,
       world,
@@ -579,6 +602,7 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       setActiveGroup,
       groupSheet,
       tourAgain,
+      practice,
       me,
       today,
       selectedDate,

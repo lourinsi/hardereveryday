@@ -68,10 +68,18 @@ The 🔔 in the header covers all your groups, on every tab. Tapping a notificat
 | 9:00 PM | Your day isn't finished: how far you are, and what leaving it costs. A missed day whose deadline is tonight. A friend who counts on your help. Or all is done, and a group chat still needs your video |
 | 11:00 PM | The same once more, if that's still so |
 
-- **iPhone:** needs iOS 16.4 or later, and the app on the Home Screen (Safari → Share → *Add to Home Screen*). Open it from there, then turn them on.
+- **iPhone:** needs iOS 16.4 or later, and the [app on the Home Screen](#on-your-phone). Open it from there, then turn them on.
 - **Android and computers:** Chrome, Edge or Firefox. Browsers inside other apps, such as Messenger's, can't do it: the bell says so.
 - Signing out turns them off on that device. Demo Mode has none.
 - The switch only shows up once the server can send them: see [Phone notifications](#phone-notifications) below.
+
+## On your phone
+
+There is no app store version: the site installs itself, on Android and iPhone alike, and updates itself too. The Today tab offers it on a phone that doesn't have it yet, and *Rules → App on your phone* always has the steps.
+
+- **Android:** open the site in Chrome and tap *Install the app*, or **⋮** → *Add to Home screen* → *Install*.
+- **iPhone:** open the site in Safari, tap Share (behind **•••** on newer ones) → *Add to Home Screen* → *Add*. The installed app keeps its own login, so join your group from the invite link first and then sign in once more there.
+- **From Messenger or Instagram:** their built-in browsers can't install anything, and Google refuses to sign people in there. The app notices and says how to open it in a real browser.
 
 ## Quick start (Demo Mode)
 
@@ -121,7 +129,7 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 - The group you're viewing is a dropdown at the top of Today, Calendar and Friends.
 - Reserved skips sit in the header on every tab, next to *Scheduled*, which lists your coming rest days, what each will use, and any you're short for; expiring skips sit with their month (the Calendar's month card, the date bar, each member row).
 - Your avatar (top right on every tab) opens *My profile*: name, avatar, color and *Sign out*.
-- A short **guided tour** (`src/components/Tour.tsx`) opens the first time someone is in the app: once per account on each device, and once per tab in the demo. *I know what I'm doing* skips it; *Take the tour* at the top of the Rules tab starts it again.
+- A short **guided tour** (`src/components/Tour.tsx`) opens the first time someone is in the app: once per account on each device, and once per tab in the demo. What a step is about can be tried out right there: tick exercises, tap FINISHED, take a skip, plan a day on the calendar, ask for help or offer it. That is only practice (`src/lib/practice.ts`): it shows on screen, nothing is saved or sent, and it is gone when the tour moves on. *I know what I'm doing* skips it; *Take the tour* at the top of the Rules tab starts it again.
 - The **Rules** tab holds the cheat sheet, your skip ledger, admin tools, *Reset Demo Data* and *Export JSON backup*.
 
 ## Go live with Supabase
@@ -214,6 +222,7 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 | `src/lib/emails.ts` | Emails: what of someone's bell goes out, and how it looks |
 | `supabase/functions/send-email/` | Sends the emails through Gmail. When there can be something new is decided in `schema.sql` (`he_emails_due`) |
 | `supabase/functions/send-push/` | Sends the phone notifications. What is due is decided in `schema.sql` (`he_due_pushes`) |
+| `src/lib/install.ts`, `src/components/InstallApp.tsx` | Getting the app on a phone's Home Screen, and noticing browsers that can't |
 | `src/lib/invite.ts` | Invite codes and the `?join=` link |
 | `src/state/` | App state: clock, loading and catching up, active group, tabs, open sheets and the Back button, toasts |
 | `src/components/` | UI for the Today, Calendar, Friends and Rules tabs |

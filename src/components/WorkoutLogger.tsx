@@ -81,7 +81,8 @@ export function WorkoutLogger({
   /** Whose log this is, when it isn't yours: shown read-only. */
   ownerName?: string
 }) {
-  const { backend, run, busy, notify, celebrate, today, isLive, snapshot, world, activeGroup, otherGroups, setDayType, saveWorkout, unsavedWorkouts } = useApp()
+  const { backend, run, busy, notify, celebrate, today, isLive, snapshot, world, activeGroup, otherGroups, setDayType, saveWorkout, unsavedWorkouts, practice } = useApp()
+  const keepsDraft = editable && !practice
   const planning = info.date > today && !isLive(info.date)
   const committedLoad = log?.rescue_carry_units ?? 0
   const load = committedLoad + reservedLoad
@@ -92,7 +93,7 @@ export function WorkoutLogger({
   const draftKey = [snapshot.meId, snapshot.groupId, info.date].join('|')
   const base = `${savedPath}|${savedSig}`
   const [draft] = useState(() => {
-    const kept = editable ? drafts.get(draftKey) : undefined
+    const kept = keepsDraft ? drafts.get(draftKey) : undefined
     return kept?.base === base ? kept : undefined
   })
   const [path, setPath] = useState<MissionPath>(draft?.path ?? savedPath)
@@ -132,10 +133,10 @@ export function WorkoutLogger({
   const clean = E.sanitizeWorkout(mission, values)
   const dirty = path !== savedPath || JSON.stringify(clean) !== JSON.stringify(E.sanitizeWorkout(mission, saved))
   useEffect(() => {
-    if (!editable) return
+    if (!keepsDraft) return
     if (dirty) drafts.set(draftKey, { path, values, checked, autoSplit, base })
     else drafts.delete(draftKey)
-  }, [editable, dirty, draftKey, path, values, checked, autoSplit, base])
+  }, [keepsDraft, dirty, draftKey, path, values, checked, autoSplit, base])
   // A Special Event is push-ups only: one row, nothing to split.
   const defs = mission.exercises
   const single = defs.length === 1

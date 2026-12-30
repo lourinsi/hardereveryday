@@ -11,11 +11,12 @@ import { WorkoutLogger } from './WorkoutLogger'
  * Whoever is out of the game can go on logging today's workout, for fun.
  */
 export function DayPlanner({ date, userId }: { date: E.ISODate; userId?: string }) {
-  const { snapshot, me, today, isLive, canPlan } = useApp()
+  const { snapshot, me, today, isLive, canPlan, practice } = useApp()
   const person = snapshot.profiles.find((p) => p.id === userId) ?? me
   const isMe = person.id === me.id
   const log = findLogIn(snapshot, person.id, date)
-  const canFinish = isMe && isLive(date)
+  // The tour lets them try it before Day 1 as well.
+  const canFinish = isMe && (isLive(date) || (!!practice && canPlan(date) && date === E.clampToChallenge(today)))
   const editable = canFinish || (isMe && canPlan(date))
   const pending = !log || log.status === 'PENDING'
   const showLogger = pending || E.isWorkoutDone(log.status)

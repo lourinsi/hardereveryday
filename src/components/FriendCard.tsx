@@ -110,6 +110,7 @@ export function FriendCard({ profile, date, onHelp }: { profile: Profile; date: 
         {helpable && onHelp && (
           <button
             type="button"
+            data-tour="help"
             onClick={() => onHelp(profile)}
             className={cx(
               'btn-press inline-flex items-center gap-1.5 rounded-2xl border-2 px-3 py-2 font-display text-sm font-semibold uppercase',
