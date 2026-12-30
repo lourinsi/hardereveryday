@@ -24,6 +24,7 @@ export function BottomNav() {
             return (
               <button
                 key={id}
+                data-tour={`nav-${id}`}
                 type="button"
                 onClick={() => {
                   if (id === 'today') setSelectedDate(clampToChallenge(today))

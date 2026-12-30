@@ -89,7 +89,7 @@ export function Header() {
       </svg>
       <div className="relative mx-auto max-w-2xl px-4">
         <div className="mb-2 flex flex-wrap items-center gap-1 min-[400px]:gap-1.5">
-          <div className="flex gap-1 min-[400px]:gap-1.5">
+          <div data-tour="skips" className="flex gap-1 min-[400px]:gap-1.5">
             <ReservedSkipsChip />
             <ScheduledSkipsChip />
           </div>

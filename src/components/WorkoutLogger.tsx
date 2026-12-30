@@ -329,6 +329,7 @@ export function WorkoutLogger({
           )}
         </div>
 
+        <div data-tour="workout">
         <ul className="divide-y-2 divide-dashed divide-line">{own.map(row)}</ul>
         {mix && (
           <>
@@ -351,6 +352,7 @@ export function WorkoutLogger({
             {showMix && <ul className="divide-y-2 divide-dashed divide-line">{others.map(row)}</ul>}
           </>
         )}
+        </div>
 
         {alsoOptions.map(({ group, resting, on }) => (
           <div key={group.id} className="mt-3 rounded-2xl border-2 border-violet-200 bg-violet-50 px-3 py-2">
@@ -367,7 +369,7 @@ export function WorkoutLogger({
           </div>
         ))}
 
-        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div data-tour="finish" className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
           {!ownerName && (
             <ChunkyButton
               size="lg"

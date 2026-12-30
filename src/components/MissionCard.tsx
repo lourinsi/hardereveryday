@@ -118,6 +118,7 @@ export function MissionCard({
   const status = percent >= 100 ? (special ? 'SPECIAL CLEARED!' : 'CLEARED!') : 'DONE'
   return (
     <section
+      data-tour="mission"
       className={cx(
         'relative overflow-hidden rounded-[1.75rem] border-[3px] bg-gradient-to-b from-sky-wash to-sky-soft p-4 sm:p-5',
         special

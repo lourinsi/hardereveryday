@@ -121,6 +121,7 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 - The group you're viewing is a dropdown at the top of Today, Calendar and Friends.
 - Reserved skips sit in the header on every tab, next to *Scheduled*, which lists your coming rest days, what each will use, and any you're short for; expiring skips sit with their month (the Calendar's month card, the date bar, each member row).
 - Your avatar (top right on every tab) opens *My profile*: name, avatar, color and *Sign out*.
+- A short **guided tour** (`src/components/Tour.tsx`) opens the first time someone is in the app: once per account on each device, and once per tab in the demo. *I know what I'm doing* skips it; *Take the tour* at the top of the Rules tab starts it again.
 - The **Rules** tab holds the cheat sheet, your skip ledger, admin tools, *Reset Demo Data* and *Export JSON backup*.
 
 ## Go live with Supabase

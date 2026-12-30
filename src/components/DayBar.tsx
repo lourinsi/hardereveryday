@@ -80,7 +80,7 @@ export function DayBar({
         </button>
       </div>
       <div className="relative -mt-1.5 flex justify-center">
-        <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className="btn-press flex rounded-full">
+        <button type="button" data-tour="month-skips" aria-haspopup="dialog" onClick={() => setOpen(true)} className="btn-press flex rounded-full">
           <MonthSkipsChip userId={person.id} date={date} opensCalendar />
         </button>
       </div>
