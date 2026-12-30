@@ -126,8 +126,8 @@ export function RulesTab() {
             <ExerciseIcon kind="pullups" className="size-10" />
             <ExerciseIcon kind="squats" className="size-10" />
           </div>
-          <p className="font-display text-lg">1 pull-up = 4 push-ups = 12 squats</p>
-          <p>Push-up = 1 pt · pull-up = 4 pts · squat = 0.33 pt (3 squats = 1 pt)</p>
+          <p className="font-display text-lg">1 pull-up = 5 push-ups = 15 squats</p>
+          <p>Push-up = 1 pt · pull-up = 5 pts · squat = 0.33 pt (3 squats = 1 pt)</p>
           <p>
             Day 1: {E.targetText('STRENGTH', first)} → Dec 31: {E.targetText('STRENGTH', finalBoss)}
           </p>
@@ -352,7 +352,7 @@ export function RulesTab() {
           <details className="pt-1">
             <summary className="cursor-pointer font-extrabold text-violet-700">Nerdy math (how the app scores)</summary>
             <p className="pt-1 text-xs">
-              Push-ups×180 + pull-ups×720 + squats×60 + tenths of a km×180 + plank sec×20 + jumps×9 ≥ target×180. Whole numbers only, so nobody
+              Push-ups×180 + pull-ups×900 + squats×60 + tenths of a km×180 + plank sec×20 + jumps×9 ≥ target×180. Whole numbers only, so nobody
               is ever short by a rounding error.
             </p>
           </details>

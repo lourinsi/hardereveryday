@@ -6,8 +6,8 @@
  * A challenge day opens at midnight and runs until 4:00 AM the next morning (isOpenDay). Targets
  * are computed from the date — the 365 days are never stored. All six exercises score on one integer scale:
  *
- *   units = pushups*180 + pullups*720 + squats*60 + distanceTenths*180 + plankSeconds*20 + jumps*9
- *   1 point = 180 units = 1 push-up = 3 squats = 0.1 km = 9 sec plank = 20 jumps; a pull-up is 4 points
+ *   units = pushups*180 + pullups*900 + squats*60 + distanceTenths*180 + plankSeconds*20 + jumps*9
+ *   1 point = 180 units = 1 push-up = 3 squats = 0.1 km = 9 sec plank = 20 jumps; a pull-up is 5 points
  *   (a squat is exactly 1/3 pt, shown rounded as 0.33)
  *
  * Every day has one number: that many push-ups, or that many tenths of a km, so 10 push-ups = 1 km. Strength and
@@ -443,7 +443,7 @@ export function missionFor(iso: ISODate, type: DayType, mode: DayMode = 'REGULAR
 
 export const STRENGTH_EXERCISES: readonly ExerciseDef[] = [
   { key: 'pushups', family: 'STRENGTH', label: 'Push-ups', unitValue: 180, step: 1, rate: { STRENGTH: '1 pt each', CARDIO_CORE: '1 = 0.1 km' }, singular: 'push-up', plural: 'push-ups' },
-  { key: 'pullups', family: 'STRENGTH', label: 'Pull-ups', unitValue: 720, step: 1, rate: { STRENGTH: '4 pts each', CARDIO_CORE: '1 = 0.4 km' }, singular: 'pull-up', plural: 'pull-ups' },
+  { key: 'pullups', family: 'STRENGTH', label: 'Pull-ups', unitValue: 900, step: 1, rate: { STRENGTH: '5 pts each', CARDIO_CORE: '1 = 0.5 km' }, singular: 'pull-up', plural: 'pull-ups' },
   { key: 'squats', family: 'STRENGTH', label: 'Squats', unitValue: 60, step: 1, rate: { STRENGTH: '0.33 pt each · 3 = 1 pt', CARDIO_CORE: '3 = 0.1 km' }, singular: 'squat', plural: 'squats' },
 ]
 
@@ -698,13 +698,13 @@ export function targetText(family: DayType, target: number): string {
 }
 
 /**
- * The mission with one exercise only: ["31 push-ups", "8 pull-ups", "93 squats", "3.1 km run/walk", "4:39 plank", "620 jumps"]
+ * The mission with one exercise only: ["31 push-ups", "7 pull-ups", "93 squats", "3.1 km run/walk", "4:39 plank", "620 jumps"]
  * (a Special Event: ["100 push-ups"]).
  */
 export const missionEquivalents = (mission: Mission, multiplier = 1): string[] =>
   mission.exercises.map((d) => exerciseText(d, singleExerciseTarget(mission, d.key, multiplier)))
 
-/** What else counts for a Regular day, after its headline: "8 pull-ups · 93 squats · 3.1 km run/walk · …, or any mix". */
+/** What else counts for a Regular day, after its headline: "7 pull-ups · 93 squats · 3.1 km run/walk · …, or any mix". */
 export const alternativesText = (mission: Mission): string => `${missionEquivalents(mission).slice(1).join(' · ')}, or any mix`
 
 // ---------------------------------------------------------------------------
