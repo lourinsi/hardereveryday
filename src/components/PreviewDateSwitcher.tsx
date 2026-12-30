@@ -136,7 +136,7 @@ function PreviewDateSwitcher({ demo, onDone }: { demo: DemoBackend; onDone: () =
           </ChunkyButton>
         </div>
         <p className="text-xs font-semibold text-violet-700">
-          At {E.CUTOFF} your day closes the way you left it: finished if you logged enough, else a free skip covers it until you say whether you forgot to log or
+          At {E.CUTOFF} your day closes the way you left it: finished if you tapped FINISHED, else a free skip covers it until you say whether you forgot to log or
           rested, else it&apos;s missed. The dates above are different: they play the days you jump over for you (⏩ autopilot).
         </p>
         <p className="text-xs font-semibold text-violet-700">

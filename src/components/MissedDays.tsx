@@ -156,9 +156,9 @@ function SkipSheet({ date, onClose }: { date: E.ISODate; onClose: () => void }) 
         ) : possible ? (
           <>
             <p className="font-semibold">
-              {cost} {have} But you set some aside for rest days you scheduled. Want to cancel {funds.cost - free > 1 ? 'some of these' : 'one of these'} and use {funds.cost - free > 1 ? 'those skips' : 'its skip'}?
+              {cost} {have} But you set some aside for rest days. Want to cancel {funds.cost - free > 1 ? 'some of these' : 'one of these'} and use {funds.cost - free > 1 ? 'those skips' : 'its skip'}?
             </p>
-            <ul aria-label="Scheduled rest days" className="max-h-[42dvh] space-y-2 overflow-y-auto pr-1">
+            <ul aria-label="Rest days" className="max-h-[42dvh] space-y-2 overflow-y-auto pr-1">
               {rests.map((x) => (
                 <RestOption
                   key={x.date}

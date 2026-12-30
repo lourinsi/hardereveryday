@@ -1,4 +1,4 @@
-import { ChevronDown, Link2, Link2Off, Save, Sparkles } from 'lucide-react'
+import { ChevronDown, Link2, Link2Off, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
@@ -20,7 +20,7 @@ const MIX_IN: Record<E.DayType, { icon: string; name: string; rate: string }> = 
   CARDIO_CORE: { icon: '🏃', name: 'cardio', rate: '0.1 km = 1 push-up' },
 }
 
-/** Numbers I haven't saved, per group and day: they are still there after a look at another page, unless what is saved has changed. */
+/** Changes to a finished workout that I haven't confirmed, per group and day: they are still there after a look at another page, unless what is saved has changed. */
 interface Draft {
   path: MissionPath
   values: E.WorkoutValues
@@ -31,13 +31,23 @@ interface Draft {
 }
 const drafts = new Map<string, Draft>()
 
+/** In place of a save button. `next`: what is left to do, since saved isn't finished. */
+function SaveStatus({ state, next }: { state?: 'SAVING' | 'OFFLINE'; next?: string }) {
+  return (
+    <p role="status" className={cx('mt-3 text-center text-xs font-bold', state === 'OFFLINE' ? 'text-sos-ink' : 'text-ink-soft')}>
+      {state === 'OFFLINE'
+        ? "📴 No connection, so this isn't saved yet. Keep the app open: it saves once you're back online."
+        : [`💾 ${state === 'SAVING' ? 'Saving…' : 'Changes save by themselves.'}`, next].filter(Boolean).join(' ')}
+    </p>
+  )
+}
+
 /**
- * Mission card + checkbox auto-balancer + action row. Owns the live
- * (unsaved) path and workout values. Remount it (via `key`) per date; within a
- * day it adopts stored values only when they change underneath (another
- * device, time-travel autopilot), so video toggles or partial saves never wipe
- * edits. Switching between strength and cardio is saved at once, so the calendar follows; the values
- * wait for a save. All six exercises count on a Regular day: its own kind is listed first, and the other
+ * Mission card + checkbox auto-balancer + action row. Owns the path and workout values on screen. Until the
+ * day is finished every change is saved by itself, so the calendar follows; a finished workout only changes
+ * with its Update button. Remount it (via `key`) per date; within a day it adopts stored values only when
+ * they change underneath (another device, time-travel autopilot), so nothing here wipes edits.
+ * All six exercises count on a Regular day: its own kind is listed first, and the other
  * one opens below it. With `ownerName` it shows a friend's log, read-only (no Finish button).
  * `forFun`: I'm out of the game, so finishing only counts for me.
  */
@@ -71,7 +81,7 @@ export function WorkoutLogger({
   /** Whose log this is, when it isn't yours: shown read-only. */
   ownerName?: string
 }) {
-  const { backend, run, busy, notify, celebrate, today, isLive, snapshot, world, activeGroup, otherGroups, setDayType } = useApp()
+  const { backend, run, busy, notify, celebrate, today, isLive, snapshot, world, activeGroup, otherGroups, setDayType, saveWorkout, unsavedWorkouts } = useApp()
   const planning = info.date > today && !isLive(info.date)
   const committedLoad = log?.rescue_carry_units ?? 0
   const load = committedLoad + reservedLoad
@@ -92,7 +102,7 @@ export function WorkoutLogger({
   if (savedPath !== synced.path || savedSig !== synced.sig) {
     setSynced({ path: savedPath, sig: savedSig })
     if (savedPath !== synced.path) setPath(savedPath)
-    if (savedSig !== synced.sig && savedSig !== JSON.stringify(values)) {
+    if (savedSig !== synced.sig && savedSig !== JSON.stringify(E.sanitizeWorkout(missionOfPath(info.date, path), values))) {
       setValues(saved)
       setChecked(checkedFrom(saved))
     }
@@ -137,12 +147,21 @@ export function WorkoutLogger({
   const counts = (k: E.ExerciseKey) => defs.some((d) => d.key === k)
   const countedBoxes = checked.filter(counts)
 
+  const autosaves = editable && !finished
+  /** New numbers from me: on screen at once, and saved unless the day is finished. */
+  const change = (next: E.WorkoutValues, on: E.Mission = mission) => {
+    setValues(next)
+    if (!autosaves) return
+    const kept = E.sanitizeWorkout(on, next)
+    if (on !== mission || JSON.stringify(kept) !== savedSig) saveWorkout(info.date, on, kept)
+  }
+
   const toggleBox = (key: E.ExerciseKey, on: boolean) => {
     const next = on ? [...checked, key] : checked.filter((k) => k !== key)
     const boxes = next.filter(counts)
     setChecked(next)
-    if (on) setValues(autoSplit ? E.autoFill(defs, boxes, target, values) : values)
-    else setValues(autoSplit ? E.redistribute(defs, { ...values, [key]: 0 }, boxes, target) : { ...values, [key]: 0 })
+    if (on) change(autoSplit ? E.autoFill(defs, boxes, target, values) : values)
+    else change(autoSplit ? E.redistribute(defs, { ...values, [key]: 0 }, boxes, target) : { ...values, [key]: 0 })
   }
 
   const setOne = (key: E.ExerciseKey, raw: number) => {
@@ -151,19 +170,22 @@ export function WorkoutLogger({
     const boxes = next.filter(counts)
     if (value === 0 && boxes.length > 1) return toggleBox(key, false)
     setChecked(next)
-    setValues(autoSplit ? E.rebalance(defs, values, boxes, key, value, target) : { ...values, [key]: value })
+    change(autoSplit ? E.rebalance(defs, values, boxes, key, value, target) : { ...values, [key]: value })
   }
 
   const choosePath = (p: MissionPath) => {
     if (p === path) return
     const next = missionOfPath(info.date, p)
     setPath(p)
-    if (next.mode === 'REGULAR' && p !== savedPath) setDayType(info.date, next.family)
     // Strength or cardio weighs the same, so what's ticked stays as it is. Only the Special Event has a target of its own.
-    if (next.mode !== mission.mode) {
+    if (next.mode === mission.mode) {
+      // A workout still waiting to be saved carries the day's kind with it.
+      if (unsavedWorkouts.has(info.date)) change(values, next)
+      else setDayType(info.date, next.family)
+    } else {
       const boxes = checked.filter((k) => next.exercises.some((d) => d.key === k))
       const nextTarget = E.finishNeed(next, next.mode === 'REGULAR' ? load : 0)
-      if (autoSplit && boxes.length) setValues(E.redistribute(next.exercises, values, boxes, nextTarget))
+      change(autoSplit && boxes.length ? E.redistribute(next.exercises, values, boxes, nextTarget) : values, next)
     }
     if (next.mode === 'SPECIAL_EVENT') {
       const only = next.exercises.length === 1 ? ` — ${next.exercises[0].label.toLowerCase()} only, no splitting` : ''
@@ -173,25 +195,22 @@ export function WorkoutLogger({
 
   const setAuto = (on: boolean) => {
     setAutoSplit(on)
-    if (on && countedBoxes.length) setValues(E.redistribute(defs, values, countedBoxes, target))
+    if (on && countedBoxes.length) change(E.redistribute(defs, values, countedBoxes, target))
   }
 
-  const save = (markFinished: boolean) =>
+  const finish = () =>
     run(
       () =>
         backend.logWorkout({
           groupId: snapshot.groupId,
-          alsoGroupIds: markFinished ? alsoOptions.filter((x) => x.on).map((x) => x.group.id) : [],
+          alsoGroupIds: alsoOptions.filter((x) => x.on).map((x) => x.group.id),
           date: info.date,
           type: mission.family,
           mode: mission.mode,
           values: clean,
-          markFinished,
+          markFinished: true,
         }),
       (res) => {
-        if (!markFinished) {
-          return planning ? `Plan saved 💾 — finish it on ${E.formatWeekdayDate(info.date)}` : `Progress saved 💾 — finish any time before ${info.date > today ? E.formatCutoff(E.addDays(info.date, 1)) : E.CUTOFF}`
-        }
         celebrate()
         const also = otherGroups.filter((g) => res.also?.includes(g.id))
         const there = also.length ? ` Counted in ${also.map(named).join(' and ')} too — send your video there as well 📹` : ''
@@ -339,8 +358,8 @@ export function WorkoutLogger({
             <p className="mt-0.5 text-xs font-bold text-violet-700">
               {resting
                 ? on
-                  ? 'This replaces the skip you scheduled there today, so you keep it.'
-                  : `You scheduled a skip there today. At ${E.CUTOFF} this workout counts instead, so you keep it either way.`
+                  ? 'This replaces your skip there today, so you keep it.'
+                  : `You're skipping today there. At ${E.CUTOFF} this workout counts instead, so you keep the skip either way.`
                 : on
                   ? 'One workout, done in both groups when you finish.'
                   : `Today stays open in ${group.name}. At ${E.CUTOFF} this workout counts there by itself.`}
@@ -355,7 +374,7 @@ export function WorkoutLogger({
               tone={special ? 'violet' : 'coral'}
               className="relative flex-1 overflow-hidden"
               disabled={busy || !canFinishNow}
-              onClick={() => void save(true)}
+              onClick={() => void finish()}
             >
               {canFinishNow && <span className="shine pointer-events-none absolute inset-0" />}
               <span aria-hidden="true">{special ? '🌟' : '🎉'}</span>
@@ -379,7 +398,7 @@ export function WorkoutLogger({
         {canFinish && editable && !canFinishNow && (
           <p className="mt-2 text-center text-sm font-bold text-ink-soft">
             {log?.skip_planned
-              ? 'Untick the scheduled skip before finishing this workout.'
+              ? 'Untick the skip before finishing this workout.'
               : `${
                   single && family === 'STRENGTH'
                     ? `${E.formatPoints(Math.max(0, needToFinish - units))} ${defs[0].plural}`
@@ -388,24 +407,19 @@ export function WorkoutLogger({
           </p>
         )}
 
-        {((!finished && editable) || special) && (
+        {autosaves && (
+          <SaveStatus
+            state={unsavedWorkouts.get(info.date)}
+            next={forFun ? undefined : `${planning ? 'This is only a plan: the' : 'The'} day counts once you ${planning ? 'do it and ' : ''}tap FINISHED${planning ? ' on the day' : ''}.${activeGroup ? ' Then send your video.' : ''}`}
+          />
+        )}
+
+        {special && (
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-            {!finished && editable && (
-              <button
-                type="button"
-                onClick={() => void save(false)}
-                disabled={busy || !dirty}
-                className="btn-press inline-flex items-center gap-1.5 rounded-full border-2 border-line-strong bg-white px-3.5 py-1.5 text-sm font-extrabold text-ink shadow-[0_3px_0_0_var(--color-line)] disabled:opacity-50"
-              >
-                <Save className="size-4" /> Save Partial Progress
-              </button>
-            )}
-            {special && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-white bg-gradient-to-r from-violet-400 to-violet-500 px-4 py-2 font-display text-[15px] font-semibold tracking-wide text-white shadow-[0_4px_0_0_#7c3aed]">
-                <Sparkles className="size-4 text-amber-200" />
-                {log?.status === 'SPECIAL_CLEARED' ? '+3 RESERVED SKIPS EARNED!' : 'SPECIAL EVENT = +3 RESERVED SKIPS'}
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-white bg-gradient-to-r from-violet-400 to-violet-500 px-4 py-2 font-display text-[15px] font-semibold tracking-wide text-white shadow-[0_4px_0_0_#7c3aed]">
+              <Sparkles className="size-4 text-amber-200" />
+              {log?.status === 'SPECIAL_CLEARED' ? '+3 RESERVED SKIPS EARNED!' : 'SPECIAL EVENT = +3 RESERVED SKIPS'}
+            </span>
           </div>
         )}
       </section>

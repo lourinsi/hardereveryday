@@ -35,7 +35,7 @@ const REASONS: Record<string, string> = {
   SKIP_BOSS_DAY: 'Rest day (Boss Day)',
   SKIP_DAY_AUTO: `Auto-skip at ${E.CUTOFF}`,
   SKIP_BOSS_DAY_AUTO: `Auto-skip at ${E.CUTOFF} (Boss Day)`,
-  SKIP_PULLED: 'Scheduled skip pulled for a missed day',
+  SKIP_PULLED: 'Skip for a missed day',
   SKIP_RETURNED: 'Back again: you logged the day late',
   // Ledger rows written by the earlier rule set.
   SKIP_LOCKED_DAY: 'Rest day (month-end)',
@@ -170,6 +170,7 @@ export function RulesTab() {
           <p>
             Every challenge day opens at <b>midnight</b> (Asia/Manila) and closes at <b>{E.CUTOFF}</b> the next morning. Between the two times both days are open: a
             workout at 1 AM can still finish yesterday, or already start today.
+            What you tick is saved right away, but the day only counts once you tap <b>FINISHED</b>. Then send your video.
           </p>
           <p>
             Skips change over at {E.CUTOFF}: until then on Feb 1, January&apos;s are the ones in use. A rest on a day that has just opened can be scheduled, and is paid when
@@ -277,7 +278,7 @@ export function RulesTab() {
             come back.
           </p>
           <p>
-            Log their workout on top of yours and it counts by itself at {E.CUTOFF}, or right away with “Mark as helped”. If it isn&apos;t all logged by then it doesn&apos;t
+            Log their workout on top of yours, tap FINISHED, and it counts by itself at {E.CUTOFF}, or right away with “Mark as helped”. If it isn&apos;t all finished by then it doesn&apos;t
             count, and you both get a 🔔.
           </p>
           <p>

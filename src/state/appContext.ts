@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { DemoBackend } from '../lib/demoBackend'
-import type { DayType, ISODate } from '../lib/harderEveryday'
+import type { DayType, ISODate, Mission, WorkoutValues } from '../lib/harderEveryday'
 import type { Backend, Group, Profile, Snapshot, World } from '../lib/types'
 
 export type TabId = 'today' | 'calendar' | 'friends' | 'rules'
@@ -84,6 +84,10 @@ export interface AppState {
   savingSkips: ReadonlySet<ISODate>
   /** Make one of my days strength or cardio. Shows at once, on the calendar too, and saves in the background like a skip. */
   setDayType: (date: ISODate, type: DayType) => void
+  /** Keep the workout of an unfinished day of mine as it is being filled in: shows at once and saves in the background. */
+  saveWorkout: (date: ISODate, mission: Mission, values: WorkoutValues) => void
+  /** Days in this group whose workout hasn't reached the server: on its way, or waiting for a connection. */
+  unsavedWorkouts: ReadonlyMap<ISODate, 'SAVING' | 'OFFLINE'>
   reload: () => Promise<void>
 }
 
@@ -129,6 +133,26 @@ export function readSeenReminders(userId: string): string[] {
 export function storeSeenReminders(userId: string, keys: readonly string[]) {
   try {
     localStorage.setItem(bellKey(userId), JSON.stringify(keys))
+  } catch {
+    /* ignore */
+  }
+}
+
+const welcomeKey = (userId: string) => `he.welcomed.${userId}`
+
+/** The welcome shows once for each account on each device. */
+export function readWelcomed(userId: string): boolean {
+  try {
+    return localStorage.getItem(welcomeKey(userId)) !== null
+  } catch {
+    // Without storage it would come back on every visit.
+    return true
+  }
+}
+
+export function storeWelcomed(userId: string) {
+  try {
+    localStorage.setItem(welcomeKey(userId), '1')
   } catch {
     /* ignore */
   }

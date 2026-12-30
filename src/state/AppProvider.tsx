@@ -5,8 +5,8 @@ import { Splash } from '../components/Splash'
 import type { DemoBackend } from '../lib/demoBackend'
 import * as E from '../lib/harderEveryday'
 import { capital } from '../lib/notifications'
-import { membersOf, myGroups, personalSpace, scopeToGroup, withDayEdits, type DayPatch } from '../lib/selectors'
-import type { Backend, World } from '../lib/types'
+import { membersOf, myGroups, personalSpace, scopeToGroup, withDayEdits, workoutPatch, type DayPatch } from '../lib/selectors'
+import { OfflineError, type Backend, type World } from '../lib/types'
 import {
   AppContext,
   readStoredGroup,
@@ -29,19 +29,41 @@ let needs: { months: readonly string[]; today: E.ISODate } = { months: [], today
 let dayEditSeq = 0
 /** The address on screen. */
 let shownHash = ''
-/** The last write per group, day and switch (skip, strength / cardio), so quick taps reach the server in order. These never reject. */
+/** The last write per group, day and kind of change (skip, strength / cardio, workout). A newer one takes the place of any still waiting. These never reject. */
 const dayWrites = new Map<string, Promise<void>>()
+/** The last write per group and day, whatever its kind, so changes to a day reach the server in order. */
+const dayQueues = new Map<string, Promise<void>>()
 
 /** A change to a day shown before the server has it. Dropped once load number `settledBy` (or later) arrives. */
 interface DayEdit {
   id: number
-  /** The switch it came from, on one day in one group. A newer edit takes its place. */
+  /** The kind of change, on one day in one group. A newer edit takes its place. */
   key: string
   groupId: string
   date: E.ISODate
   patch: DayPatch
+  /** Names it if saving fails. */
+  what: string
+  save: () => Promise<unknown>
+  /** Without a connection it stays on screen and is sent again, instead of being undone. */
+  keep: boolean
+  offline?: boolean
   settledBy?: number
 }
+
+/** How long a workout waits for the next tap, so a run of them is saved once. */
+const TYPING_MS = 500
+/** That pause, cut short when the app goes to the background. */
+const pauseInTyping = () =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', done)
+      resolve()
+    }
+    const timer = setTimeout(done, TYPING_MS)
+    document.addEventListener('visibilitychange', done)
+  })
 
 /** The time. The demo runs on its own clock, which Preview Date moves. */
 const readClock = (demo: DemoBackend | null) => (demo ? demo.now() : Date.now())
@@ -88,6 +110,15 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
   const snapshot = useMemo(() => (world && spaceId ? scopeToGroup(world, spaceId) : null), [world, spaceId])
   const savingSkips = useMemo(
     () => new Set(dayEdits.filter((x) => 'skip_planned' in x.patch && x.settledBy === undefined && x.groupId === spaceId).map((x) => x.date)),
+    [dayEdits, spaceId],
+  )
+  const unsavedWorkouts = useMemo(
+    () =>
+      new Map(
+        dayEdits
+          .filter((x) => 'pushups' in x.patch && x.settledBy === undefined && x.groupId === spaceId)
+          .map((x) => [x.date, x.offline ? 'OFFLINE' : 'SAVING'] as const),
+      ),
     [dayEdits, spaceId],
   )
   useEffect(() => {
@@ -306,43 +337,85 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
     [notify, reload],
   )
 
-  /** Show a one-tap change to a day of mine at once and save it in the background. `what` names it if saving fails. */
-  const editDay = useCallback(
-    (date: E.ISODate, patch: DayPatch, what: string, save: (groupId: string) => Promise<void>) => {
-      const groupId = spaceId
-      if (!groupId) return
-      const key = [groupId, date, ...Object.keys(patch)].join('|')
-      const id = ++dayEditSeq
-      setDayEdits((list) => [...list.filter((x) => x.key !== key), { id, key, groupId, date, patch }])
-      const write: Promise<void> = (dayWrites.get(key) ?? Promise.resolve())
-        .then(() => save(groupId))
-        .then(
-          () => {
+  /** Send a change to the server after any earlier ones to that day, unless a newer one of its kind has replaced it by then. */
+  const sendEdit = useCallback(
+    ({ id, key, groupId, date, what, save, keep, offline }: DayEdit, pause?: Promise<void>) => {
+      const day = `${groupId}|${date}`
+      const write: Promise<void> = Promise.all([dayQueues.get(day), pause])
+        .then(async () => {
+          if (dayWrites.get(key) !== write) return
+          try {
+            await save()
             const settledBy = loadSeq + 1
-            setDayEdits((list) => list.map((x) => (x.id === id ? { ...x, settledBy } : x)))
-          },
-          (err: unknown) => {
-            setDayEdits((list) => list.filter((x) => x.id !== id))
-            // A newer tap on the same switch is already on its way: its result is the one that counts.
-            if (dayWrites.get(key) !== write) return
-            notify(`Couldn't save ${what} for ${E.formatShortDate(date)}: ${err instanceof Error ? err.message : String(err)}`, 'error')
-          },
-        )
+            setDayEdits((list) => list.map((x) => (x.id === id ? { ...x, offline: false, settledBy } : x)))
+          } catch (err) {
+            const kept = keep && err instanceof OfflineError
+            setDayEdits((list) => (kept ? list.map((x) => (x.id === id ? { ...x, offline: true } : x)) : list.filter((x) => x.id !== id)))
+            // A newer change of this kind is already on its way: its result is the one that counts.
+            if (dayWrites.get(key) !== write || (kept && offline)) return
+            const why = kept ? "no connection. It stays here and saves once you're back online" : err instanceof Error ? err.message : String(err)
+            notify(`Couldn't save ${what} for ${E.formatShortDate(date)}: ${why}`, 'error')
+          }
+        })
         .then(() => {
+          if (dayQueues.get(day) === write) dayQueues.delete(day)
           if (dayWrites.get(key) === write) dayWrites.delete(key)
           if (dayWrites.size === 0) void reload()
         })
       dayWrites.set(key, write)
+      dayQueues.set(day, write)
     },
-    [notify, reload, spaceId],
+    [notify, reload],
   )
+  /** Show a change to a day of mine at once and save it in the background. */
+  const editDay = useCallback(
+    (kind: string, date: E.ISODate, patch: DayPatch, what: string, save: (groupId: string) => Promise<unknown>, typing = false) => {
+      const groupId = spaceId
+      if (!groupId) return
+      const key = [groupId, date, kind].join('|')
+      const edit: DayEdit = { id: ++dayEditSeq, key, groupId, date, patch, what, save: () => save(groupId), keep: typing }
+      setDayEdits((list) => [...list.filter((x) => x.key !== key), edit])
+      sendEdit(edit, typing ? pauseInTyping() : undefined)
+    },
+    [sendEdit, spaceId],
+  )
+  // Workouts that couldn't be sent go out once there is a connection, unless the day has been settled since.
+  useEffect(() => {
+    const waiting = dayEdits.filter((x) => x.offline)
+    if (waiting.length === 0) return
+    const open = (x: DayEdit) =>
+      (loaded?.logs.find((l) => l.user_id === loaded.meId && l.group_id === x.groupId && l.log_date === x.date)?.status ?? 'PENDING') === 'PENDING'
+    const retry = () => {
+      const over = new Set(waiting.filter((x) => !open(x)).map((x) => x.id))
+      if (over.size > 0) setDayEdits((list) => list.filter((x) => !over.has(x.id)))
+      for (const x of waiting) if (!over.has(x.id) && !dayWrites.has(x.key)) sendEdit(x)
+    }
+    const t = setInterval(retry, RETRY_MS)
+    window.addEventListener('online', retry)
+    return () => {
+      clearInterval(t)
+      window.removeEventListener('online', retry)
+    }
+  }, [dayEdits, loaded, sendEdit])
   const setSkipPlanned = useCallback(
-    (date: E.ISODate, planned: boolean) => editDay(date, { skip_planned: planned }, 'your skip', (g) => backend.setSkipPlanned(g, date, planned)),
+    (date: E.ISODate, planned: boolean) => editDay('skip', date, { skip_planned: planned }, 'your skip', (g) => backend.setSkipPlanned(g, date, planned)),
     [backend, editDay],
   )
   const setDayType = useCallback(
     (date: E.ISODate, type: E.DayType) =>
-      editDay(date, { day_type: type, mode: 'REGULAR' }, type === 'STRENGTH' ? 'strength' : 'cardio', (g) => backend.setDayType(g, date, type)),
+      editDay('type', date, { day_type: type, mode: 'REGULAR' }, type === 'STRENGTH' ? 'strength' : 'cardio', (g) => backend.setDayType(g, date, type)),
+    [backend, editDay],
+  )
+  const saveWorkout = useCallback(
+    (date: E.ISODate, mission: E.Mission, values: E.WorkoutValues) =>
+      editDay(
+        'workout',
+        date,
+        workoutPatch(mission, values),
+        'your workout',
+        (groupId) => backend.logWorkout({ groupId, date, type: mission.family, mode: mission.mode, values, markFinished: false }),
+        true,
+      ),
     [backend, editDay],
   )
 
@@ -487,6 +560,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
             setSkipPlanned,
             savingSkips,
             setDayType,
+            saveWorkout,
+            unsavedWorkouts,
             reload,
           }
         : null,
@@ -529,6 +604,8 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       setSkipPlanned,
       savingSkips,
       setDayType,
+      saveWorkout,
+      unsavedWorkouts,
       reload,
     ],
   )

@@ -4,7 +4,6 @@ import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { dayPhrase, namesOf } from '../lib/notifications'
 import {
-  countsAtClose,
   dayTypeIn,
   declinedOffers,
   doneElsewhere,
@@ -19,6 +18,7 @@ import {
   rescuesOn,
   unitsOfLog,
   upcomingHelp,
+  workedOut,
 } from '../lib/selectors'
 import type { RescueRequest } from '../lib/types'
 import { useApp } from '../state/appContext'
@@ -48,13 +48,14 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
   const p = snapshot.profiles.find((x) => x.id === saviorId)
   const here = findLogIn(snapshot, saviorId, r.request_date)
   // A workout they did in another group counts here too.
-  const log = countsAtClose(here) ? here : (doneElsewhere(world, snapshot.groupId, saviorId, r.request_date) ?? here)
+  const log = workedOut(here) ? here : (doneElsewhere(world, snapshot.groupId, saviorId, r.request_date) ?? here)
   const onSpecial = log?.mode === 'SPECIAL_EVENT'
   /** Once it's agreed, and the day is here. */
   const underway = r.status === 'OPEN' && !r.late && !!r.accepted_at && isLive(r.request_date)
   const otherLoads = (here?.rescue_carry_units ?? 0) + reservedLoadOf(snapshot, saviorId, r.request_date) - share
   const missing = load - E.carryCapacity(mission, log && !onSpecial ? unitsOfLog(log) : 0, otherLoads)
-  const ready = missing <= 0
+  const carried = missing <= 0
+  const ready = carried && workedOut(log)
   return (
     <li className="flex items-center gap-2.5 rounded-2xl border-2 border-line bg-white px-3 py-2">
       {p && <Avatar profile={p} size="sm" />}
@@ -66,7 +67,7 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
       </div>
       {underway && (
         <span className={cx('rounded-xl px-2 py-1 text-xs font-extrabold', ready ? 'bg-mint-wash text-mint-deep' : 'bg-amber-wash text-amber-ink')}>
-          {onSpecial ? 'On the Special Event' : ready ? 'Load ready ✓' : `${fmt(missing)} to go`}
+          {onSpecial ? 'On the Special Event' : ready ? 'Load ready ✓' : carried ? 'Not finished yet' : `${fmt(missing)} to go`}
         </span>
       )}
       {r.skip_recipient_id === saviorId && <Pill tone="amber">+1 skip</Pill>}
@@ -135,8 +136,8 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
       {underway && (
         <p className="text-sm font-bold text-ink-soft">
           {done
-            ? `✅ All of it is logged. It counts by itself at ${E.CUTOFF}, or right away with “Mark as helped”.`
-            : `⏳ It counts by itself at ${E.CUTOFF}, once all of it is logged. If it isn't by then, it doesn't count.`}
+            ? `✅ All of it is done. It counts by itself at ${E.CUTOFF}, or right away with “Mark as helped”.`
+            : `⏳ It counts by itself at ${E.CUTOFF}, once all of it is logged and finished. If it isn't by then, it doesn't count.`}
         </p>
       )}
 

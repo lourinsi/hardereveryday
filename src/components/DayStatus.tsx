@@ -37,7 +37,7 @@ function restedAs(log: DailyLog, today: E.ISODate, sources: readonly E.ISODate[]
     case 'auto_skip':
       return ['Auto-skipped ⏰', `Not done by ${E.CUTOFF}, so ${skip} ${isOpenLate(log, today) ? `${covers} it for now` : 'paid for it'}`]
     case 'pulled_scheduled_skip':
-      return ['Missed, but covered 🪝', `${sources.length > 0 ? `The skip${sources.length > 1 ? 's' : ''} scheduled for ${dayList(sources)}` : 'A skip scheduled for later'} paid for it`]
+      return ['Missed, but covered 🪝', `${sources.length > 0 ? `The skip${sources.length > 1 ? 's' : ''} for ${dayList(sources)}` : 'The skip of another rest day'} paid for it`]
     case 'missed_skip':
       return ['Missed, but covered 🪙', 'Paid for with a skip afterwards']
     default:
@@ -172,7 +172,7 @@ function MyHelpLine({ r }: { r: RescueRequest }) {
       : hasAllHelpers(r)
         ? done
           ? `${helpers} did this workout for you. It counts by itself at ${E.CUTOFF}.`
-          : `${helpers} will do this workout for you.${isToday ? ` It counts if they log it before ${E.CUTOFF}.` : ''}`
+          : `${helpers} will do this workout for you.${isToday ? ` It counts if they finish it before ${E.CUTOFF}.` : ''}`
         : `${helpers} is in, but this co-op still needs a second helper.`
   return <p className="text-sm font-extrabold text-sky-ink">🤝 {text}</p>
 }
@@ -205,6 +205,9 @@ export function SkipCard({ date }: { date: E.ISODate }) {
   }
 
   if (date > today || !canLog(date) || log?.skip_planned) {
+    // Once the day has come, its skip isn't "scheduled" any more.
+    const live = canLog(date)
+    const skipLabel = live ? (date === today ? 'Skip today' : 'Skip this day') : log?.skip_planned ? 'Skip scheduled' : 'Schedule skip'
     // What this day uses alongside the other rest days I've scheduled (or would, if I tick it).
     const spend = scheduledSkips(snapshot, me.id, today, date).find((x) => x.date === date)
     // Can't add one there are no skips for; one that's already scheduled can always be unticked.
@@ -215,17 +218,17 @@ export function SkipCard({ date }: { date: E.ISODate }) {
     return (
       <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
         <div className="flex-1">
-          <div className="font-display text-lg font-semibold">😴 Plan a rest day?</div>
+          <div className="font-display text-lg font-semibold">😴 {!live ? 'Plan a rest day?' : log?.skip_planned ? `Skipping ${date === today ? 'today' : E.formatWeekdayDate(date)}` : 'Need a rest day?'}</div>
           <p className="text-sm font-bold text-ink-soft">
             {log?.skip_planned
-              ? `Scheduled for ${E.formatWeekdayDate(date)}. Untick it before the day closes to get the skip${info.skipCost > 1 ? 's' : ''} back.`
-              : `Schedule a ${info.skipCost}-skip rest day for ${E.formatWeekdayDate(date)}.`}
+              ? `${live ? 'This is a rest day' : `Scheduled for ${E.formatWeekdayDate(date)}`}. Untick it before the day closes to get the skip${info.skipCost > 1 ? 's' : ''} back.`
+              : `${live ? 'Take' : 'Schedule'} a ${info.skipCost}-skip rest day for ${E.formatWeekdayDate(date)}.`}
             {info.isBoss && ` The Month-End Boss Day costs ${E.BOSS_SKIP_COST} skips.`}
           </p>
           {blocked && (
             <p className="mt-1 text-sm font-extrabold text-sos-ink">
               🚫 {blockedWhy}
-              {scheduledSkips(snapshot, me.id, today).length > 0 && ' Cancel a scheduled rest day to free some up.'}
+              {scheduledSkips(snapshot, me.id, today).length > 0 && ' Cancel another rest day to free some up.'}
             </p>
           )}
           {spend?.affordable && !blocked && (
@@ -255,7 +258,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
             disabled={busy || blocked}
             hint={blocked ? blockedWhy : undefined}
             onChange={(next) => setSkipPlanned(date, next)}
-            label={log?.skip_planned ? 'Skip scheduled' : 'Schedule skip'}
+            label={skipLabel}
           />
           {/* Fades in only when saving is slow. */}
           {savingSkips.has(date) && (

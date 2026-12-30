@@ -79,8 +79,25 @@ export const myLogIn = (w: World, groupId: string, date: E.ISODate) =>
 
 export const myPlayerIn = (w: World, groupId: string) => w.players.find((p) => p.user_id === w.meId && p.group_id === groupId)
 
-/** What one tap can change about a day of mine before the server has it: a scheduled skip, or strength / cardio. */
-export type DayPatch = Pick<DailyLog, 'skip_planned'> | Pick<DailyLog, 'day_type' | 'mode'>
+type WorkoutColumns = 'pushups' | 'pullups' | 'squats' | 'distance_km' | 'plank_seconds' | 'jumps'
+
+/** What I can change about a day of mine before the server has it: a scheduled skip, strength / cardio, or its workout. */
+export type DayPatch =
+  | Pick<DailyLog, 'skip_planned'>
+  | Pick<DailyLog, 'day_type' | 'mode'>
+  | (Pick<DailyLog, 'mode' | WorkoutColumns> & Partial<Pick<DailyLog, 'day_type'>>)
+
+/** A workout as a day stores it. The Special Event leaves the day's own kind as it is. */
+export const workoutPatch = (m: E.Mission, v: E.WorkoutValues): DayPatch => ({
+  ...(m.mode === 'REGULAR' && { day_type: m.family }),
+  mode: m.mode,
+  pushups: v.pushups,
+  pullups: v.pullups,
+  squats: v.squats,
+  distance_km: E.tenthsToKm(v.distanceTenths),
+  plank_seconds: v.plankSeconds,
+  jumps: v.jumps,
+})
 
 /** My just-tapped changes on top of what is loaded, so the screen doesn't wait for the server. */
 export function withDayEdits(w: World, edits: readonly { groupId: string; date: E.ISODate; patch: DayPatch }[]): World {
@@ -180,22 +197,8 @@ export function unitsOfLog(log: DailyLog): number {
 export const hasFullLoad = (log: DailyLog | undefined) =>
   !!log && unitsOfLog(log) >= E.finishNeed(missionOfLog(log), log.rescue_carry_units)
 
-/** Worked out on the day itself: finished, or enough saved to count as finished once the day closes. Twin of he_worked_out. */
-export const workedOut = (log: DailyLog | undefined) =>
-  log?.status === 'PENDING' ? !log.skip_planned && hasFullLoad(log) : E.isDoneOnTime(log)
-
-/**
- * Enough is saved for the day to count once it closes: the whole workout, or on the Special Event at least the Regular one. It
- * counts as that then, without the bonus. Twin of he_enough_saved.
- */
-export function enoughSaved(log: DailyLog): boolean {
-  const regular = E.missionFor(log.log_date, log.day_type)
-  return hasFullLoad(log) || (log.mode === 'SPECIAL_EVENT' && E.missionUnits(regular, valuesOfLog(log)) >= E.finishNeed(regular, log.rescue_carry_units))
-}
-
-/** Worked out on the day itself, or it will count as that when the day closes. Twin of he_counts. */
-export const countsAtClose = (log: DailyLog | undefined): boolean =>
-  workedOut(log) || (log?.status === 'PENDING' && !log.skip_planned && enoughSaved(log))
+/** Worked out on the day itself. Only FINISHED makes it so: what is ticked and saved before that is a plan. Twin of he_worked_out. */
+export const workedOut = (log: DailyLog | undefined) => E.isDoneOnTime(log)
 
 /** A day that closed unfinished and that a free skip covers for now: logging it late brings the skip back. Twin of he_open_late. */
 export const isOpenLate = (log: DailyLog | undefined, today: E.ISODate): boolean =>
@@ -389,7 +392,7 @@ export function endingOf(s: Snapshot, p: Profile, today: E.ISODate): Ending {
   const credits = p.grace_deadline_date === tomorrow ? cutoffPlan(s, p, today) : []
   if (!credits) return 'OUT'
   if (log?.status === 'MISSED') return 'MISSED'
-  if (E.isSettledStatus(log?.status) || countsAtClose(log)) return 'DONE'
+  if (E.isSettledStatus(log?.status)) return 'DONE'
 
   // The skips as they are by then: the days they owe are paid for, and a month that begins has brought its own.
   const paid = (c: E.OwedCredit, ym: string) => c.bucket === 'EXPIRING' && E.yearMonthOf(c.missed) === ym
@@ -407,7 +410,6 @@ export function endingOf(s: Snapshot, p: Profile, today: E.ISODate): Ending {
   const planned = plannedRests(s.logs, p.id).filter((d) => !pulled.includes(d))
   const expiringLeft = wallets.find((w) => w.year_month === E.yearMonthOf(today))?.expiring_skips_left ?? 0
   if (planned.includes(today) && E.canAffordSkip(today, { expiringLeft, banked: E.bankedOn(today, banked, wallets) })) return 'REST'
-  if (log && enoughSaved(log)) return 'DONE' // a rest day they can't afford
   return freeAtClose(planned, wallets, banked, today, today) >= E.skipCostOf(today) ? 'SKIP' : 'MISSED'
 }
 
@@ -552,7 +554,7 @@ export const helpWillCount = (s: Snapshot, r: RescueRequest, elsewhere: (userId:
   hasAllHelpers(r) &&
   helpersOf(r).every((id) => {
     const here = findLogIn(s, id, r.request_date)
-    const counts = (log: DailyLog | undefined) => log?.status === 'CLEARED' || countsAtClose(log)
+    const counts = (log: DailyLog | undefined) => log?.status === 'CLEARED'
     const log = counts(here) || (here && here.status !== 'PENDING') ? here : elsewhere(id)
     if (!log || log.mode !== 'REGULAR' || !counts(log)) return false
     const first = myOpenClaims(s, id, r.request_date).filter((q) => q.id !== r.id && (q.accepted_at ?? '') < (r.accepted_at ?? ''))
@@ -561,9 +563,7 @@ export const helpWillCount = (s: Snapshot, r: RescueRequest, elsewhere: (userId:
 
 /** A workout someone did that day in another of my groups: it counts in this one as well once the day closes. */
 export const doneElsewhere = (w: World, groupId: string, userId: string, date: E.ISODate): DailyLog | undefined =>
-  w.logs
-    .filter((l) => l.user_id === userId && l.log_date === date && l.group_id !== groupId && countsAtClose(l))
-    .sort((a, b) => Number(workedOut(b)) - Number(workedOut(a)))[0]
+  w.logs.find((l) => l.user_id === userId && l.log_date === date && l.group_id !== groupId && workedOut(l))
 
 /** Load promised to friends that day and still to be done. */
 export function reservedLoadOf(s: Snapshot, userId: string, date: E.ISODate): number {
@@ -611,7 +611,7 @@ export function whyNotHelp(s: Snapshot, p: Profile, date: E.ISODate, today: E.IS
     case 'NO_WORKOUT':
       return notThen('You have to do your own workout that day to help a friend.')
     case 'RESTING':
-      return 'You have a rest day scheduled then. Cancel it first, or pick another day above.'
+      return 'You have a rest day then. Cancel it first, or pick another day above.'
     case 'SPECIAL':
       return "You're on the Special Event that day, and helping needs the Regular workout. Switch back to it, or pick another day above."
     case 'GETTING_HELP':

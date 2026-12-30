@@ -52,7 +52,7 @@ function OtherGroup({ group, date }: { group: Group; date: ISODate }) {
   if ((hereDay === 'TODO' || hereDay === 'SKIP_PLANNED') && isWorkoutDone(thereLog?.status)) {
     return card(
       `You already worked out in ${there}`,
-      `${summaryOfLog(thereLog)}. ${hereDay === 'SKIP_PLANNED' ? `It counts here at ${CUTOFF} instead of the skip you scheduled, so you keep that.` : `No need to do it twice: it counts here by itself at ${CUTOFF}.`}`,
+      `${summaryOfLog(thereLog)}. ${hereDay === 'SKIP_PLANNED' ? `It counts here at ${CUTOFF} instead of your skip, so you keep that.` : `No need to do it twice: it counts here by itself at ${CUTOFF}.`}`,
       <ChunkyButton tone="violet" size="sm" disabled={busy} onClick={() => copy(group.id, here, activeGroup?.name ?? 'this group')}>
         Count it here now
       </ChunkyButton>,

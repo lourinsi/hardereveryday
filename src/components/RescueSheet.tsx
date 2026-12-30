@@ -89,7 +89,7 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
           {short
             ? `${name} doesn't have the skips to rest today${info.isBoss ? ` (a Boss Day costs ${E.BOSS_SKIP_COST})` : ''}. Without a workout or your help it becomes a missed day at ${E.CUTOFF}.`
             : resting
-              ? `${name} has a rest day scheduled ${day}. With your help they keep ${info.skipCost === 1 ? 'that skip' : `those ${info.skipCost} skips`}.`
+              ? `${name} ${isLive(date) ? 'is resting' : 'has a rest day scheduled'} ${day}. With your help they keep ${info.skipCost === 1 ? 'that skip' : `those ${info.skipCost} skips`}.`
               : `With your help ${name}'s day counts as done, and they keep their skips.`}
         </p>
       </div>
@@ -120,7 +120,7 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
       )}
       <p className="text-xs font-semibold text-ink-soft">
         {!saidYes && <b className="text-ink">🔔 {name} gets a notification and has to accept first. </b>}
-        Then log your load before that day closes at {E.CUTOFF} (Asia/Manila), and your help counts by itself. If it isn&apos;t all logged by then, it doesn&apos;t count. Until then you can both
+        Then log your load and tap FINISHED before that day closes at {E.CUTOFF} (Asia/Manila), and your help counts by itself. If it isn&apos;t all finished by then, it doesn&apos;t count. Until then you can both
         change your mind. They still owe their GC video, plus a public thank-you Story on both Facebook and Instagram. A helped day never earns the +3 Special Event bonus.
       </p>
     </>

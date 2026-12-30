@@ -8,6 +8,7 @@ import { MAX_GROUPS, type Group } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { ChunkyButton, Pill, Sheet } from './ui'
+import { WelcomeSheet } from './WelcomeSheet'
 
 const GROUP_EMOJIS = ['🏆', '🌴', '🏋️', '🔥', '💪', '🏃', '⚡', '🍕', '🎮', '🏀', '🐶', '🦁', '🚀', '🌈', '👑', '🎓']
 const INPUT = 'w-full min-w-0 rounded-2xl border-2 border-line-strong bg-white px-3 py-2.5 font-display text-lg font-semibold'
@@ -364,7 +365,8 @@ export function InvitePrompt() {
     setActiveGroup(already.id)
     notify(`You're already in ${already.emoji} ${already.name}`)
   }, [already, setActiveGroup, notify])
-  if (!code) return null
+  // After the invite, not on top of it.
+  if (!code) return <WelcomeSheet />
   if (groups.length >= MAX_GROUPS) {
     return (
       <Sheet open onClose={done} title="💌 You're invited!">

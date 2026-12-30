@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Lock, VideoOff } from 'lucide-react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { findLogIn, firstDayOf, isInvolved, lacksVideo, missionIn, reservedBreakdown, scheduledSkips } from '../lib/selectors'
+import { findLogIn, firstDayOf, isInvolved, lacksVideo, missionIn, reservedBreakdown, scheduledSkips, summaryOfLog, unitsOfLog, valuesOfLog } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { dayMeta } from './badgeMeta'
@@ -18,19 +18,61 @@ const STATUS_STYLE: Partial<Record<E.LogStatus, string>> = {
 
 const isPlannedSkip = (log?: DailyLog) => log?.status === 'PENDING' && log.skip_planned
 
+/** Names that fit a phone's cell. Wider screens have room for the full ones. */
+const SHORT_NAME: Partial<Record<E.ExerciseKey, string>> = { pushups: 'push', pullups: 'pull', squats: 'squat', jumps: 'jump' }
+
+/** The exercises saved for a day, planned or done, its own kind first. */
+function savedExercises(mission: E.Mission, log?: DailyLog) {
+  const values = valuesOfLog(log)
+  return mission.exercises.filter((d) => values[d.key] > 0).map((def) => ({ def, n: values[def.key] }))
+}
+
+/** What a day still open needs on top of what is saved: "5" push-ups' worth, "0.5km". */
+function stillToAdd(mission: E.Mission, log?: DailyLog): string | null {
+  if (log?.status !== 'PENDING') return null
+  const units = E.finishNeed(mission, log.rescue_carry_units) - unitsOfLog(log)
+  if (units <= 0) return null
+  return mission.family === 'STRENGTH' ? E.formatPoints(units) : `${E.formatKmUnits(units)}km`
+}
+
 function cellIcon(info: E.DayInfo, mission: E.Mission, log?: DailyLog) {
   const meta = dayMeta(log)
   if (meta?.caption) return meta.icon
   if (log?.status === 'SPECIAL_CLEARED' || info.isSpecialEvent) return '🌟'
   if (info.isSeptGiftDay) return '🎁'
-  return mission.family === 'STRENGTH' ? '💪' : '🏃'
+  const saved = savedExercises(mission, log).map((x) => x.def.family)
+  const families = saved.length > 0 ? [...new Set(saved)] : [mission.family]
+  return families.map((f) => (f === 'STRENGTH' ? '💪' : '🏃')).join('')
 }
 
-/** Under the icon: the day's target ("10" push-ups, "1km"), or what happened instead of a workout. */
-function cellLabel({ family, target }: E.Mission, log?: DailyLog) {
+/** "10 squats", "1.5km", "1min plank", each on its own line. Push-ups on their own are just the number, like a day's target. */
+function ExerciseLine({ def, n, alone }: { def: E.ExerciseDef; n: number; alone: boolean }) {
+  if (def.key === 'distanceTenths') return <span>{n / 10}km</span>
+  if (def.key === 'plankSeconds') return <span>{n % 60 === 0 ? `${n / 60}min` : E.formatPlank(n)} plank</span>
+  if (def.key === 'pushups' && alone) return <span>{E.formatCount(n)}</span>
+  return (
+    <span>
+      {E.formatCount(n)} <span className="sm:hidden">{SHORT_NAME[def.key]}</span>
+      <span className="whitespace-nowrap max-sm:hidden">{n === 1 ? def.singular : def.plural}</span>
+    </span>
+  )
+}
+
+/** Under the icon: what happened instead of a workout, the workout saved for the day, or else its target ("10" push-ups, "1km"). */
+function CellLabel({ mission, log }: { mission: E.Mission; log?: DailyLog }) {
   const caption = dayMeta(log)?.caption
   if (caption) return caption
-  return family === 'STRENGTH' ? `${target}` : `${target / 10}km`
+  const saved = savedExercises(mission, log)
+  if (saved.length === 0) return mission.family === 'STRENGTH' ? `${mission.target}` : `${mission.target / 10}km`
+  const more = stillToAdd(mission, log)
+  return (
+    <>
+      {saved.map(({ def, n }) => (
+        <ExerciseLine key={def.key} def={def} n={n} alone={saved.length === 1} />
+      ))}
+      {more && <span className="opacity-60">+{more} left</span>}
+    </>
+  )
 }
 
 const CORNER = 'absolute top-0.5 flex flex-col items-center gap-0.5 text-[8px] leading-none sm:text-[10px]'
@@ -41,6 +83,7 @@ function DayCell({
   mission,
   log,
   isToday,
+  isLive,
   isSelected,
   helpPlanned,
   hasChat,
@@ -53,6 +96,8 @@ function DayCell({
   mission: E.Mission
   log?: DailyLog
   isToday: boolean
+  /** The day has come: a skip on it isn't "scheduled" any more. */
+  isLive: boolean
   isSelected: boolean
   helpPlanned: boolean
   /** Settled days need a group chat video. */
@@ -65,22 +110,27 @@ function DayCell({
   const info = E.getDayInfo(date)
   const planned = isPlannedSkip(log)
   const status = planned
-    ? 'border-dashed border-sky-pop bg-sky-wash text-sky-ink'
+    ? isLive
+      ? STATUS_STYLE.SKIPPED
+      : 'border-dashed border-sky-pop bg-sky-wash text-sky-ink'
     : log && log.status !== 'PENDING'
       ? STATUS_STYLE[log.status]
       : undefined
   const noVideo = hasChat && !!log && lacksVideo(log)
   /** The skip that was scheduled here had to pay for a missed day. */
   const pulled = log?.status === 'PENDING' && !log.skip_planned && log.pulled_for
+  const summary = summaryOfLog(log)
+  const more = summary && stillToAdd(mission, log)
   const words = [
     `${E.formatWeekdayDate(date)}, Day ${info.dayOfYear}`,
     isToday && 'today',
     isSelected && 'on screen',
     info.isBoss && 'boss day',
     info.isSpecialEvent && 'special event',
-    before ? 'before joining' : !planned && E.targetText(mission.family, mission.target),
-    !before && log && (dayMeta(log)?.words ?? 'pending'),
-    pulled && `its scheduled skip paid for ${E.formatShortDate(pulled)}`,
+    before ? 'before joining' : !planned && ((!dayMeta(log)?.caption && summary) || E.targetText(mission.family, mission.target)),
+    !before && !planned && more && `${more} left to add`,
+    !before && log && (dayMeta(log, isLive)?.words ?? 'pending'),
+    pulled && `its skip paid for ${E.formatShortDate(pulled)}`,
     noVideo && 'no video yet',
     helpPlanned && 'help planned',
     log?.comment && 'has a comment',
@@ -94,7 +144,7 @@ function DayCell({
       aria-label={words.filter(Boolean).join(', ')}
       className={cx(
         // touch-manipulation: no tap delay or double-tap zoom on the grid; select-none: no highlighted numbers.
-        'relative flex aspect-[4/5] touch-manipulation flex-col items-center justify-center gap-0.5 rounded-xl border-2 text-center transition-transform select-none enabled:hover:-translate-y-0.5 disabled:opacity-40 sm:aspect-square sm:rounded-2xl',
+        'relative flex aspect-[4/5] w-full touch-manipulation self-stretch flex-col items-center justify-center gap-0.5 rounded-xl border-2 py-0.5 text-center transition-transform select-none enabled:hover:-translate-y-0.5 disabled:opacity-40 sm:aspect-square sm:rounded-2xl',
         status ??
           (info.isSpecialEvent
             ? 'border-violet-300 bg-violet-100'
@@ -112,8 +162,8 @@ function DayCell({
       <span className="text-[10px] leading-none sm:text-xs" aria-hidden="true">
         {before ? '·' : cellIcon(info, mission, log)}
       </span>
-      <span className="text-[8px] leading-none font-extrabold tracking-tight whitespace-nowrap min-[350px]:text-[9px] sm:text-xs" aria-hidden="true">
-        {before ? '–' : cellLabel(mission, log)}
+      <span className="flex flex-col items-center gap-px text-[8px] leading-none font-extrabold tracking-tight min-[350px]:text-[9px] sm:text-xs" aria-hidden="true">
+        {before ? '–' : <CellLabel mission={mission} log={log} />}
       </span>
       {/* Down the sides, clear of the words at the bottom. */}
       <span className={cx(CORNER, 'left-0.5')} aria-hidden="true">
@@ -147,7 +197,7 @@ export function MonthCalendar({
   onMonth: (month: number) => void
   onOpenDay: (date: E.ISODate) => void
 }) {
-  const { snapshot, me, today, activeGroup, isLoaded, loadError } = useApp()
+  const { snapshot, me, today, activeGroup, isLive, isLoaded, loadError } = useApp()
   const weeks = E.monthGrid(month)
   const first = E.toISODate(2027, month, 1)
   const last = E.toISODate(2027, month, E.daysInMonth(2027, month))
@@ -179,7 +229,7 @@ export function MonthCalendar({
       {/* My own are in the header, which the popup covers. */}
       {!friend && selected && (
         <p className="mt-2 text-center text-xs font-extrabold text-amber-ink">
-          🪙 You have {reservedBreakdown(snapshot, me.id, today).free} reserved · 😴 {scheduledSkips(snapshot, me.id, today).length} scheduled
+          🪙 You have {reservedBreakdown(snapshot, me.id, today).free} reserved · 😴 {scheduledSkips(snapshot, me.id, today).filter((x) => !isLive(x.date)).length} scheduled
         </p>
       )}
       {friend && (
@@ -218,6 +268,7 @@ export function MonthCalendar({
               mission={missionIn(snapshot, personId, date)}
               log={findLogIn(snapshot, personId, date)}
               isToday={date === today}
+              isLive={isLive(date)}
               isSelected={date === selected}
               helpPlanned={helpDays.has(date)}
               hasChat={!!activeGroup}
@@ -238,8 +289,8 @@ export function MonthCalendar({
         <span>❌ {count('MISSED')}</span>
       </div>
       <p className="mt-2 text-center text-[11px] font-bold text-ink-soft">
-        💪 number = push-ups · 🏃 km = run/walk (or the same in other exercises) · 💬 comment · 🤝 help planned · ⏰ auto-skipped · 🪙 missed, paid for with a skip
-        · 🪝 a scheduled skip pulled for a missed day{activeGroup && <> · <VideoOff className="inline size-3 align-[-2px]" strokeWidth={2.75} aria-hidden="true" /> no video yet</>}
+        Each day shows the workout saved for it, or else its target: 💪 number = push-ups · 🏃 km = run/walk (or the same in other exercises) · 💬 comment · 🤝 help planned · ⏰ auto-skipped · 🪙 missed, paid for with a skip
+        · 🪝 its skip went to a missed day, or the missed day it paid for{activeGroup && <> · <VideoOff className="inline size-3 align-[-2px]" strokeWidth={2.75} aria-hidden="true" /> no video yet</>}
       </p>
       <p className="mt-1 text-center text-xs font-extrabold text-sky-ink">
         👆 {pickFrom ? 'Tap the day you want' : 'Tap a day to open it'}

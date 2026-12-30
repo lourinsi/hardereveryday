@@ -7,7 +7,6 @@ import * as E from './harderEveryday'
 import {
   badgeFor,
   canBeSaved,
-  countsAtClose,
   cutoffPlan,
   daysWithoutVideo,
   declinedOffers,
@@ -16,7 +15,6 @@ import {
   fundsFor,
   hasAllHelpers,
   dayTypeIn,
-  hasFullLoad,
   isBeforeStart,
   helpWillCount,
   helpersOf,
@@ -201,7 +199,7 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
       if (sources.length === 0) return { icon: '😴', text: `The time to sort out your missed ${short} was up, so ${skipsUsedText(expiring, reserved)} paid for it`, tab: 'today' }
       const ahead = sources.filter((d) => d >= today)
       const active = ahead.length > 0 ? `. ${dayList(ahead)} ${ahead.length > 1 ? 'are active workout days' : 'is an active workout day'} again` : ''
-      return { icon: '🪝', text: `Your scheduled skip${sources.length > 1 ? 's' : ''} on ${dayList(sources)} went to your missed ${short}${active}`, tab: 'today' }
+      return { icon: '🪝', text: `Your skip${sources.length > 1 ? 's' : ''} on ${dayList(sources)} went to your missed ${short}${active}`, tab: 'today' }
     }
     case 'RESCUED':
       return { icon: '🦸', text: `${r ? namesOf(s, helpersOf(r)) : who} saved your missed ${short}!`, tab: 'today' }
@@ -222,8 +220,8 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
 
 type Reminder = Omit<BellItem, 'groupId' | 'unread'>
 
-/** Another group where someone worked out today: that counts here as well once the day closes. `full`: all of it, not just part of a Special Event. */
-type DoneIn = (userId: string) => { name: string; full: boolean; log: DailyLog } | undefined
+/** Another group where someone worked out today: that counts here as well once the day closes. */
+type DoneIn = (userId: string) => { name: string; log: DailyLog } | undefined
 
 /**
  * What needs me in one group: days I missed, offers to answer, promises to keep, videos and thank-yous still owed, skips about
@@ -253,7 +251,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
   const need = E.finishNeed(mission, (log?.rescue_carry_units ?? 0) + promised)
   const amount = (n: number) => E.formatUnits(mission.family, n)
   /** The evening's word on an unfinished workout covers the friends I promised to help too. */
-  const finishing = evening && !settled && !elsewhere && !countsAtClose(log)
+  const finishing = evening && !settled && !elsewhere
 
   for (const r of s.rescues) {
     const { id, request_date: date, target_user_id: friend } = r
@@ -283,7 +281,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
         const name = namesOf(s, [friend])
         if (!hasAllHelpers(r)) add('TODO', { key: `partner:${id}:${day}`, icon: '🙋', actorId: friend, text: `Your co-op for ${name} ${day} still needs a second helper`, date })
         else if (date === tomorrow) add('SOON', { key: `promise:${id}`, icon: '🦸', actorId: friend, text: `You're helping ${name} tomorrow, on top of your own workout`, date })
-        else if (units >= need) {
+        else if (units >= need && (settled || elsewhere)) {
           const text = `You did ${name}'s workout too${elsewhere ? `, in ${elsewhere.name}. It` : '. Tap “Mark as helped”, or it'} counts by itself at ${E.CUTOFF}`
           add('SOON', { key: `promise:${id}:done`, icon: '🦸', actorId: friend, text, date })
         } else if (!finishing) {
@@ -357,7 +355,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
     if (help?.accepted_at && hasAllHelpers(help)) continue
     if (x.affordable) {
       if (x.date === tomorrow) add('SOON', { key: `rest:${x.date}`, icon: '😴', text: `Rest day tomorrow, as you planned. It uses ${skipSpendText(x)}`, date: x.date })
-    } else if (!hasFullLoad(findLogIn(s, me, x.date))) {
+    } else {
       const text = `You're ${plural(x.short, 'skip')} short for your rest day ${dayPhrase(x.date, today)}. Without ${x.short === 1 ? 'it' : 'them'} you have to work out`
       add('TODO', { key: `short:${x.date}`, icon: '⚠️', text, date: x.date })
     }
@@ -392,7 +390,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
         add('TODO', { key: `video:${today}`, icon: '📹', text: `${settled ? 'Your day is done' : "You're resting today"}. Send your GC video before ${E.CUTOFF}`, date: today })
       }
     } else if (elsewhere) {
-      if (hasChat && elsewhere.full) {
+      if (hasChat) {
         add('TODO', { key: `count:${today}`, icon: '📹', text: `You already worked out in ${elsewhere.name}. Count it here too, and send this group its own GC video`, date: today })
       }
     } else if (open && !rescueForTarget(s, me, today)?.accepted_at) {
@@ -403,12 +401,12 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
           : pulled
             ? `Your rest day today goes to a day you missed, so there is a workout to do: ${E.targetText(mission.family, mission.target)}`
             : `Today's workout isn't done yet: ${E.targetText(mission.family, mission.target)}`
-      const text = workedOut(log)
-        ? `You've logged all of today's workout. Tap FINISHED${hasChat ? ' and send your GC video' : ' to close your day'}`
-        : ending === 'DONE'
-          ? `You're at ${log?.pushups ?? 0} of ${mission.target} push-ups on the Special Event. Finish before ${E.CUTOFF} for +${E.SPECIAL_EVENT_BONUS} reserved skips, or it counts as the Regular workout`
+      // Ticked is not done: it takes FINISHED.
+      const text =
+        units >= need && !log?.skip_planned
+          ? `You've ticked all of today's workout. Done it? Tap FINISHED before ${E.CUTOFF}${orElse}${hasChat ? ', and send your GC video' : ''}`
           : `${soFar}. Finish${hasChat && ending === 'MISSED' && !friends ? ' or ask for help' : ''} before ${E.CUTOFF}${orElse}${friends && (orElse ? ', and your help doesn\'t count' : ', or your help doesn\'t count')}`
-      add('TODO', { key: `finish:${today}`, icon: ending === 'DONE' && !workedOut(log) ? '⭐' : '⏰', text, date: today })
+      add('TODO', { key: `finish:${today}`, icon: '⏰', text, date: today })
     }
     // Friends who would miss the day, with nobody on it yet.
     const atRisk = s.profiles.filter((p) => {
@@ -506,14 +504,13 @@ export function bellItems(w: World, today: E.ISODate, activeGroupId: string, see
     return { ...x, key, groupId, unread: x.section === 'TODO' || !seen.has(key) }
   }
   const items: BellItem[] = []
-  const worked = w.logs.filter((l) => l.log_date === today && countsAtClose(l))
+  const worked = w.logs.filter((l) => l.log_date === today && workedOut(l))
   for (const g of games) {
     const s = snapshots.get(g.id)!
     const doneIn: DoneIn = (userId) =>
       games
         .filter((x) => x.id !== g.id)
-        .flatMap(({ id, name }) => worked.filter((l) => l.user_id === userId && l.group_id === id).map((log) => ({ name, full: workedOut(log), log })))
-        .sort((a, b) => Number(b.full) - Number(a.full))[0]
+        .flatMap(({ id, name }) => worked.filter((l) => l.user_id === userId && l.group_id === id).map((log) => ({ name, log })))[0]
     // Out of that game: nothing left to do in it.
     if (!stillIn(s, w.meId)) continue
     items.push(...remindersIn(s, today, !g.personal_of, evening, doneIn).map((x) => remind(x, g.id)))

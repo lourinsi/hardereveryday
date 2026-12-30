@@ -6,8 +6,6 @@
 import * as E from './harderEveryday'
 import { newInviteCode, normalizeInviteCode } from './invite'
 import {
-  countsAtClose,
-  enoughSaved,
   firstDayOf,
   freeAtClose,
   hasAllHelpers,
@@ -282,12 +280,6 @@ function finishLog(db: DemoDB, log: DailyLog, mission: E.Mission): ActionResult 
   return { status: log.status, specialBonus: E.SPECIAL_EVENT_BONUS }
 }
 
-/** he_finish_saved — the day closes, and what is saved counts: a Special Event that isn't complete as the Regular workout. */
-function finishSaved(db: DemoDB, log: DailyLog) {
-  if (!hasFullLoad(log)) applyTargets(log, E.missionFor(log.log_date, log.day_type))
-  finishLog(db, log, logMission(log))
-}
-
 /** log_workout(p_group_id, p_date, p_day_type, …, p_jumps, p_is_special_event, …, p_mark_finished, p_also_group_ids) */
 export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): ActionResult {
   const { groupId } = input
@@ -307,7 +299,7 @@ export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): 
   if (E.isWorkoutDone(log.status) && mode === 'REGULAR' && log.day_type !== input.type) {
     throw new BackendError(`You already finished this day as ${TYPE_WORDS[log.day_type]} — that choice is locked`)
   }
-  if (input.markFinished && log.skip_planned) throw new BackendError('Untick your scheduled skip before finishing this workout')
+  if (input.markFinished && log.skip_planned) throw new BackendError('Untick your skip before finishing this workout')
   if (mode === 'SPECIAL_EVENT' && (log.rescue_carry_units > 0 || isHelping(db, groupId, userId, input.date))) {
     throw new BackendError("You're helping a friend that day, which uses the Regular workout, so the Special Event is off")
   }
@@ -349,7 +341,7 @@ export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): 
 export function copyWorkout(db: DemoDB, userId: string, date: E.ISODate, from: string, to: string): boolean {
   if (from === to || !inGroup(db, to, userId) || E.isOut(playerOf(db, to, userId).status)) return false
   const src = findLog(db, from, userId, date)
-  if (!src || !countsAtClose(src)) return false
+  if (!src || !workedOut(src)) return false
   const dst = getOrCreateLog(db, to, userId, date)
   if (dst.status !== 'PENDING') return false
   const mission = hasFullLoad(src) ? logMission(src) : E.missionFor(date, src.day_type)
@@ -600,7 +592,7 @@ function settleElsewhere(db: DemoDB, log: DailyLog, finishedAt: string) {
 /** The workouts in a group that goes away still happened: "Just me" keeps the days before today as worked out elsewhere. Today's came along already. */
 function keepWorkouts(db: DemoDB, groupId: string) {
   const today = todayIn(db)
-  for (const l of db.logs.filter((x) => x.group_id === groupId && x.log_date < today && (E.isWorkoutDone(x.status) || countsAtClose(x)))) {
+  for (const l of db.logs.filter((x) => x.group_id === groupId && x.log_date < today && E.isWorkoutDone(x.status))) {
     const solo = db.groups.find((g) => g.personal_of === l.user_id)
     if (!solo) continue // the sample friends have none
     const kept = getOrCreateLog(db, solo.id, l.user_id, l.log_date)
@@ -675,7 +667,7 @@ function rescueOf(db: DemoDB, id: string): RescueRequest {
 function whyNotFree(db: DemoDB, groupId: string, userId: string, date: E.ISODate): string | null {
   const own = findLog(db, groupId, userId, date)
   if (own && isClosedOut(own.status)) return 'You must do your own workout that day to help a friend'
-  if (own?.status === 'PENDING' && own.skip_planned) return 'You have a rest day scheduled then. Cancel it before you help a friend'
+  if (own?.status === 'PENDING' && own.skip_planned) return 'You have a rest day then. Cancel it before you help a friend'
   if (own?.mode === 'SPECIAL_EVENT') return "You're on the Special Event that day — helping uses the Regular workout"
   const gettingHelp = (r: RescueRequest) =>
     r.group_id === groupId && r.target_user_id === userId && r.request_date === date && r.status === 'OPEN' && r.accepted_at !== null
@@ -875,6 +867,7 @@ function requireCarry(db: DemoDB, saviorId: string, r: RescueRequest) {
     const who = p.id === 'me' ? 'You need' : `${p.display_name} needs`
     throw new BackendError(`${who} ${E.formatUnits(log.day_type, missing)} more to carry this load`)
   }
+  if (log.status === 'PENDING') throw new BackendError(p.id === 'me' ? 'Finish your own workout first' : `${p.display_name} hasn't finished their workout yet`)
 }
 
 /** Saved players get SAVED on the Regular track — never the +3 Special Event bonus. */
@@ -1124,23 +1117,19 @@ function awardPerfectMonth(db: DemoDB, p: GroupPlayer, last: E.ISODate) {
 }
 
 /**
- * he_count_workout — a day that is over counts as worked out if enough was saved for it: here, or in another of their groups.
- * A complete Special Event goes first. `away`: see settlePlayer.
+ * he_count_workout — a day that is over counts as worked out if they finished it in another of their groups. Here it takes their
+ * own FINISHED. A Special Event goes first. `away`: see settlePlayer.
  */
 function countWorkout(db: DemoDB, p: GroupPlayer, day: E.ISODate, away: boolean) {
   const { group_id: g, user_id: u } = p
   const log = getOrCreateLog(db, g, u, day)
   if (log.status !== 'PENDING') return
-  if (!workedOut(log)) {
-    const isEvent = (l: DailyLog) => l.mode === 'SPECIAL_EVENT' && hasFullLoad(l)
-    const [from] = db.logs
-      .filter((l) => l.user_id === u && l.log_date === day && l.group_id !== g && (countsAtClose(l) || (away && E.isWorkoutDone(l.status))))
-      .filter((l) => isEvent(l) || !countsAtClose(log))
-      .sort((a, b) => Number(isEvent(b)) - Number(isEvent(a)) || a.group_id.localeCompare(b.group_id))
-    if (from && away) settleElsewhere(db, log, nowIso(db))
-    else if (from) copyWorkout(db, u, day, from.group_id, g)
-  }
-  if (log.status === 'PENDING' && countsAtClose(log)) finishSaved(db, log)
+  const isEvent = (l: DailyLog) => l.mode === 'SPECIAL_EVENT'
+  const [from] = db.logs
+    .filter((l) => l.user_id === u && l.log_date === day && l.group_id !== g && (workedOut(l) || (away && E.isWorkoutDone(l.status))))
+    .sort((a, b) => Number(isEvent(b)) - Number(isEvent(a)) || a.group_id.localeCompare(b.group_id))
+  if (from && away) settleElsewhere(db, log, nowIso(db))
+  else if (from) copyWorkout(db, u, day, from.group_id, g)
 }
 
 /** he_has_carried — a helper's workout of a day that is over had this load on top. What else they promised doesn't matter any more. */
@@ -1213,8 +1202,6 @@ function closeUnfinished(db: DemoDB, p: GroupPlayer, log: DailyLog) {
     log.updated_at = nowIso(db)
   } else if (log.skip_planned && E.canAffordSkip(day, walletState(db, g, u, day))) {
     spendSkip(db, p, day, 'skip')
-  } else if (enoughSaved(log)) {
-    finishSaved(db, log) // a rest day they can't afford, but enough was saved for the workout
   } else if (freeSkips(db, p, day) >= E.skipCostOf(day)) {
     const plan = spendSkip(db, p, day, 'auto_skip')
     notify(db, 'AUTO_SKIP', g, null, [u], day, null, { expiring: plan.fromExpiring, reserved: plan.fromBanked })

@@ -11,6 +11,7 @@ import * as E from './harderEveryday'
 import { turnOffPush } from './push'
 import {
   BackendError,
+  OfflineError,
   NOTIFICATION_ROWS,
   type Account,
   type ActionResult,
@@ -44,7 +45,7 @@ const OUTDATED = new Set(['PGRST202', 'PGRST204', 'PGRST205', '42P01', '42703', 
 const UNREACHABLE = /failed to fetch|networkerror|load failed|network connection|timed out|aborted/i
 function fail(what: string, error: { code?: string; message: string }) {
   if (OUTDATED.has(error.code ?? '')) return new BackendError('the database needs an update — re-run supabase/schema.sql')
-  if (!error.code && UNREACHABLE.test(error.message)) return new BackendError('no connection, check your internet')
+  if (!error.code && UNREACHABLE.test(error.message)) return new OfflineError('no connection, check your internet')
   return new BackendError(what + error.message)
 }
 
