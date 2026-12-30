@@ -87,7 +87,7 @@
 --   CARDIO_CORE) is up to each player: profiles.day_plan says what their days start as (STRENGTH: push-ups every day; ALTERNATE: odd day-of-year = strength,
 --   even = cardio, and skips never shift it), and daily_logs.day_type is what one day is (set_day_type).
 --   Normal days   monthIndex*10 + dayOfMonth
---   Boss Day      last day of a month: its day-of-year; resting costs 2 skips.
+--   Boss Day      last day of a month: its day-of-year; resting costs 3 skips.
 --   Special Event Days 100 / 200 / 300 only: the day number in push-ups for a
 --                 flat +3 reserved skips (once per member). Push-ups only — the event
 --                 can't be split into anything else (the Regular workout still can).
@@ -200,11 +200,11 @@ create or replace function public.he_is_special_event(p_date date)
 returns boolean language sql immutable set search_path = ''
 as $$ select extract(doy from p_date)::int in (100, 200, 300) $$;
 
--- A Boss Day costs 2 skips; Days 100/200/300 (never month-end in 2027) and normal days cost 1.
+-- A Boss Day costs 3 skips; Days 100/200/300 (never month-end in 2027) and normal days cost 1.
 -- Twin of BOSS_SKIP_COST in src/lib/harderEveryday.ts.
 create or replace function public.he_skip_cost(p_date date)
 returns int language sql immutable set search_path = ''
-as $$ select case when public.he_is_special_event(p_date) then 1 when public.he_is_boss(p_date) then 2 else 1 end $$;
+as $$ select case when public.he_is_special_event(p_date) then 1 when public.he_is_boss(p_date) then 3 else 1 end $$;
 
 -- How many missed days a month friends can save for one person, over all their groups. Twin of MAX_RESCUES_PER_MONTH.
 create or replace function public.he_max_rescues()
@@ -1295,7 +1295,7 @@ as $$
     from public.group_players p where p.group_id = p_group and p.user_id = p_user
 $$;
 
--- Spend a rest day: 2 on a Boss Day, else 1; expiring burns before reserved (mixing allowed). p_via: 'skip', or 'auto_skip'
+-- Spend a rest day: 3 on a Boss Day, else 1; expiring burns before reserved (mixing allowed). p_via: 'skip', or 'auto_skip'
 -- for a day that closed unfinished.
 create or replace function public.he_spend_skip(p_group uuid, p_user uuid, p_date date, p_via text)
 returns jsonb language plpgsql security definer set search_path = ''
@@ -2733,7 +2733,7 @@ begin
   return v_status;
 end $$;
 
--- Rest day: 2 skips on a Boss Day, 1 on Days 100/200/300 and normal days; expiring first.
+-- Rest day: 3 skips on a Boss Day, 1 on Days 100/200/300 and normal days; expiring first.
 create or replace function public.use_skip(p_group_id uuid, p_date date)
 returns jsonb language plpgsql security definer set search_path = ''
 as $$

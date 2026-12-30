@@ -379,7 +379,7 @@ function settleAsSkip(db: DemoDB, log: DailyLog, via: E.ResolvedVia, used: { exp
   })
 }
 
-/** he_spend_skip — 2 skips on Boss Days, else 1; expiring burns first. 'auto_skip' is for a day that closed unfinished. */
+/** he_spend_skip — 3 skips on Boss Days, else 1; expiring burns first. 'auto_skip' is for a day that closed unfinished. */
 function spendSkip(db: DemoDB, p: GroupPlayer, date: E.ISODate, via: 'skip' | 'auto_skip') {
   const { group_id: g, user_id: u } = p
   const log = getOrCreateLog(db, g, u, date)
