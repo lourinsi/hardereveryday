@@ -1,6 +1,7 @@
 import { CalendarDays, FlaskConical } from 'lucide-react'
 import * as E from '../lib/harderEveryday'
 import { useApp } from '../state/appContext'
+import { useNow } from '../state/clock'
 import { DayView } from './DayView'
 import { FriendsStrip } from './FriendsStrip'
 import { GroupSwitcher } from './GroupSwitcher'
@@ -12,8 +13,8 @@ import { HelpFriendButton } from './RescueSheet'
 import { ChunkyButton } from './ui'
 
 function LaunchHero() {
-  const { me, nowMs, demo, setTab } = useApp()
-  const t = E.splitDuration(E.msUntilLaunch(nowMs))
+  const { me, demo, setTab } = useApp()
+  const t = E.splitDuration(E.msUntilLaunch(useNow()))
   const { regular } = E.yearTotals(me.day_plan)
   const cells: [number, string][] = [
     [t.days, 'days'],

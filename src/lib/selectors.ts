@@ -1,8 +1,16 @@
 import * as E from './harderEveryday'
 import type { DailyLog, Group, GroupMember, GroupPlayer, MonthlyWallet, Profile, RescueRequest, Snapshot, World } from './types'
 
-export function findLogIn(s: Snapshot, userId: string, date: E.ISODate): DailyLog | undefined {
-  return s.logs.find((l) => l.user_id === userId && l.log_date === date)
+/** A game's days by person and date. Every change comes as a new list, so a list only has to be sorted out once. */
+const logIndexes = new WeakMap<Snapshot['logs'], Map<string, DailyLog>>()
+
+export function findLogIn({ logs }: Snapshot, userId: string, date: E.ISODate): DailyLog | undefined {
+  let index = logIndexes.get(logs)
+  if (!index) {
+    index = new Map(logs.map((l) => [`${l.user_id}|${l.log_date}`, l]))
+    logIndexes.set(logs, index)
+  }
+  return index.get(`${userId}|${date}`)
 }
 
 /** What someone's day is: strength or cardio. Their own pick, or what their plan says. */
@@ -533,6 +541,15 @@ function needsMe(s: Snapshot, r: RescueRequest, today: E.ISODate): boolean {
   const friend = s.profiles.find((p) => p.id === r.target_user_id)
   return stillIn(s, s.meId) && !!friend && !!r.accepted_at && !hasAllHelpers(r) && !whyNotHelp(s, friend, r.request_date, today)
 }
+
+/** A friend asked for help on a day still to come, and I could be the one. (Their yes to an offer comes later than the offer.) */
+export const asksForHelp = (s: Snapshot, r: RescueRequest, today: E.ISODate) =>
+  r.status === 'OPEN' &&
+  r.request_date >= today &&
+  !!r.accepted_at &&
+  Date.parse(r.accepted_at) === Date.parse(r.created_at) &&
+  !isInvolved(r, s.meId) &&
+  needsMe(s, r, today)
 
 /**
  * Help still to come on any day but this one, soonest first; with `userId`, only where they are helped or

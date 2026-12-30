@@ -45,8 +45,6 @@ export interface AppState {
   today: ISODate
   selectedDate: ISODate
   setSelectedDate: (d: ISODate) => void
-  /** The time, moving every second. The demo has its own clock. */
-  nowMs: number
   tab: TabId
   /** `replace`: in place of the page on screen, so Back doesn't return to it. */
   setTab: (t: TabId, mode?: 'push' | 'replace') => void

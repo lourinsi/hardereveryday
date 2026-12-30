@@ -86,6 +86,10 @@ function hasChange(w: World, change: Change): boolean {
   if (key.some((k) => row[k] === undefined)) return false
   const mine = rows(w).find((x) => key.every((k) => same((x as Row)[k], row[k]))) as Row | undefined
   if (change.eventType === 'DELETE') return !mine
+  // Older than the bell goes back: marked as read together with the ones it shows.
+  if (!mine && change.table === 'notifications' && w.notifications.length >= NOTIFICATION_ROWS) {
+    return Number(row.id) < Math.min(...w.notifications.map((n) => n.id))
+  }
   return !!mine && Object.keys(row).every((k) => same(mine[k], row[k]))
 }
 

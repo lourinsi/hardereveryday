@@ -1,6 +1,7 @@
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { useApp } from '../state/appContext'
+import { useNow } from '../state/clock'
 import { DayBar } from './DayBar'
 import { Mascot } from './Mascot'
 import { NotificationBell } from './NotificationBell'
@@ -34,7 +35,8 @@ export function DayBadges({ info }: { info: E.DayInfo }) {
 }
 
 export function Countdown() {
-  const { nowMs, today, tab, selectedDate, setSelectedDate } = useApp()
+  const { today, tab, selectedDate, setSelectedDate } = useApp()
+  const nowMs = useNow()
   if (today < E.CHALLENGE_START) {
     const t = E.splitDuration(E.msUntilLaunch(nowMs))
     return (
@@ -71,7 +73,8 @@ export function Countdown() {
 }
 
 export function Header() {
-  const { tab, today, nowMs, selectedDate, setSelectedDate, me } = useApp()
+  const { tab, today, selectedDate, setSelectedDate, me } = useApp()
+  const lateNight = useNow(E.isLateNight)
   const info = E.getDayInfo(selectedDate)
   const home = E.clampToChallenge(today)
   const isToday = tab === 'today'
@@ -126,7 +129,7 @@ export function Header() {
                 <Countdown />
                 {selectedDate !== home && (
                   <button type="button" onClick={() => setSelectedDate(home)} className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs font-extrabold text-sky-ink underline-offset-2 hover:underline">
-                    ↩ Back to {preLaunch ? 'Day 1' : E.isLateNight(nowMs) ? E.formatShortDate(home) : 'today'}
+                    ↩ Back to {preLaunch ? 'Day 1' : lateNight ? E.formatShortDate(home) : 'today'}
                   </button>
                 )}
               </div>

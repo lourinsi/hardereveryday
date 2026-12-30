@@ -12,7 +12,7 @@ import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
 import { ChunkyButton, Notice, SectionTitle } from './ui'
 
 function GroupAdmin() {
-  const { snapshot, world, me, backend, run, activeGroup } = useApp()
+  const { snapshot, world, me, backend, run, busy, activeGroup } = useApp()
   const owner = isOwner(world, snapshot.groupId, me.id)
   if (!activeGroup || !(owner || me.role === 'admin')) return null
   return (
@@ -36,6 +36,7 @@ function GroupAdmin() {
             <ChunkyButton
               tone="white"
               size="sm"
+              disabled={busy}
               onClick={() =>
                 window.confirm(`Eliminate ${p.display_name}? (libre food!)`) &&
                 void run(() => backend.eliminateMember(activeGroup.id, p.id), `${p.display_name} eliminated 🍕`)

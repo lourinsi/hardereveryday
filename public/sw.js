@@ -4,6 +4,8 @@
 const CACHE = 'he-shell-v2'
 /** A build's scripts and styles. They never change: the next build's have other names. */
 const ASSETS = '/assets/'
+/** A page that takes longer than this comes from the last visit instead. The new one is there the next time. */
+const SLOW_MS = 3000
 
 /** Keep the page with every file it needs, so it opens without a network even after a single visit, and drop the last build's. */
 async function savePage(res) {
@@ -35,25 +37,47 @@ self.addEventListener('activate', (event) => {
   self.clients.claim()
 })
 
+/** Hosts can answer with the page for a file that isn't there. */
+const isHtml = (res) => !!res.headers.get('content-type')?.includes('text/html')
+
+/** The page as it is online, or as it was on the last visit when that fails or takes too long. */
+function answerPage(event) {
+  const online = fetch(event.request)
+  // It is still kept when it comes in too late for this time.
+  event.waitUntil(
+    online.then((res) => (res.status === 200 && isHtml(res) ? savePage(res.clone()) : undefined)).catch(() => undefined),
+  )
+  const kept = () => caches.match('/')
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(async () => {
+      const page = await kept().catch(() => undefined)
+      if (page) resolve(page)
+    }, SLOW_MS)
+    online.then(resolve, async (err) => {
+      const page = await kept().catch(() => undefined)
+      if (page) resolve(page)
+      else reject(err)
+    }).finally(() => clearTimeout(timer))
+  })
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request
   const { origin, pathname } = new URL(req.url)
   if (req.method !== 'GET' || origin !== self.location.origin) return
-  const isPage = req.mode === 'navigate'
+  if (req.mode === 'navigate') return event.respondWith(answerPage(event))
   const answer = async () => {
     const kept = pathname.startsWith(ASSETS) && (await caches.match(req))
     if (kept) return kept
     try {
       const res = await fetch(req)
-      // Hosts can answer with the page for a file that isn't there.
-      const isHtml = !!res.headers.get('content-type')?.includes('text/html')
-      if (res.ok && isPage === isHtml) {
+      if (res.status === 200 && !isHtml(res)) {
         const copy = res.clone()
-        event.waitUntil(isPage ? savePage(copy) : caches.open(CACHE).then((c) => c.put(req, copy)))
+        event.waitUntil(caches.open(CACHE).then((c) => c.put(req, copy)))
       }
       return res
     } catch (err) {
-      const hit = await caches.match(isPage ? '/' : req)
+      const hit = await caches.match(req)
       if (hit) return hit
       throw err
     }
@@ -84,8 +108,11 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window' }).then(async (windows) => {
       const [open] = windows
       if (!open) return self.clients.openWindow(url)
-      await open.focus()
-      return open.navigate(url)
+      await open.focus().catch(() => undefined)
+      // The address says which page, not which day: the app goes to today for this.
+      open.postMessage({ opened: url })
+      // A window this worker doesn't control yet can't be sent to another page.
+      return open.navigate(url).catch(() => self.clients.openWindow(url))
     }),
   )
 })

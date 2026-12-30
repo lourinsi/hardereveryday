@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 
 import { cx } from '../lib/cx'
@@ -192,6 +192,19 @@ export function SectionTitle({ icon, children, right, className }: { icon?: Reac
   )
 }
 
+/** Moves the keyboard (and screen readers) into a popup once it shows, and back to where it was after closing. */
+function usePopupFocus(panel: RefObject<HTMLElement | null>, shown: boolean) {
+  useEffect(() => {
+    if (!shown) return
+    const before = document.activeElement
+    if (!panel.current?.contains(before)) panel.current?.focus({ preventScroll: true })
+    return () => {
+      // Not into a text field: that would bring a phone's keyboard up.
+      if (before instanceof HTMLElement && !before.matches('input, textarea')) before.focus({ preventScroll: true })
+    }
+  }, [panel, shown])
+}
+
 /** How many sheets are open: the page stays locked until the last one closes. */
 let openSheets = 0
 let pageOverflow = ''
@@ -213,7 +226,10 @@ export function Sheet({
   children: ReactNode
   className?: string
 }) {
+  const panel = useRef<HTMLDivElement>(null)
+  const titleId = useId()
   useOverlay(open, onClose)
+  usePopupFocus(panel, open)
   useEffect(() => {
     if (!open) return
     if (openSheets++ === 0) {
@@ -226,16 +242,20 @@ export function Sheet({
   }, [open])
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <button type="button" aria-label="Close" className="absolute inset-0 bg-ink/35 backdrop-blur-[2px]" onClick={onClose} />
       <div
+        ref={panel}
+        tabIndex={-1}
         className={cx(
-          'card relative max-h-[88dvh] w-full max-w-lg animate-sheet overflow-y-auto rounded-b-none p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:rounded-b-[1.75rem]',
+          'card relative max-h-[88dvh] w-full max-w-lg animate-sheet overflow-y-auto outline-none rounded-b-none p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:rounded-b-[1.75rem]',
           className,
         )}
       >
         <div className="mb-4 flex items-start justify-between gap-3">
-          <h3 className="font-display text-xl font-semibold">{title}</h3>
+          <h3 id={titleId} className="font-display text-xl font-semibold">
+            {title}
+          </h3>
           <button type="button" onClick={onClose} className="grid size-9 shrink-0 place-items-center rounded-full bg-cream-deep text-ink-soft" aria-label="Close">
             <X className="size-5" />
           </button>
@@ -270,6 +290,8 @@ export function Popover({
   const panel = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   useOverlay(true, onClose)
+  // It can't take the focus while it is still hidden.
+  usePopupFocus(panel, pos !== null)
   useLayoutEffect(() => {
     const button = anchor.current
     const place = () => {
@@ -285,12 +307,8 @@ export function Popover({
       })
     }
     place()
-    panel.current?.focus({ preventScroll: true })
     window.addEventListener('resize', place)
-    return () => {
-      window.removeEventListener('resize', place)
-      button?.focus({ preventScroll: true })
-    }
+    return () => window.removeEventListener('resize', place)
   }, [anchor, align])
   return createPortal(
     <>
