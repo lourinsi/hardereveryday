@@ -108,8 +108,11 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window' }).then(async (windows) => {
       const [open] = windows
       if (!open) return self.clients.openWindow(url)
-      await open.focus()
-      return open.navigate(url)
+      await open.focus().catch(() => undefined)
+      // The address says which page, not which day: the app goes to today for this.
+      open.postMessage({ opened: url })
+      // A window this worker doesn't control yet can't be sent to another page.
+      return open.navigate(url).catch(() => self.clients.openWindow(url))
     }),
   )
 })

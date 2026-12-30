@@ -328,6 +328,16 @@ export function AppProvider({ backend, demo, children }: { backend: Backend; dem
       window.removeEventListener('hashchange', onHash)
     }
   }, [showHash])
+  // A tapped phone notification is about today, whichever day was on screen (public/sw.js). An event day is in its address.
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return
+    const { serviceWorker } = navigator
+    const onOpened = (e: MessageEvent<{ opened?: string } | null>) => {
+      if (e.data?.opened) setSelectedDate(E.clampToChallenge(today))
+    }
+    serviceWorker.addEventListener('message', onOpened)
+    return () => serviceWorker.removeEventListener('message', onOpened)
+  }, [today])
   useLayoutEffect(() => {
     if (restoreScroll.current === null) return
     window.scrollTo({ top: restoreScroll.current, behavior: 'instant' })

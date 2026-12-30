@@ -542,6 +542,15 @@ function needsMe(s: Snapshot, r: RescueRequest, today: E.ISODate): boolean {
   return stillIn(s, s.meId) && !!friend && !!r.accepted_at && !hasAllHelpers(r) && !whyNotHelp(s, friend, r.request_date, today)
 }
 
+/** A friend asked for help on a day still to come, and I could be the one. (Their yes to an offer comes later than the offer.) */
+export const asksForHelp = (s: Snapshot, r: RescueRequest, today: E.ISODate) =>
+  r.status === 'OPEN' &&
+  r.request_date >= today &&
+  !!r.accepted_at &&
+  Date.parse(r.accepted_at) === Date.parse(r.created_at) &&
+  !isInvolved(r, s.meId) &&
+  needsMe(s, r, today)
+
 /**
  * Help still to come on any day but this one, soonest first; with `userId`, only where they are helped or
  * helping, and for me also where a friend still needs a helper: whoever steps out finds the way back there.

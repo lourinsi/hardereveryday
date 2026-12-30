@@ -5,6 +5,7 @@
  */
 import * as E from './harderEveryday'
 import {
+  asksForHelp,
   badgeFor,
   canBeSaved,
   cutoffPlan,
@@ -106,7 +107,7 @@ export const namesOf = (s: Snapshot, ids: readonly string[]) =>
   ids.map((id) => s.profiles.find((p) => p.id === id)?.display_name ?? 'A friend').join(' and ')
 
 /** The words for something that happened, or null for what the bell leaves out. `all` is everything in my bell. */
-function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly AppNotification[]): Pick<BellItem, 'icon' | 'text' | 'at' | 'offer'> & { tab?: BellItem['tab'] } | null {
+function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly AppNotification[]): Pick<BellItem, 'icon' | 'text' | 'at' | 'offer'> & { tab?: BellItem['tab']; key?: string } | null {
   const who = namesOf(s, [n.actor_id ?? ''])
   const mine = n.actor_id === s.meId
   const date = n.log_date ?? today
@@ -135,11 +136,13 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
     case 'HELP_DECLINED':
       return { icon: '🙅', text: `${who} said no thanks to your help ${day}` }
     case 'HELP_ASKED': {
-      if (n.request_id) return { icon: '🙋', text: `${who} asked for help ${day}` }
-      // To save a missed day. While that is possible it is among the reminders.
+      // While I can still help, it is among the reminders: those stay, however much news comes after them. It keeps that
+      // one's key, so it isn't emailed again as news once it is over.
+      if (n.request_id) return r && asksForHelp(s, r, today) ? null : { key: `${n.group_id}:asked:${n.request_id}`, icon: '🙋', text: `${who} asked for help ${day}` }
+      // To save a missed day: the same.
       const friend = s.profiles.find((p) => p.id === n.actor_id)
       if (friend && savableDay(s, friend, today) === date && canBeSaved(s, friend.id, date, today)) return null
-      return { icon: '🛟', text: `${who} asked you to save their missed ${short}` }
+      return { key: `${n.group_id}:save:${n.actor_id}:${date}:asked`, icon: '🛟', text: `${who} asked you to save their missed ${short}` }
     }
     case 'HELP_JOINED':
       if (r?.late) return { icon: '🤝', text: `${who} did the other half of ${namesOf(s, [r.target_user_id])}'s missed ${short}`, tab: 'today' }
@@ -224,8 +227,9 @@ type Reminder = Omit<BellItem, 'groupId' | 'unread'>
 type DoneIn = (userId: string) => { name: string; log: DailyLog } | undefined
 
 /**
- * What needs me in one group: days I missed, offers to answer, promises to keep, videos and thank-yous still owed, skips about
- * to expire. In the `evening` also what isn't done yet today, by how the day would end (endingOf).
+ * What needs me in one group: days I missed, offers to answer, friends who ask for help, promises to keep, videos and
+ * thank-yous still owed, skips about to expire. In the `evening` also what isn't done yet today, by how the day would end
+ * (endingOf).
  */
 function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: boolean, doneIn: DoneIn): Reminder[] {
   const items: Reminder[] = []
@@ -288,6 +292,9 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
           const soFar = units > 0 ? `you're at ${amount(units)} of ${amount(need)} with their workout` : `that makes it ${amount(need)} for you`
           add('TODO', { key: `promise:${id}:today`, icon: '🦸', actorId: friend, text: `You're helping ${name} today: ${soFar}. Finish before ${E.CUTOFF}, or your help doesn't count`, date })
         }
+      } else if (asksForHelp(s, r, today)) {
+        const text = `${namesOf(s, [friend])} asked for help ${day}${r.savior_1_id ? ' and still needs a second helper' : ''}`
+        add('SOON', { key: `asked:${id}`, icon: '🙋', actorId: friend, at: r.created_at, text, date, tab: 'friends' })
       }
     } else if (r.status === 'COMPLETED' && friend === me) {
       if (r.mode === 'COOP' && !r.skip_recipient_id) {
@@ -541,8 +548,8 @@ export function bellItems(w: World, today: E.ISODate, activeGroupId: string, see
     items.push({
       tab: 'friends',
       at: n.created_at,
-      ...news,
       key: `n${n.id}`,
+      ...news,
       section: 'NEWS',
       actorId: n.actor_id,
       // My own yes to an offer isn't news to me.
