@@ -34,24 +34,25 @@ export function StatusPills({ person, brief = false }: { person: Profile; brief?
 
 const CHIP = 'inline-flex shrink-0 items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap'
 
-/** 📹 Verified group chat videos in a row. A settled day without one starts it over. `mini` is only the number. */
-export function VideoStreak({ person, mini = false, className }: { person: Profile; mini?: boolean; className?: string }) {
-  const { activeGroup } = useApp()
-  const { streak, verified } = person.videos
-  // "Just me" has no group chat to send videos to.
-  if (!activeGroup) return null
-  const words =
-    verified === 0 ? 'no videos yet' : streak === verified ? `${streak} verified in a row` : `${streak} in a row · ${verified} verified`
-  return (
-    <span
-      title={`Group chat videos: ${words}`}
-      aria-label={`Group chat videos: ${words}`}
-      className={cx(CHIP, streak > 0 ? 'border-mint-pop/50 bg-mint-wash text-mint-deep' : 'border-line bg-white text-ink-soft', className)}
-    >
-      📹 <span className="tabular-nums">{mini ? streak : words}</span>
-    </span>
-  )
-}
+// PICTURE/VIDEO OFF
+// /** 📹 Verified group chat pictures/videos in a row. A settled day without one starts it over. `mini` is only the number. */
+// export function VideoStreak({ person, mini = false, className }: { person: Profile; mini?: boolean; className?: string }) {
+//   const { activeGroup } = useApp()
+//   const { streak, verified } = person.videos
+//   // "Just me" has no group chat to send them to.
+//   if (!activeGroup) return null
+//   const words =
+//     verified === 0 ? 'none yet' : streak === verified ? `${streak} verified in a row` : `${streak} in a row · ${verified} verified`
+//   return (
+//     <span
+//       title={`Group chat pictures/videos: ${words}`}
+//       aria-label={`Group chat pictures/videos: ${words}`}
+//       className={cx(CHIP, streak > 0 ? 'border-mint-pop/50 bg-mint-wash text-mint-deep' : 'border-line bg-white text-ink-soft', className)}
+//     >
+//       📹 <span className="tabular-nums">{mini ? streak : words}</span>
+//     </span>
+//   )
+// }
 
 /** 🛟 How many of someone's missed days friends have saved in the month of `date`. Nobody gets more than two. */
 export function RescuesUsed({ person, date }: { person: Profile; date: E.ISODate }) {

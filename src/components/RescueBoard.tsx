@@ -70,7 +70,7 @@ function SaviorRow({ r, saviorId, share }: { r: RescueRequest; saviorId: string 
           {onSpecial ? 'On the Special Event' : ready ? 'Load ready ✓' : carried ? 'Not finished yet' : `${fmt(missing)} to go`}
         </span>
       )}
-      {r.skip_recipient_id === saviorId && <Pill tone="amber">+1 skip</Pill>}
+      {r.skip_recipient_id === saviorId && <Pill tone="amber">+{E.rescueBonusOf(r.request_date)} skip{E.rescueBonusOf(r.request_date) > 1 && 's'}</Pill>}
     </li>
   )
 }
@@ -90,6 +90,7 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
   const target = snapshot.profiles.find((p) => p.id === r.target_user_id)
   if (!target) return null
   const isTarget = r.target_user_id === me.id
+  const reward = E.rescueRewardText(r.request_date)
   const isSavior = helpersOf(r).includes(me.id)
   const simulatedTarget = !!demo && !isTarget
   const whose = isTarget ? 'your' : `${target.display_name}'s`
@@ -103,10 +104,10 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
   const complete = () =>
     run(
       () => (r.mode === 'SOLO' ? backend.completeRescueSolo(r.id) : backend.completeRescueCoop(r.id)),
-      (res) => {
+      () => {
         celebrate()
-        if (!isTarget) return res.message
-        return r.mode === 'SOLO' ? `${nameOf(snapshot, r.savior_1_id)} helped you and gets +1 reserved skip` : 'Two friends helped you! Pick who gets the +1 skip'
+        if (r.mode === 'SOLO') return isTarget ? `${nameOf(snapshot, r.savior_1_id)} helped you and gets ${reward}` : `You helped ${target.display_name}! ${reward}`
+        return isTarget ? `Two friends helped you! Pick who gets the ${reward}` : `Co-op complete! ${target.display_name} picks who gets the ${reward}`
       },
     )
 
@@ -210,7 +211,7 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
       {r.status === 'COMPLETED' && r.mode === 'COOP' && !r.skip_recipient_id && (isTarget || simulatedTarget) && (
         <div className="rounded-2xl border-2 border-amber-pop/60 bg-amber-wash p-3">
           <div className="mb-2 font-display font-semibold text-amber-ink">
-            {isTarget ? 'Pick who gets the +1 reserved skip' : `Pick for ${target.display_name} (demo)`}
+            {isTarget ? `Pick who gets the ${reward}` : `Pick for ${target.display_name} (demo)`}
           </div>
           <div className="flex flex-wrap gap-2">
             {[r.savior_1_id, r.savior_2_id].map(
@@ -221,7 +222,7 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
                     tone="amber"
                     size="sm"
                     disabled={busy}
-                    onClick={() => void run(() => backend.awardCoopSkip(r.id, id), `+1 reserved skip → ${nameOf(snapshot, id)}`)}
+                    onClick={() => void run(() => backend.awardCoopSkip(r.id, id), `${reward} → ${nameOf(snapshot, id)}`)}
                   >
                     🪙 {nameOf(snapshot, id)}
                   </ChunkyButton>

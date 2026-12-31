@@ -5,8 +5,8 @@ import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { BADGE_META, dayMeta } from './badgeMeta'
-import { RescuesUsed, StatusPills, VideoStreak } from './PlayerBadges'
-import { MonthSkipsStrip, PerfectMonthNote, ScheduledSkipsButton } from './SkipBadges'
+import { RescuesUsed, StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
+import { MonthSkipsStrip, PerfectMonthNote, ScheduledSkipsButton } from './SkipBadges' // PICTURE/VIDEO OFF: VideoMonthNote
 import { ChunkyButton, Pill, Sheet } from './ui'
 
 /** Someone in the group: their skips, their month so far, and the way to their calendar. Read-only. */
@@ -36,7 +36,7 @@ export function FriendSheet({ profile, date, onClose }: { profile: Profile; date
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusPills person={profile} />
-          <VideoStreak person={profile} />
+          {/* PICTURE/VIDEO OFF: <VideoStreak person={profile} /> */}
           <RescuesUsed person={profile} date={date} />
         </div>
 
@@ -47,6 +47,7 @@ export function FriendSheet({ profile, date, onClose }: { profile: Profile; date
           </div>
           <MonthSkipsStrip userId={profile.id} month={month} />
           <PerfectMonthNote userId={profile.id} date={date} />
+          {/* PICTURE/VIDEO OFF: <VideoMonthNote userId={profile.id} date={date} /> */}
           {/* Mine are in the header, where they can be cancelled. */}
           {!isMe && <ScheduledSkipsButton person={profile} className="px-4! py-1.5! text-sm!" />}
         </section>

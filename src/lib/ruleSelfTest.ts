@@ -214,7 +214,7 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   const may1 = E.missionFor('2027-05-01', 'STRENGTH')
   ok('May 1: 41 push-ups clear', E.evaluateWorkout(may1, w({ pushups: 41 })).cleared)
   // No 2× farming: finishing always needs exactly 1× (plus any friend you carry), and only
-  // Special Events (+3) and rescues (+1) earn skips.
+  // Special Events (+3) and rescues (+1, a Boss Day +2) earn skips.
   eq('finishing needs exactly 1×', E.finishNeed(may1, 0), may1.requiredUnits)
   eq('a carried friend adds their load', E.finishNeed(may1, E.loadFor('2027-05-01')), may1.requiredUnits * 2)
   // A load weighs the same on a run: 41 push-ups of a friend are 4.1 km for whoever does cardio that day.
@@ -234,6 +234,14 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('Boss Days cost 3 skips', E.BOSS_SKIP_COST, 3)
   eq('every Boss Day costs 3', E.challengeDates().filter((d) => E.isBossDay(d) && E.skipCostOf(d) !== 3).length, 0)
   eq('every other day costs 1', E.challengeDates().filter((d) => !E.isBossDay(d) && E.skipCostOf(d) !== 1).length, 0)
+  const pays2 = E.challengeDates().filter((d) => E.rescueBonusOf(d) === 2)
+  eq('doing a friend\'s Boss Day pays 2', pays2.length, 12)
+  ok('and only a Boss Day does', pays2.every(E.isBossDay))
+  eq('every other day pays 1', E.challengeDates().filter((d) => E.rescueBonusOf(d) === 1).length, 353)
+  eq('the reward in words', ['2027-01-30', '2027-01-31'].map(E.rescueRewardText).join(' · '), '+1 reserved skip · +2 reserved skips')
+  ok('a note is enough to log a day late', E.explainsLate('did it', null))
+  ok('and so is a comment on that day', E.explainsLate('', 'phone was dead'))
+  ok('nothing at all is not', !E.explainsLate('', null) && !E.explainsLate('  ', '') && !E.explainsLate('ok', ' x '))
   const spend = E.planSkipSpend(E.BOSS_SKIP_COST, { expiringLeft: 1, banked: 3 })
   eq('boss skip burns expiring first', `${spend.fromExpiring}+${spend.fromBanked}`, '1+2')
   const forecast = (dates: E.ISODate[], reserved: number, jan = 4) =>
@@ -275,6 +283,19 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
     ok(`one day cleared by ${resolved_via} breaks a perfect month`, !E.isPerfectMonth('2027-04-30', month({ status: 'CLEARED', resolved_via })))
   }
   eq('February has 28 dates', E.monthDates('2027-02-10').length, 28)
+
+  // PICTURE/VIDEO OFF
+  // // --- A picture/video every day of a month (+1 reserved) ---------------------------
+  // for (const [status, resolved_via] of [
+  //   ['CLEARED', 'normal'], ['CLEARED', 'grace_self'], ['SPECIAL_CLEARED', 'normal'], ['SKIPPED', 'skip'], ['SKIPPED', 'auto_skip'], ['SKIPPED', 'missed_skip'], ['SAVED', 'rescue'], ['CLEARED', null],
+  // ] as const) {
+  //   ok(`a ${status} day (${resolved_via}) counts with its picture/video`, E.hasVideo({ status, resolved_via, video_posted: true }))
+  //   ok(`a ${status} day (${resolved_via}) doesn't without`, !E.hasVideo({ status, resolved_via, video_posted: false }))
+  // }
+  // for (const [status, resolved_via] of [['PENDING', null], ['MISSED', null], ['CLEARED', 'elsewhere']] as const) {
+  //   ok(`a ${status} day (${resolved_via}) never counts`, !E.hasVideo({ status, resolved_via, video_posted: true }))
+  // }
+  // ok('nor does a day with nothing on it', !E.hasVideo(undefined))
 
   // --- The 4:00 AM Asia/Manila clock ------------------------------------------------
   /** An instant by the clock on a wall in Manila. */

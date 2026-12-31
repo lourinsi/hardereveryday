@@ -29,7 +29,7 @@ function OtherGroup({ group, date }: { group: Group; date: ISODate }) {
       () => backend.copyWorkout(date, from, to).then(() => true),
       () => {
         celebrate()
-        return `Counted in ${name} too — send your video there as well 📹`
+        return `Counted in ${name} too ✅`
       },
     )
   const open = (
@@ -60,7 +60,7 @@ function OtherGroup({ group, date }: { group: Group; date: ISODate }) {
   }
 
   // The rest is a nudge for once this group's day is settled.
-  if (hereDay !== 'DONE' && hereDay !== 'VIDEO' && hereDay !== 'OUT') return null
+  if (hereDay !== 'DONE' && hereDay !== 'OUT') return null
   if (thereDay === 'TODO') {
     const worked = isWorkoutDone(hereLog?.status)
     return card(
@@ -80,22 +80,23 @@ function OtherGroup({ group, date }: { group: Group; date: ISODate }) {
       </>,
     )
   }
-  if (thereDay === 'VIDEO') {
-    return card(
-      `📹 ${there} needs your video too`,
-      'Your day there is done. Each group chat gets its own video.',
-      <>
-        <ChunkyButton
-          tone="violet"
-          size="sm"
-          disabled={busy}
-          onClick={() => void run(() => backend.setVideoPosted(group.id, date, true), `Video check-in ✓ in ${group.name}`)}
-        >
-          Sent it there
-        </ChunkyButton>
-        {open}
-      </>,
-    )
-  }
+  // PICTURE/VIDEO OFF
+  // if (thereDay === 'VIDEO') {
+  //   return card(
+  //     `📹 No picture/video in ${there} yet`,
+  //     'Your day there is done. It\'s optional, and each group chat gets its own.',
+  //     <>
+  //       <ChunkyButton
+  //         tone="violet"
+  //         size="sm"
+  //         disabled={busy}
+  //         onClick={() => void run(() => backend.setVideoPosted(group.id, date, true), `Picture/video check-in ✓ in ${group.name}`)}
+  //       >
+  //         Sent it there
+  //       </ChunkyButton>
+  //       {open}
+  //     </>,
+  //   )
+  // }
   return null
 }

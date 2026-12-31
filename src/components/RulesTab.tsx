@@ -28,6 +28,7 @@ const REASONS: Record<string, string> = {
   SEPT_MIDWAY_GIFT: 'Sept 1 midway gift',
   SPECIAL_EVENT_BONUS: 'Special Event cleared ⭐',
   PERFECT_MONTH: 'Perfect month 🏅 no skips used',
+  // PICTURE/VIDEO OFF: VIDEO_MONTH: 'Picture/video every day of the month 🎬',
   FARMED_2X: '2× Double Load (retired rule)',
   RESCUE_SOLO: 'Helped a friend (solo)',
   RESCUE_COOP: 'Helped a friend (co-op)',
@@ -181,7 +182,7 @@ export function RulesTab() {
           <p>
             Every challenge day opens at <b>midnight</b> (Asia/Manila) and closes at <b>{E.CUTOFF}</b> the next morning. Between the two times both days are open: a
             workout at 1 AM can still finish yesterday, or already start today.
-            What you tick is saved right away, but the day only counts once you tap <b>FINISHED</b>. Then send your video.
+            What you tick is saved right away, but the day only counts once you tap <b>FINISHED</b>.
           </p>
           <p>
             Skips change over at {E.CUTOFF}: until then on Feb 1, January&apos;s are the ones in use. A rest on a day that has just opened can be scheduled, and is paid when
@@ -236,13 +237,20 @@ export function RulesTab() {
             if you only forgot to log it.
           </p>
           <p className="font-extrabold">
-            The only ways to earn more: +{E.SPECIAL_EVENT_BONUS} reserved per Special Event, +{E.RESCUE_BONUS} per friend you help, +{E.PERFECT_MONTH_BONUS} per
-            perfect month.
+            The only ways to earn more: +{E.SPECIAL_EVENT_BONUS} reserved per Special Event, +{E.RESCUE_BONUS} per friend you help or save
+            (+{E.BOSS_RESCUE_BONUS} for a Boss Day of theirs), +{E.PERFECT_MONTH_BONUS} per perfect month.
           </p>
           <p>
             🏅 Perfect month = you did every workout of it yourself, from the 1st to the last, without using a skip. A day you log late is fine, a day a friend
             saved isn&apos;t. The +{E.PERFECT_MONTH_BONUS} reserved lands when the month ends. The month you join in doesn&apos;t count for it, the next one does.
           </p>
+          {/* PICTURE/VIDEO OFF
+          <p>
+            🎬 Picture/video every day = send one to the group chat for every day of the month, <b>even the days you skip</b>, and tick it off. The +{E.VIDEO_MONTH_BONUS} reserved
+            lands when the month ends, or once you tick the last one missing. A missed day that stays missed ends it, and so does joining after the 1st. One month can earn
+            both bonuses.
+          </p>
+          */}
         </RuleCard>
 
         <RuleCard emoji="⏳" title="Missed a day?" tone="bg-sos-wash">
@@ -250,8 +258,8 @@ export function RulesTab() {
             Not logged by {E.CUTOFF}? Then the app asks: <b>did you forget to log it, or did you rest?</b>
           </p>
           <p>
-            <b>With a free skip</b> nothing is lost: it covers the day for now. Log the day within {E.GRACE_DAYS} full days, with a short note or with your proof posted in the
-            group chat, and the skip comes back. Miss Apr 11, and you have until Apr 15, {E.CUTOFF}. If you rested, it is used.
+            <b>With a free skip</b> nothing is lost: it covers the day for now. Log the day within {E.GRACE_DAYS} full days, with a short note or a comment on that day, and the
+            skip comes back. Miss Apr 11, and you have until Apr 15, {E.CUTOFF}. If you rested, it is used.
           </p>
           <p>
             <b>Without one</b> it&apos;s a missed day. Pick a rest day you scheduled and use its skip instead, ask a friend to save you (only the day after), or log it late. That
@@ -272,7 +280,7 @@ export function RulesTab() {
           </p>
           <p>It settles that day only: they still have to do today themselves.</p>
           <p>
-            The reward is the same +{E.RESCUE_BONUS} reserved skip, even for a Boss Day. In a co-op they pick who gets it.
+            The reward is the same: +{E.RESCUE_BONUS} reserved skip, or <b>+{E.BOSS_RESCUE_BONUS} if the day you save is a Boss Day</b>. In a co-op they pick who gets it.
           </p>
           <p className="font-extrabold">
             From January 1 on, up to {E.MAX_RESCUES_PER_MONTH} days a month for each person, over all their groups. Once someone is eliminated it&apos;s too late.
@@ -293,11 +301,15 @@ export function RulesTab() {
             count, and you both get a 🔔.
           </p>
           <p>
-            <b>Solo</b> = your 1× + their 1× → you get +1. <b>Co-op</b> = 2 helpers each do their 1× and split the friend&apos;s 1× → +1 total, the friend
-            picks who gets it.
+            <b>Solo</b> = your 1× + their 1× → you get the reward. <b>Co-op</b> = 2 helpers each do their 1× and split the friend&apos;s 1× → one reward in total, the
+            friend picks who gets it.
           </p>
-          <p>Helping pays strictly +{E.RESCUE_BONUS}, even on Boss Days. The friend you help keeps their skips, and their day counts as done.</p>
+          <p>
+            Helping pays strictly +{E.RESCUE_BONUS} reserved skip, and <b>+{E.BOSS_RESCUE_BONUS} on a Boss Day</b>. The friend you help keeps their skips, and their day counts as
+            done.
+          </p>
           <p>The day you help is a Regular workout day for you too: no resting and no Special Event.</p>
+          <p>Helped friends pay the thank-you tax: a public Story on Facebook and Instagram.</p>
         </RuleCard>
 
         {E.ENABLE_SEPT_GIFT && (
@@ -311,8 +323,7 @@ export function RulesTab() {
             Each group keeps its own workouts, skips, helping and eliminations. You can be in up to {MAX_GROUPS} groups.
           </p>
           <p>
-            Work out once: it counts in your other group too, right away with “Also count this for…” or by itself at {E.CUTOFF}. Skips are never shared, and each group
-            chat gets its own video.
+            Work out once: it counts in your other group too, right away with “Also count this for…” or by itself at {E.CUTOFF}. Skips are never shared.
           </p>
           <p>
             Joining a group starts a fresh game there, from that date on. If you already did today&apos;s workout, it comes along.{' '}
@@ -321,16 +332,19 @@ export function RulesTab() {
           </p>
         </RuleCard>
 
-        <RuleCard emoji="📹" title="Video proof" tone="bg-rose-50">
-          <p>Toggle “Sent video to Group Chat!” for every day: workouts, skips and helped days alike.</p>
+        {/* PICTURE/VIDEO OFF
+        <RuleCard emoji="📹" title="Picture/video proof (optional)" tone="bg-rose-50">
           <p>
-            <b>A missing video never puts you out.</b> The day says “No video” and your 🔔 reminds you from 9:00 PM until you tick it off, however late.
+            Toggle “Sent picture/video to Group Chat!” on any day: workouts, skips and helped days alike. One for <b>every day of a month</b> earns +{E.VIDEO_MONTH_BONUS} reserved skip.
           </p>
           <p>
-            <b>Verified streak</b> 📹 = days in a row with their video. The first one without it starts the count over.
+            <b>A missing one never puts you out.</b> The day says “No picture/video” and your 🔔 reminds you from 9:00 PM until you tick it off, however late.
           </p>
-          <p>Helped friends pay the thank-you tax: a public Story on Facebook and Instagram.</p>
+          <p>
+            <b>Verified streak</b> 📹 = days in a row with their picture/video. The first one without it starts the count over.
+          </p>
         </RuleCard>
+        */}
 
         <RuleCard emoji="💪" title="Eliminated, and back in" tone="bg-mint-wash">
           <p>Whoever is out can go on logging workouts, just for fun.</p>
@@ -348,7 +362,7 @@ export function RulesTab() {
           <p>
             🔁 Every other day: <b>{totalText(alternating.regular)}</b>, or {totalText(alternating.withSpecials)} with all 3 Special Events.
           </p>
-          <p>Videos stay in your group chat — this app stores 0 MB of media.</p>
+          {/* PICTURE/VIDEO OFF: <p>Pictures and videos stay in your group chat — this app stores 0 MB of media.</p> */}
           <details className="pt-1">
             <summary className="cursor-pointer font-extrabold text-violet-700">Nerdy math (how the app scores)</summary>
             <p className="pt-1 text-xs">

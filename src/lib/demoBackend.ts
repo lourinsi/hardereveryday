@@ -293,7 +293,7 @@ function sortOutYesterday(db: R.DemoDB, date: E.ISODate) {
   const missed = E.addDays(date, -1)
   for (const { group_id, user_id } of friendGames(db)) {
     const twist = twistOn(db, user_id, missed)
-    if (twist === 'CLEARED') R.selfClearGraceDay(db, group_id, user_id, missed, 'Did it after midnight, too tired to log it', false)
+    if (twist === 'CLEARED') R.selfClearGraceDay(db, group_id, user_id, missed, 'Did it after midnight, too tired to log it')
     if (twist === 'SAVED') wrapUpHelp(db, R.rescueMissedDay(db, 'mark', group_id, user_id, missed, 'SOLO'))
   }
 }
@@ -709,8 +709,8 @@ export class DemoBackend implements Backend {
     return this.mutate((db) => R.setVideoPosted(db, groupId, DEMO_ME, date, posted))
   }
 
-  selfClearGraceDay(groupId: string, date: E.ISODate, note: string, proofPosted: boolean) {
-    return this.mutate((db) => R.selfClearGraceDay(db, groupId, DEMO_ME, date, note, proofPosted))
+  selfClearGraceDay(groupId: string, date: E.ISODate, note: string) {
+    return this.mutate((db) => R.selfClearGraceDay(db, groupId, DEMO_ME, date, note))
   }
 
   keepAutoSkip(groupId: string, date: E.ISODate) {

@@ -1,7 +1,7 @@
-import { CalendarDays, ChevronLeft, ChevronRight, Video, VideoOff } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react' // PICTURE/VIDEO OFF: Video, VideoOff
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, findLogIn, firstDayOf, isOwner, lacksVideo, missionOfLog, reservedBreakdown, skipsUsedText, summaryOfLog, unitsOfLog } from '../lib/selectors'
+import { badgeFor, findLogIn, firstDayOf, isOwner, missionOfLog, reservedBreakdown, skipsUsedText, summaryOfLog, unitsOfLog } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -11,7 +11,7 @@ import { CommentText } from './DayComment'
 import { DemoSosButtons } from './DemoSosButtons'
 import { FriendsStrip } from './FriendsStrip'
 import { GroupSwitcher, NoGroupCard } from './GroupSwitcher'
-import { ReinstateButton, RescuesUsed, StatusPills, VideoStreak } from './PlayerBadges'
+import { ReinstateButton, RescuesUsed, StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
 import { RescueBoard, UpcomingHelp } from './RescueBoard'
 import { HelpFriendButton } from './RescueSheet'
 import { SaveDayButton } from './SaveDay'
@@ -54,7 +54,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
         </Badge>
         <MonthSkipsChip userId={p.id} date={date} />
         {p.id !== me.id && <ScheduledSkipsButton person={p} />}
-        <VideoStreak person={p} />
+        {/* PICTURE/VIDEO OFF: <VideoStreak person={p} /> */}
         <RescuesUsed person={p} date={date} />
         <button
           type="button"
@@ -88,12 +88,14 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
         ) : (
           <span className="text-ink-soft">{badge === 'READY' ? 'Not started' : badge === 'BEFORE' ? `First day: ${E.formatShortDate(firstDayOf(p))}` : 'Nothing logged yet'}</span>
         )}
+        {/* PICTURE/VIDEO OFF
         {log && E.isSettledStatus(log.status) && (
           <span className={cx('ml-auto inline-flex items-center gap-1 text-xs', log.video_posted ? 'text-mint-deep' : 'text-ink-soft')}>
             {log.video_posted ? <Video className="size-4" /> : lacksVideo(log) && <VideoOff className="size-4" />}
-            {log.video_posted ? 'GC video ✓' : lacksVideo(log) && 'No video'}
+            {log.video_posted ? 'GC picture/video ✓' : lacksVideo(log) && 'No picture/video'}
           </span>
         )}
+        */}
       </div>
       {(log?.grace_note || log?.note) && <p className="mt-1.5 px-1 text-xs font-semibold text-ink-soft">📝 {[log.grace_note, log.note].filter(Boolean).join(' · ')}</p>}
       {log?.comment && <CommentText text={'💬 ' + log.comment} className="mt-1.5 px-1 text-sm font-semibold" />}

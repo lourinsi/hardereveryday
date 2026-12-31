@@ -42,7 +42,7 @@ export function AnswerOffer({ r }: { r: RescueRequest }) {
         </ChunkyButton>
       </div>
       <p className="text-xs font-bold text-ink-soft">
-        If you accept, you keep your skips. You still send your GC video, and owe a thank-you Story on Facebook and Instagram. You can change your mind
+        If you accept, you keep your skips, and owe a thank-you Story on Facebook and Instagram. You can change your mind
         until it&apos;s done.
         {perfectMonth(s, me.id, r.request_date, today) === 'ON_TRACK' &&
           ` It does end your perfect ${E.MONTH_NAMES[E.parseISODate(r.request_date).monthIndex]} (+${E.PERFECT_MONTH_BONUS} reserved skip).`}

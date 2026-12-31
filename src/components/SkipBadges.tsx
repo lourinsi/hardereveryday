@@ -2,7 +2,7 @@ import { ChevronDown, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { monthAllowance, monthSkips, perfectMonth, reservedBreakdown, scheduledSkips, skipSpendText } from '../lib/selectors'
+import { monthAllowance, monthSkips, perfectMonth, reservedBreakdown, scheduledSkips, skipSpendText } from '../lib/selectors' // PICTURE/VIDEO OFF: videoMonth
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { ChunkyButton, Popover, Sheet } from './ui'
@@ -242,6 +242,23 @@ export function PerfectMonthNote({ userId, date }: { userId: string; date: E.ISO
     </p>
   )
 }
+
+// PICTURE/VIDEO OFF
+// /** "Picture/video every day" line: earned, or how far along. Not in "Just me", which has no group chat. `brief` leaves out what it earns. */
+// export function VideoMonthNote({ userId, date, brief = false }: { userId: string; date: E.ISODate; brief?: boolean }) {
+//   const { snapshot, today, activeGroup } = useApp()
+//   const state = videoMonth(snapshot, userId, date, today)
+//   if (!activeGroup || !state) return null
+//   const month = E.MONTH_NAMES[E.parseISODate(date).monthIndex]
+//   const earned = state.sent === state.total && E.yearMonthOf(date) < E.yearMonthOf(today)
+//   return (
+//     <p className="text-center text-xs font-extrabold text-mint-deep">
+//       {earned
+//         ? `🎬 A picture/video every day of ${month}: +${E.VIDEO_MONTH_BONUS} reserved skip earned`
+//         : `📹 ${state.sent}/${state.total} days with a picture/video${brief ? ' so far' : ` · all of ${month} = +${E.VIDEO_MONTH_BONUS} reserved`}`}
+//     </p>
+//   )
+// }
 
 /** Calendar month card: a pip per skip the month came with (filled = left, outlined = set aside, crossed = spent) and when they reset. */
 export function MonthSkipsStrip({ userId, month, ownerName }: { userId: string; month: number; ownerName?: string }) {

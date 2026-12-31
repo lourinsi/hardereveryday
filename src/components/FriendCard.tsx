@@ -1,15 +1,15 @@
-import { HeartHandshake, Video, VideoOff } from 'lucide-react'
+import { HeartHandshake } from 'lucide-react' // PICTURE/VIDEO OFF: Video, VideoOff
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, canHelp, findLogIn, firstDayOf, helpersOf, lacksVideo, nameOf, rescueForTarget, summaryOfLog } from '../lib/selectors'
+import { badgeFor, canHelp, findLogIn, firstDayOf, helpersOf, nameOf, rescueForTarget, summaryOfLog } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { BADGE_META } from './badgeMeta'
 import { CommentText } from './DayComment'
 import { FriendSheet } from './FriendSheet'
-import { StatusPills, VideoStreak } from './PlayerBadges'
+import { StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
 import { SaveDayButton } from './SaveDay'
 import { ScheduledSkipsButton } from './SkipBadges'
 import { Pill } from './ui'
@@ -95,17 +95,19 @@ export function FriendCard({ profile, date, onHelp }: { profile: Profile; date: 
       </div>
       {log?.comment && <CommentText text={'💬 ' + log.comment} className="mt-1 line-clamp-3 w-full text-xs font-semibold text-ink-soft" />}
       <div className="mt-auto flex flex-wrap items-center justify-center gap-2 pt-2">
+        {/* PICTURE/VIDEO OFF
         {log && E.isSettledStatus(log.status) && log.video_posted && (
-          <span className="inline-flex items-center gap-1 rounded-lg border-2 border-mint-pop/40 bg-mint-wash px-2 py-1 text-[11px] font-extrabold text-mint-deep" title="GC video posted">
+          <span className="inline-flex items-center gap-1 rounded-lg border-2 border-mint-pop/40 bg-mint-wash px-2 py-1 text-[11px] font-extrabold text-mint-deep" title="GC picture/video posted">
             <Video className="size-4" /> GC
           </span>
         )}
         {log && lacksVideo(log) && (
-          <span className="inline-flex items-center gap-1 rounded-lg border-2 border-line bg-cream px-2 py-1 text-[11px] font-extrabold text-ink-soft" title="No GC video yet">
-            <VideoOff className="size-4" /> No video
+          <span className="inline-flex items-center gap-1 rounded-lg border-2 border-line bg-cream px-2 py-1 text-[11px] font-extrabold text-ink-soft" title="No GC picture/video yet">
+            <VideoOff className="size-4" /> No pic/video
           </span>
         )}
         <VideoStreak person={profile} mini />
+        */}
         <SaveDayButton person={profile} brief />
         {helpable && onHelp && (
           <button

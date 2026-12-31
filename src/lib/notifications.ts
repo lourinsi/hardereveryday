@@ -9,7 +9,7 @@ import {
   badgeFor,
   canBeSaved,
   cutoffPlan,
-  daysWithoutVideo,
+  // PICTURE/VIDEO OFF: daysWithoutVideo,
   declinedOffers,
   endingOf,
   findLogIn,
@@ -65,8 +65,9 @@ export interface BellItem {
 
 /** Special Events, Boss Days and the start ring the bell this many days before, and on the day itself. */
 const EVENT_LEADS = [0, 1, 3, 7]
-/** Verified days in a row worth a mention, the day before they are reached. */
-const STREAK_MILESTONES = [7, 30, 50, 100, 200, 300, 365]
+// PICTURE/VIDEO OFF
+// /** Verified days in a row worth a mention, the day before they are reached. */
+// const STREAK_MILESTONES = [7, 30, 50, 100, 200, 300, 365]
 /** How many days ahead a scheduled rest day you can't pay for is brought up. */
 const SHORT_SKIP_DAYS = 7
 
@@ -155,7 +156,7 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
     case 'HELP_DONE':
       return { icon: '🎉', text: `${r ? namesOf(s, helpersOf(r)) : who} did your workout ${day}`, tab: 'today' }
     case 'HELP_COUNTED':
-      return { icon: '🎉', text: `Your co-op for ${who} ${day} counted. They pick who gets the +${E.RESCUE_BONUS} skip` }
+      return { icon: '🎉', text: `Your co-op for ${who} ${day} counted. They pick who gets the ${E.rescueRewardText(date)}` }
     case 'HELP_EXPIRED':
       if (r?.late) return { icon: '⌛', text: `Nobody did the other half of ${who}'s missed ${short}, so it wasn't saved` }
       if (r && !r.accepted_at) return { icon: '⌛', text: `${who} didn't answer your offer to help ${day} in time` }
@@ -167,8 +168,8 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
         icon: '🪙',
         text:
           r?.mode === 'SOLO'
-            ? `Your help for ${who} ${day} counted: +${E.RESCUE_BONUS} reserved skip`
-            : `${who} gave you the +${E.RESCUE_BONUS} reserved skip for helping ${day}`,
+            ? `Your help for ${who} ${day} counted: ${E.rescueRewardText(date)}`
+            : `${who} gave you the ${E.rescueRewardText(date)} for helping ${day}`,
         tab: 'today',
       }
     case 'THANK_YOU':
@@ -182,6 +183,12 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
           ? `Perfect ${monthName(date)}! You earned +${E.PERFECT_MONTH_BONUS} reserved skip`
           : `${who} had a perfect ${monthName(date)} and earned +${E.PERFECT_MONTH_BONUS} reserved skip`,
       }
+    // PICTURE/VIDEO OFF
+    // case 'VIDEO_MONTH':
+    //   return {
+    //     icon: '🎬',
+    //     text: `${mine ? 'You' : who} sent a picture/video every day of ${monthName(date)} and earned +${E.VIDEO_MONTH_BONUS} reserved skip`,
+    //   }
     case 'AUTO_SKIP': {
       const { expiring = 0, reserved = 0 } = n.detail ?? {}
       const used = expiring + reserved > 0 ? skipsUsedText(expiring, reserved) : plural(E.skipCostOf(date), 'skip')
@@ -227,7 +234,7 @@ type Reminder = Omit<BellItem, 'groupId' | 'unread'>
 type DoneIn = (userId: string) => { name: string; log: DailyLog } | undefined
 
 /**
- * What needs me in one group: days I missed, offers to answer, friends who ask for help, promises to keep, videos and
+ * What needs me in one group: days I missed, offers to answer, friends who ask for help, promises to keep and
  * thank-yous still owed, skips about to expire. In the `evening` also what isn't done yet today, by how the day would end
  * (endingOf).
  */
@@ -278,7 +285,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
         } else {
           const text = done
             ? `${helpers} did your workout today. It counts once one of you taps “Mark as helped”, or by itself at ${E.CUTOFF}`
-            : `${helpers} will do your workout ${day}. You still send a video`
+            : `${helpers} will do your workout ${day}`
           add('SOON', { key: `helped:${id}:${done ? 'done' : day}`, icon: '🤝', actorId: r.savior_1_id, text, date })
         }
       } else if (helpersOf(r).includes(me) && date <= tomorrow) {
@@ -298,7 +305,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
       }
     } else if (r.status === 'COMPLETED' && friend === me) {
       if (r.mode === 'COOP' && !r.skip_recipient_id) {
-        add('TODO', { key: `pick:${id}`, icon: '🪙', text: `Pick who gets the +${E.RESCUE_BONUS} skip for helping you ${day}: ${helpers}`, date })
+        add('TODO', { key: `pick:${id}`, icon: '🪙', text: `Pick who gets the ${E.rescueRewardText(date)} for helping you ${day}: ${helpers}`, date })
       }
       const owed = [!r.fb_story_posted && 'Facebook', !r.ig_story_posted && 'Instagram'].filter(Boolean).join(' and ')
       if (owed) add('TODO', { key: `thanks:${id}`, icon: '💙', actorId: r.savior_1_id, text: `Post your thank-you Story for ${helpers} on ${owed}`, date })
@@ -368,16 +375,17 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
     }
   }
 
-  if (hasChat) {
-    const older = daysWithoutVideo(s, today)
-    if (older.length > 0) {
-      add('TODO', { key: `videos:${older.join()}`, icon: '📹', text: `No GC video yet for ${dayList(older)}. Send it and tick it off to keep your streak`, date: older[older.length - 1] })
-    }
-    const streak = (s.profiles.find((p) => p.id === me)?.videos.streak ?? 0) + 1
-    if (E.isInChallenge(today) && !log?.video_posted && STREAK_MILESTONES.includes(streak)) {
-      add('SOON', { key: `streak:${today}`, icon: '🔥', text: `Today's GC video makes it ${streak} verified days in a row`, date: today })
-    }
-  }
+  // PICTURE/VIDEO OFF: earlier days without one, and a streak about to reach a milestone.
+  // if (hasChat) {
+  //   const older = daysWithoutVideo(s, today)
+  //   if (older.length > 0) {
+  //     add('TODO', { key: `videos:${older.join()}`, icon: '📹', text: `No GC picture/video yet for ${dayList(older)}. Send it and tick it off to keep your streak`, date: older[older.length - 1] })
+  //   }
+  //   const streak = (s.profiles.find((p) => p.id === me)?.videos.streak ?? 0) + 1
+  //   if (E.isInChallenge(today) && !log?.video_posted && STREAK_MILESTONES.includes(streak)) {
+  //     add('SOON', { key: `streak:${today}`, icon: '🔥', text: `Today's GC picture/video makes it ${streak} verified days in a row`, date: today })
+  //   }
+  // }
   // A rest day I'm short for has its own reminder.
   const short = rests.some((x) => x.date === today && !x.affordable)
   const pulled = log?.skip_planned && !short && (ending === 'MISSED' || ending === 'OUT') // it pays for a missed day tonight
@@ -393,13 +401,15 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
   }
   if (evening && E.isInChallenge(today) && log?.status !== 'MISSED') {
     if (settled || (ending === 'REST' && !elsewhere)) {
-      if (hasChat && !log?.video_posted) {
-        add('TODO', { key: `video:${today}`, icon: '📹', text: `${settled ? 'Your day is done' : "You're resting today"}. Send your GC video before ${E.CUTOFF}`, date: today })
-      }
+      // PICTURE/VIDEO OFF: today's.
+      // if (hasChat && !log?.video_posted) {
+      //   add('TODO', { key: `video:${today}`, icon: '📹', text: `${settled ? 'Your day is done' : "You're resting today"}. You can still send your GC picture/video before ${E.CUTOFF}`, date: today })
+      // }
     } else if (elsewhere) {
-      if (hasChat) {
-        add('TODO', { key: `count:${today}`, icon: '📹', text: `You already worked out in ${elsewhere.name}. Count it here too, and send this group its own GC video`, date: today })
-      }
+      // It counts here by itself at the cutoff. PICTURE/VIDEO OFF: this group's chat gets its own.
+      // if (hasChat) {
+      //   add('TODO', { key: `count:${today}`, icon: '📹', text: `You already worked out in ${elsewhere.name}. Count it here too, and send this group its own GC picture/video if you like`, date: today })
+      // }
     } else if (open && !rescueForTarget(s, me, today)?.accepted_at) {
       const friends = promised > 0 ? namesOf(s, s.rescues.filter((r) => r.status === 'OPEN' && r.accepted_at && r.request_date === today && helpersOf(r).includes(me)).map((r) => r.target_user_id)) : ''
       const soFar =
@@ -411,7 +421,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
       // Ticked is not done: it takes FINISHED.
       const text =
         units >= need && !log?.skip_planned
-          ? `You've ticked all of today's workout. Done it? Tap FINISHED before ${E.CUTOFF}${orElse}${hasChat ? ', and send your GC video' : ''}`
+          ? `You've ticked all of today's workout. Done it? Tap FINISHED before ${E.CUTOFF}${orElse}`
           : `${soFar}. Finish${hasChat && ending === 'MISSED' && !friends ? ' or ask for help' : ''} before ${E.CUTOFF}${orElse}${friends && (orElse ? ', and your help doesn\'t count' : ', or your help doesn\'t count')}`
       add('TODO', { key: `finish:${today}`, icon: '⏰', text, date: today })
     }

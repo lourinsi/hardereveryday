@@ -24,7 +24,7 @@ import {
   type GroupPlayer,
   type LogWorkoutInput,
   type MonthlyWallet,
-  type PlayerVideos,
+  // PICTURE/VIDEO OFF: type PlayerVideos,
   type ProfilePatch,
   type RescueRequest,
   type SkipTransaction,
@@ -198,9 +198,9 @@ export class SupabaseBackend implements Backend {
       ),
       this.client.from('app_config').select('*').maybeSingle(),
       this.client.from('notifications').select('*').order('id', { ascending: false }).limit(NOTIFICATION_ROWS),
-      this.rpc<PlayerVideos[]>('video_stats', { p_today: this.today }),
+      // PICTURE/VIDEO OFF: this.rpc<PlayerVideos[]>('video_stats', { p_today: this.today }),
     ])
-    const [groupMembers, players, accounts, wallets, rescues, config, bell, videos] = small
+    const [groupMembers, players, accounts, wallets, rescues, config, bell] = small
     if (bell.error) throw fail('notifications: ', bell.error)
     if (config.error) throw fail('app_config: ', config.error)
     const settings = config.data as { push_public_key?: string | null; email_from?: string | null; reset_at?: string | null } | null
@@ -216,7 +216,7 @@ export class SupabaseBackend implements Backend {
       rescues,
       transactions: [...cache.ledger.values()],
       notifications: (bell.data ?? []) as AppNotification[],
-      videos,
+      videos: [], // PICTURE/VIDEO OFF: videos, the last one in `small`
       pushKey: settings?.push_public_key ?? null,
       emails: settings?.email_from && this.email ? { from: settings.email_from, to: this.email } : null,
       months: [...cache.months],
@@ -233,14 +233,13 @@ export class SupabaseBackend implements Backend {
     const mine = this.client.from('skip_transactions').select('*').eq('user_id', this.userId)
     const [ledger, changed, ...fresh] = await Promise.all([
       lastId > 0 ? mine.gt('id', lastId).order('id', { ascending: true }) : mine.order('id', { ascending: false }).limit(LEDGER_ROWS),
-      // The first time, from any month: rest days that are scheduled, because every one of them sets skips aside, and
-      // my own days that still need a video.
+      // The first time, from any month: rest days that are scheduled, because every one of them sets skips aside.
+      // PICTURE/VIDEO OFF: and my own days that still need a video. Nobody ticks them off now, so that would be every day so far:
+      // q.or(`and(skip_planned.eq.true,status.eq.PENDING),and(user_id.eq.${this.userId},video_posted.eq.false,status.in.(CLEARED,SPECIAL_CLEARED,SKIPPED,SAVED))`)
       this.fetchLogs((q) =>
         since
           ? q.gte('updated_at', since)
-          : q.or(
-              `and(skip_planned.eq.true,status.eq.PENDING),and(user_id.eq.${this.userId},video_posted.eq.false,status.in.(CLEARED,SPECIAL_CLEARED,SKIPPED,SAVED))`,
-            ),
+          : q.eq('skip_planned', true).eq('status', 'PENDING'),
       ),
       ...missing.map((m) => this.fetchLogs((q) => q.gte('log_date', `${m}-01`).lte('log_date', monthEnd(m)))),
     ])
@@ -359,8 +358,8 @@ export class SupabaseBackend implements Backend {
     await this.rpc('set_video_posted', { p_group_id: groupId, p_date: date, p_posted: posted })
   }
 
-  async selfClearGraceDay(groupId: string, date: E.ISODate, note: string, proofPosted: boolean) {
-    await this.rpc('self_clear_grace_day', { p_group_id: groupId, p_date: date, p_note: note, p_proof_posted: proofPosted })
+  async selfClearGraceDay(groupId: string, date: E.ISODate, note: string) {
+    await this.rpc('self_clear_grace_day', { p_group_id: groupId, p_date: date, p_note: note, p_proof_posted: false }) // PICTURE/VIDEO OFF: it was a tick box
   }
 
   async keepAutoSkip(groupId: string, date: E.ISODate) {
@@ -397,12 +396,12 @@ export class SupabaseBackend implements Backend {
 
   async completeRescueSolo(requestId: string): Promise<ActionResult> {
     await this.rpc('complete_rescue_solo', { p_request_id: requestId })
-    return { message: 'You helped a friend! +1 reserved skip' }
+    return { message: 'You helped a friend!' }
   }
 
   async completeRescueCoop(requestId: string): Promise<ActionResult> {
     await this.rpc('complete_rescue_coop', { p_request_id: requestId })
-    return { message: 'Co-op complete! The helped friend picks who gets the +1 skip' }
+    return { message: 'Co-op complete! The helped friend picks who gets the reward' }
   }
 
   async rescueMissedDay(groupId: string, targetUserId: string, date: E.ISODate, mode: E.RescueMode) {

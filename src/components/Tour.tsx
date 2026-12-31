@@ -59,7 +59,7 @@ const stepsFor = (inGroup: boolean, canRest: boolean): Step[] => [
     title: '🎉 Done? Tap FINISHED',
     text: (
       <>
-        Your day <b>only counts once you tap it</b>, by {E.CUTOFF} the next morning.{inGroup && ' Then send your video to the group chat and switch this on.'}
+        Your day <b>only counts once you tap it</b>, by {E.CUTOFF} the next morning.
       </>
     ),
   },
@@ -101,7 +101,7 @@ const stepsFor = (inGroup: boolean, canRest: boolean): Step[] => [
     title: inGroup ? '🤝 See who’s done' : '🤝 Better with friends',
     text: inGroup ? (
       <>
-        A friend can’t work out? Do their workout on top of yours: you save their day and earn <b>+{E.RESCUE_BONUS} 🪙 reserved skip</b>.
+        A friend can’t work out? Do their workout on top of yours: you save their day and earn <b>+{E.RESCUE_BONUS} 🪙 reserved skip</b>, or +{E.BOSS_RESCUE_BONUS} for a Boss Day.
       </>
     ) : (
       'Create a group, or join one with an invite code. Then you see who’s done, and can save each other’s days.'

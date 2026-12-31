@@ -6,7 +6,7 @@ import { DayView } from './DayView'
 import { FriendsStrip } from './FriendsStrip'
 import { GroupSwitcher } from './GroupSwitcher'
 import { Mascot } from './Mascot'
-import { VideoStreak } from './PlayerBadges'
+// PICTURE/VIDEO OFF: import { VideoStreak } from './PlayerBadges'
 import { UpcomingHelp } from './RescueBoard'
 import { InstallCard } from './InstallApp'
 import { HelpFriendButton } from './RescueSheet'
@@ -64,7 +64,7 @@ export function TodayTab() {
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-2">
         <GroupSwitcher />
-        <VideoStreak person={me} mini className="py-1.5!" />
+        {/* PICTURE/VIDEO OFF: <VideoStreak person={me} mini className="py-1.5!" /> */}
       </div>
       <InstallCard />
       {today < E.CHALLENGE_START && <LaunchHero />}

@@ -10,6 +10,7 @@ import { MissionCard, PathSwitcher } from './MissionCard'
 import { missionOfPath, pathOfMission, type MissionPath } from './missionPath'
 import { Stepper } from './Stepper'
 import { Checkbox, ChunkyButton, Toggle } from './ui'
+// PICTURE/VIDEO OFF: import { VideoToggle } from './VideoToggle'
 
 const checkedFrom = (v: E.WorkoutValues) => E.ALL_EXERCISES.filter((d) => v[d.key] > 0).map((d) => d.key)
 const inputModeOf = (key: E.ExerciseKey) => (key === 'distanceTenths' ? 'decimal' : key === 'plankSeconds' ? 'text' : 'numeric')
@@ -60,7 +61,7 @@ export function WorkoutLogger({
   helping,
   editable,
   canFinish,
-  canPostVideo,
+  // PICTURE/VIDEO OFF: canPostVideo,
   forFun = false,
   ownerName,
 }: {
@@ -75,13 +76,13 @@ export function WorkoutLogger({
   helping: boolean
   editable: boolean
   canFinish: boolean
-  /** The video can still be ticked off after the day itself. */
-  canPostVideo: boolean
+  // PICTURE/VIDEO OFF: it can still be ticked off after the day itself.
+  // canPostVideo: boolean
   forFun?: boolean
   /** Whose log this is, when it isn't yours: shown read-only. */
   ownerName?: string
 }) {
-  const { backend, run, busy, notify, celebrate, today, isLive, snapshot, world, activeGroup, otherGroups, setDayType, saveWorkout, unsavedWorkouts, practice } = useApp()
+  const { backend, run, busy, notify, celebrate, today, isLive, snapshot, world, otherGroups, setDayType, saveWorkout, unsavedWorkouts, practice } = useApp()
   const keepsDraft = editable && !practice
   const planning = info.date > today && !isLive(info.date)
   const committedLoad = log?.rescue_carry_units ?? 0
@@ -214,7 +215,7 @@ export function WorkoutLogger({
       (res) => {
         celebrate()
         const also = otherGroups.filter((g) => res.also?.includes(g.id))
-        const there = also.length ? ` Counted in ${also.map(named).join(' and ')} too — send your video there as well 📹` : ''
+        const there = also.length ? ` Counted in ${also.map(named).join(' and ')} too` : ''
         if (res.specialBonus) return `SPECIAL EVENT CLEARED! +${res.specialBonus} reserved skips ⭐⭐⭐${there}`
         if (res.status === 'SPECIAL_CLEARED') return 'Special Event log updated ⭐'
         if (finished) return 'Log updated ✅'
@@ -370,7 +371,7 @@ export function WorkoutLogger({
           </div>
         ))}
 
-        <div data-tour="finish" className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div data-tour="finish" className="mt-3 flex flex-col gap-3 empty:hidden sm:flex-row sm:items-center">
           {!ownerName && (
             <ChunkyButton
               size="lg"
@@ -384,18 +385,13 @@ export function WorkoutLogger({
               {finished ? 'UPDATE MY LOG' : special ? 'FINISHED! CLAIM +3 SKIPS' : forFun ? 'FINISHED! (JUST FOR FUN)' : 'FINISHED! MARK AS DONE'}
             </ChunkyButton>
           )}
+          {/* PICTURE/VIDEO OFF
           {activeGroup && (
           <div className={cx('flex justify-center', !ownerName && 'sm:justify-start')}>
-            <Toggle
-              checked={!!log?.video_posted}
-              disabled={!canPostVideo}
-              onChange={(next) =>
-                void run(() => backend.setVideoPosted(snapshot.groupId, info.date, next), next ? 'Video check-in ✓ — thanks for the proof!' : undefined)
-              }
-              label={<>Sent video to Group&nbsp;Chat!</>}
-            />
+            <VideoToggle date={info.date} log={log} disabled={!canPostVideo} />
           </div>
           )}
+          */}
         </div>
 
         {canFinish && editable && !canFinishNow && (
@@ -413,7 +409,7 @@ export function WorkoutLogger({
         {autosaves && (
           <SaveStatus
             state={unsavedWorkouts.get(info.date)}
-            next={forFun ? undefined : `${planning ? 'This is only a plan: the' : 'The'} day counts once you ${planning ? 'do it and ' : ''}tap FINISHED${planning ? ' on the day' : ''}.${activeGroup ? ' Then send your video.' : ''}`}
+            next={forFun ? undefined : `${planning ? 'This is only a plan: the' : 'The'} day counts once you ${planning ? 'do it and ' : ''}tap FINISHED${planning ? ' on the day' : ''}.`}
           />
         )}
 
