@@ -34,7 +34,7 @@ function SaveSheet({ friend, day, onClose }: { friend: Profile; day: E.ISODate; 
       (r) => {
         if (r.status !== 'COMPLETED') return `Your half is in. A second friend has to do the rest before ${E.CUTOFF}`
         celebrate()
-        return r.mode === 'SOLO' ? `You saved ${name}'s ${short}! +${E.RESCUE_BONUS} reserved skip 🪙` : `${name}'s ${short} is saved! They pick who gets the +${E.RESCUE_BONUS} skip`
+        return r.mode === 'SOLO' ? `You saved ${name}'s ${short}! ${E.rescueRewardText(day)} 🪙` : `${name}'s ${short} is saved! They pick who gets the ${E.rescueRewardText(day)}`
       },
     ).then((r) => r && onClose())
 
@@ -89,21 +89,21 @@ function SaveSheet({ friend, day, onClose }: { friend: Profile; day: E.ISODate; 
           <ModeButton tone="sky" title="🤝 I did the other half" disabled={!!why} onClick={() => save('COOP')}>
             {namesOf(snapshot, helpersOf(half))} already did {fmt(half.savior_1_share_units)}. You do the last <b>{fmt(half.savior_2_share_units)}</b>.
             <br />
-            Reward: strictly <b>+1 reserved skip total</b>. {name} picks who gets it.
+            Reward: strictly <b>{E.rescueRewardText(day)} total</b>{E.isBossDay(day) && ', double for a Boss Day 🔒'}. {name} picks who gets it.
           </ModeButton>
         )}
         {(!half || mineDone) && (
           <ModeButton tone="coral" title={mineDone ? '🦸 I did the other half as well' : '🦸 I did all of it'} disabled={!!why} onClick={() => save('SOLO')}>
             {mineDone ? `${fmt(share2)} more` : all} on top of your own workout.
             <br />
-            Reward: strictly <b>+1 reserved skip</b> for you (even for a Boss Day).
+            Reward: strictly <b>{E.rescueRewardText(day)}</b> for you{E.isBossDay(day) && ', double for a Boss Day 🔒'}.
           </ModeButton>
         )}
         {!half && (
           <ModeButton tone="sky" title="🤝 I did half (co-op)" disabled={!!why} onClick={() => save('COOP')}>
             You do {fmt(share1)}, and a second friend does the other {fmt(share2)} today.
             <br />
-            Reward: strictly <b>+1 reserved skip total</b>. {name} picks who gets it.
+            Reward: strictly <b>{E.rescueRewardText(day)} total</b>{E.isBossDay(day) && ', double for a Boss Day 🔒'}. {name} picks who gets it.
           </ModeButton>
         )}
         {half && mineDone && (
@@ -119,7 +119,7 @@ function SaveSheet({ friend, day, onClose }: { friend: Profile; day: E.ISODate; 
         <p className="text-xs font-semibold text-ink-soft">
           This settles {short} only: {name}
           {own ? ` still has to do today (${E.formatShortDate(today)}) themselves` : ''}
-          {own ? ', and owes' : ' owes'} a GC video and a thank-you Story. Friends can save {E.MAX_RESCUES_PER_MONTH} days a month for someone, and{' '}
+          {own ? ', and owes' : ' owes'} a thank-you Story. Friends can save {E.MAX_RESCUES_PER_MONTH} days a month for someone, and{' '}
           {rescuesReceived(snapshot, friend.id, day)} of {name}&apos;s for {E.MONTH_NAMES[E.parseISODate(day).monthIndex]} {rescuesReceived(snapshot, friend.id, day) === 1 ? 'is' : 'are'} used.
         </p>
       </div>

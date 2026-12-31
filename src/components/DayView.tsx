@@ -1,7 +1,7 @@
 import { ArrowLeft, FlaskConical, HeartHandshake } from 'lucide-react'
 import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, canHelp, findLogIn, firstDayOf, isBeforeStart, isOpenLate, isWaiting, lateDays, owedDays, rescueForTarget, savableDay, summaryOfLog } from '../lib/selectors'
+import { badgeFor, canHelp, findLogIn, firstDayOf, isBeforeStart, isWaiting, lateDays, owedDays, rescueForTarget, savableDay, summaryOfLog } from '../lib/selectors'
 import type { DailyLog, Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -20,24 +20,25 @@ import { SaveDayButton } from './SaveDay'
 import { ScheduledSkipsButton } from './SkipBadges'
 import { ChunkyButton, Notice, Pill } from './ui'
 
-/** "Cleared ✅ · 12 push-ups · GC video ✓": what a day holds, at a glance. */
-function statusLine(log: DailyLog | undefined, hasChat: boolean, today: E.ISODate, live: boolean): string {
+/** "Cleared ✅ · 12 push-ups": what a day holds, at a glance. */
+function statusLine(log: DailyLog | undefined, live: boolean): string {
   const meta = dayMeta(log)
   const summary = summaryOfLog(log)
   if (!log || !meta) return summary ? `In progress: ${summary}` : 'Nothing logged yet.'
-  const video = hasChat && E.isSettledStatus(log.status) && !isOpenLate(log, today) && (log.video_posted ? 'GC video ✓' : 'no GC video')
-  return [`${dayWords(log, live)} ${meta.icon}`, E.isWorkoutDone(log.status) && summary, video].filter(Boolean).join(' · ')
+  // PICTURE/VIDEO OFF: last in the list below, with hasChat (is there a group?) and today passed in.
+  // const video = hasChat && E.isSettledStatus(log.status) && !isOpenLate(log, today) && (log.video_posted ? 'GC picture/video ✓' : 'no GC picture/video')
+  return [`${dayWords(log, live)} ${meta.icon}`, E.isWorkoutDone(log.status) && summary].filter(Boolean).join(' · ')
 }
 
 /** Today (live) / Plan ahead / Past day for your own day, or a read-only label on a friend's. */
 function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Profile; liveBanner: boolean }) {
-  const { snapshot, me, today, canLog, isLive, activeGroup } = useApp()
+  const { snapshot, me, today, canLog, isLive } = useApp()
   const log = findLogIn(snapshot, person.id, date)
   const day = E.formatWeekdayDate(date)
   /** Nothing was due from them that day, unless they worked out anyway. */
   const before = isBeforeStart(person, date) && !E.isSettledStatus(log?.status)
   const start = E.formatWeekdayDate(firstDayOf(person))
-  const status = before ? `Their first day in this group is ${start}.` : statusLine(log, !!activeGroup, today, isLive(date))
+  const status = before ? `Their first day in this group is ${start}.` : statusLine(log, isLive(date))
   if (person.id !== me.id) {
     const meta = BADGE_META[badgeFor(snapshot, person, date, today)]
     return (
@@ -86,15 +87,15 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
     if (!liveBanner && !early) return null
     return (
       <Notice tone="mint" icon={<span className="text-xl">⏱️</span>} title={early ? `Open since midnight · ${day}` : `Today · ${day} — this is live`}>
-        Log it{activeGroup ? ', finish it and tick your GC video' : ' and finish it'} right here before the day closes at{' '}
+        Log it and finish it right here before the day closes at{' '}
         {early ? E.formatCutoff(E.addDays(date, 1)) : E.CUTOFF} (Asia/Manila).
       </Notice>
     )
   }
   return (
     <Notice tone="sky" icon={<span className="text-xl">🔭</span>} title={`Plan ahead · ${day}`}>
-      Tick your exercises, which are saved as you go, or schedule a rest day — its skips are set aside until you cancel or the day closes. Finishing and the GC video
-      check-in open on the day itself.
+      Tick your exercises, which are saved as you go, or schedule a rest day — its skips are set aside until you cancel or the day closes. Finishing
+      opens on the day itself.
     </Notice>
   )
 }
@@ -125,7 +126,7 @@ function FriendHelpAction({ person, date }: { person: Profile; date: E.ISODate }
 
 /**
  * One day, full page, exactly as the Today tab lays it out: the mode banner, the mission card with
- * its star bar, the checkbox auto-balancer and steppers, Finish / GC video,
+ * its star bar, the checkbox auto-balancer and steppers, Finish,
  * the rest-day card and any help on that day, then its comment. Shared by the Today tab and the Calendar's
  * Date View; another member's day (`selectedUserId`) is strictly read-only.
  */

@@ -191,6 +191,7 @@ export type NotificationKind =
   | 'THANK_YOU'
   | 'SPECIAL_CLEARED'
   | 'PERFECT_MONTH'
+  // PICTURE/VIDEO OFF: | 'VIDEO_MONTH'
   | 'AUTO_SKIP'
   | 'GRACE_STARTED'
   | 'LAST_CHANCE'
@@ -262,7 +263,7 @@ export interface World {
   transactions: SkipTransaction[]
   /** The latest in my bell, newest first. */
   notifications: AppNotification[]
-  /** Everyone's verified videos. Someone without any has no row. */
+  /** Everyone's verified videos. Someone without any has no row. PICTURE/VIDEO OFF: nothing shows them, and the real app doesn't load them. */
   videos: PlayerVideos[]
   /** The server's public key for phone notifications; null = it can't send any. */
   pushKey: string | null
@@ -335,10 +336,10 @@ export interface Backend {
   /** Today's video, or a late one of any settled day. */
   setVideoPosted(groupId: string, date: ISODate, posted: boolean): Promise<void>
   /**
-   * I did the workout of a day that closed without it, with a note or my proof posted: a missed one during my grace period, or
+   * I did the workout of a day that closed without it, with a note or a comment on it: a missed one during my grace period, or
    * one that a skip covers for now. That skip comes back.
    */
-  selfClearGraceDay(groupId: string, date: ISODate, note: string, proofPosted: boolean): Promise<void>
+  selfClearGraceDay(groupId: string, date: ISODate, note: string): Promise<void>
   /** I rested on that day: the skip that covers it is spent. */
   keepAutoSkip(groupId: string, date: ISODate): Promise<void>
   /** Pay for a missed day with my skips, before its cutoff. These scheduled rest days are cancelled for it. */

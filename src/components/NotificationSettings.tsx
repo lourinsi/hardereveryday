@@ -6,7 +6,7 @@ import { PhoneNotifications } from './PhoneNotifications'
 import { SectionTitle, Toggle } from './ui'
 
 const CHOICES: Record<BellSection, { title: string; text: string }> = {
-  TODO: { title: 'Needs you', text: 'Missed days, offers to help you, your workout and video at 9 PM' },
+  TODO: { title: 'Needs you', text: 'Missed days, offers to help you, your workout at 9 PM' },
   SOON: { title: 'Coming up', text: 'Boss Days, Special Events, rest days, friends you can save' },
   NEWS: { title: 'Latest', text: 'What happened in your groups: help, skips, who is in or out' },
 }

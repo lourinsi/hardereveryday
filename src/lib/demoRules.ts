@@ -447,10 +447,11 @@ export function setVideoPosted(db: DemoDB, groupId: string, userId: string, date
   const isOpen = E.isOpenDay(date, db.now)
   const log = isOpen ? getOrCreateLog(db, groupId, userId, date) : findLog(db, groupId, userId, date)
   if (!log || log.status === 'MISSED' || (!isOpen && (date > todayIn(db) || log.status === 'PENDING'))) {
-    throw new BackendError('There is no workout on that day to post a video of')
+    throw new BackendError('There is no workout on that day to post a picture/video of')
   }
   log.video_posted = posted
   log.updated_at = nowIso(db)
+  // PICTURE/VIDEO OFF: awardVideoMonth(db, playerOf(db, groupId, userId), date)
 }
 
 /** video_stats(p_today) — verified videos per player. */
@@ -901,7 +902,7 @@ function settleCarry(db: DemoDB, log: DailyLog, share: number) {
 }
 
 /**
- * he_finish_help — the friend's day is saved, and the load is part of what the helpers did. A solo helper gets the +1 right
+ * he_finish_help — the friend's day is saved, and the load is part of what the helpers did. A solo helper gets the reward (rescueBonusOf) right
  * away; in a co-op the friend picks. Whoever didn't tap it is told. `by` null: nobody did, the day just closed.
  */
 function finishHelp(db: DemoDB, r: RescueRequest, by: string | null) {
@@ -913,15 +914,15 @@ function finishHelp(db: DemoDB, r: RescueRequest, by: string | null) {
   r.completed_at = nowIso(db)
   const others = helpers.filter((id) => id !== by)
   if (r.mode === 'SOLO') {
-    playerOf(db, g, helpers[0]).banked_skips += E.RESCUE_BONUS
-    addTx(db, g, helpers[0], date, 'BANKED', E.RESCUE_BONUS, 'RESCUE_SOLO', r.id)
+    playerOf(db, g, helpers[0]).banked_skips += E.rescueBonusOf(date)
+    addTx(db, g, helpers[0], date, 'BANKED', E.rescueBonusOf(date), 'RESCUE_SOLO', r.id)
     r.skip_recipient_id = helpers[0]
     notify(db, 'HELP_SKIP', g, friend, others, date, r.id)
   } else notify(db, 'HELP_COUNTED', g, friend, others, date, r.id)
   if (by !== friend) notify(db, 'HELP_DONE', g, by ?? helpers[0], [friend], date, r.id)
 }
 
-/** complete_rescue_solo — savior did own 1× + target's 1× → strictly +1 reserved to the savior. */
+/** complete_rescue_solo — savior did own 1× + target's 1× → the reward goes to the savior: +1 reserved, +2 for a Boss Day. */
 export function completeRescueSolo(db: DemoDB, callerId: string, requestId: string): ActionResult {
   const r = rescueOf(db, requestId)
   if (r.status !== 'OPEN' || r.late || r.mode !== 'SOLO' || !r.savior_1_id) throw new BackendError('Nobody has offered to help yet')
@@ -929,10 +930,10 @@ export function completeRescueSolo(db: DemoDB, callerId: string, requestId: stri
   assertAccepted(r)
   requireCarry(db, r.savior_1_id, r)
   finishHelp(db, r, callerId)
-  return { message: 'You helped a friend! +1 reserved skip' }
+  return { message: `You helped a friend! ${E.rescueRewardText(r.request_date)}` }
 }
 
-/** complete_rescue_coop — both saviors did own 1× + their share. The single +1 waits for the target's pick. */
+/** complete_rescue_coop — both saviors did own 1× + their share. The one reward waits for the target's pick. */
 export function completeRescueCoop(db: DemoDB, callerId: string, requestId: string): ActionResult {
   const r = rescueOf(db, requestId)
   if (r.status !== 'OPEN' || r.late || r.mode !== 'COOP' || !r.savior_1_id || !r.savior_2_id) {
@@ -943,10 +944,10 @@ export function completeRescueCoop(db: DemoDB, callerId: string, requestId: stri
   requireCarry(db, r.savior_1_id, r)
   requireCarry(db, r.savior_2_id, r)
   finishHelp(db, r, callerId)
-  return { message: 'Co-op complete! The helped friend picks who gets the +1 skip' }
+  return { message: `Co-op complete! The helped friend picks who gets the ${E.rescueRewardText(r.request_date)}` }
 }
 
-/** award_coop_skip — strictly +1 reserved total, chosen by the saved friend. */
+/** award_coop_skip — strictly one reward in total (+1 reserved, +2 for a Boss Day), for the helper the saved friend chooses. */
 export function awardCoopSkip(db: DemoDB, callerId: string, requestId: string, recipientId: string, allowProxy: boolean) {
   const r = rescueOf(db, requestId)
   if (r.status !== 'COMPLETED' || r.mode !== 'COOP') throw new BackendError('This is not a completed co-op')
@@ -956,8 +957,8 @@ export function awardCoopSkip(db: DemoDB, callerId: string, requestId: string, r
   r.skip_recipient_id = recipientId
   // Even if they have left the group since: the load was carried.
   const player = db.players.find((p) => p.group_id === r.group_id && p.user_id === recipientId)
-  if (player) player.banked_skips += E.RESCUE_BONUS
-  addTx(db, r.group_id, recipientId, r.request_date, 'BANKED', E.RESCUE_BONUS, 'RESCUE_COOP', r.id)
+  if (player) player.banked_skips += E.rescueBonusOf(r.request_date)
+  addTx(db, r.group_id, recipientId, r.request_date, 'BANKED', E.rescueBonusOf(r.request_date), 'RESCUE_COOP', r.id)
   notify(db, 'HELP_SKIP', r.group_id, r.target_user_id, [recipientId], r.request_date, r.id)
 }
 
@@ -1099,6 +1100,7 @@ function endGrace(db: DemoDB, p: GroupPlayer, at: E.ISODate) {
     }
     const spent = { expiring: used('EXPIRING'), reserved: used('BANKED') }
     settleAsSkip(db, log, sources.length > 0 ? 'pulled_scheduled_skip' : 'missed_skip', spent)
+    // PICTURE/VIDEO OFF: awardVideoMonth(db, p, log.log_date)
     notify(db, 'SKIP_PULLED', g, null, [u], log.log_date, null, sources.length > 0 ? { ...spent, sources } : spent)
   }
   backIfClear(db, p)
@@ -1115,6 +1117,22 @@ function awardPerfectMonth(db: DemoDB, p: GroupPlayer, last: E.ISODate) {
   addTx(db, p.group_id, p.user_id, last, 'BANKED', E.PERFECT_MONTH_BONUS, 'PERFECT_MONTH')
   notify(db, 'PERFECT_MONTH', p.group_id, p.user_id, memberIds(db, p.group_id), last)
 }
+
+// PICTURE/VIDEO OFF
+// /**
+//  * he_award_video_month — +1 reserved skip for a group chat video of every day of the month `date` is in, skips and all. It is
+//  * called when a month has closed, and when a day of it gets its video or is sorted out after that. Once, through the ledger, and
+//  * never for the month they joined in.
+//  */
+// function awardVideoMonth(db: DemoDB, p: GroupPlayer, date: E.ISODate) {
+//   const days = E.monthDates(date)
+//   const last = days[days.length - 1]
+//   if (p.settled_through < last || isPersonal(db, p.group_id) || !E.isFullMonth(firstDayOf(p), last)) return
+//   if (hasTx(db, p.group_id, p.user_id, 'VIDEO_MONTH', last) || !days.every((d) => E.hasVideo(findLog(db, p.group_id, p.user_id, d)))) return
+//   p.banked_skips += E.VIDEO_MONTH_BONUS
+//   addTx(db, p.group_id, p.user_id, last, 'BANKED', E.VIDEO_MONTH_BONUS, 'VIDEO_MONTH')
+//   notify(db, 'VIDEO_MONTH', p.group_id, p.user_id, memberIds(db, p.group_id), last)
+// }
 
 /**
  * he_count_workout — a day that is over counts as worked out if they finished it in another of their groups. Here it takes their
@@ -1186,6 +1204,7 @@ export function settlePlayer(db: DemoDB, p: GroupPlayer, away: boolean, today: E
     if (log.status === 'PENDING') closeUnfinished(db, p, log)
     if (next.endsWith('-01')) awardPerfectMonth(db, p, day)
     p.settled_through = day
+    // PICTURE/VIDEO OFF: if (next.endsWith('-01')) awardVideoMonth(db, p, day)
   }
   if (E.isOut(p.status)) return
   // After Dec 31 no more days close, but a cutoff can still be ahead.
@@ -1236,17 +1255,19 @@ export function catchUp(db: DemoDB) {
 
 /**
  * self_clear_grace_day(p_group_id, p_date, p_note, p_proof_posted) — they did the workout, it just wasn't logged by 4:00 AM. For
- * a missed day in the grace period, and for one that a skip covers for now: that skip comes back.
+ * a missed day in the grace period, and for one that a skip covers for now: that skip comes back. It takes a note, or a comment
+ * that is on that day already. PICTURE/VIDEO OFF: or a tick that the proof is in the group chat (proofPosted).
  */
-export function selfClearGraceDay(db: DemoDB, groupId: string, userId: string, date: E.ISODate, rawNote: string, proofPosted: boolean) {
+export function selfClearGraceDay(db: DemoDB, groupId: string, userId: string, date: E.ISODate, rawNote: string) {
   const p = playerOf(db, groupId, userId)
   const day = findLog(db, groupId, userId, date)
   const covered = isOpenLate(day, todayIn(db)) ? day : null
   if (!covered && p.status === 'LAST_CHANCE') throw new BackendError('That month has no grace period left: only a skip or a friend can still save this day')
   assertActive(db, p)
   const note = rawNote.trim()
-  if (!proofPosted && note.length < E.GRACE_NOTE_MIN) {
-    throw new BackendError(`Write a short note (at least ${E.GRACE_NOTE_MIN} characters), or tick that your proof is posted`)
+  // PICTURE/VIDEO OFF: if (!proofPosted && …
+  if (!E.explainsLate(note, day?.comment)) {
+    throw new BackendError(`Write a short note (at least ${E.GRACE_NOTE_MIN} characters)`)
   }
   const log = covered ?? owedLogs(db, p).find((l) => l.log_date === date)
   if (!log) throw new BackendError("That day doesn't need clearing")
@@ -1264,7 +1285,7 @@ export function selfClearGraceDay(db: DemoDB, groupId: string, userId: string, d
     expiring_skips_used: 0,
     banked_skips_used: 0,
     grace_note: note.slice(0, 280) || null,
-    video_posted: log.video_posted || proofPosted,
+    // PICTURE/VIDEO OFF: video_posted: log.video_posted || proofPosted,
     finished_at: nowIso(db),
     updated_at: nowIso(db),
   })
@@ -1273,6 +1294,7 @@ export function selfClearGraceDay(db: DemoDB, groupId: string, userId: string, d
   // The month may have closed without its perfect-month bonus, just because of this day.
   const last = E.monthDates(date).at(-1)!
   if (p.settled_through >= last) awardPerfectMonth(db, p, last)
+  // PICTURE/VIDEO OFF: awardVideoMonth(db, p, date)
 }
 
 /** keep_auto_skip(p_group_id, p_date) — they rested that day, so the skip that covers it for now is spent. */
@@ -1318,6 +1340,7 @@ export function payMissedDay(db: DemoDB, groupId: string, userId: string, date: 
   settleAsSkip(db, log, 'missed_skip', { expiring: plan.fromExpiring, reserved: plan.fromBanked })
   closeOwnRequest(db, log)
   backIfClear(db, p)
+  // PICTURE/VIDEO OFF: awardVideoMonth(db, p, date)
 }
 
 /** ask_to_save(p_group_id, p_date) — ask the group to save the day I missed yesterday. Everyone's bell rings, once. */
@@ -1377,14 +1400,15 @@ export function rescueMissedDay(db: DemoDB, callerId: string, groupId: string, t
   Object.assign(log, { status: 'SAVED', resolved_via: 'rescue', finished_at: nowIso(db), updated_at: nowIso(db) })
   for (const w of db.wallets) if (w.user_id === targetId && w.year_month === ym) w.rescues_received++
   if (r.mode === 'SOLO') {
-    me.banked_skips += E.RESCUE_BONUS
-    addTx(db, groupId, callerId, date, 'BANKED', E.RESCUE_BONUS, 'RESCUE_SOLO', r.id)
+    me.banked_skips += E.rescueBonusOf(date)
+    addTx(db, groupId, callerId, date, 'BANKED', E.rescueBonusOf(date), 'RESCUE_SOLO', r.id)
     r.skip_recipient_id = callerId
   }
   r.status = 'COMPLETED'
   r.completed_at = nowIso(db)
   notify(db, 'RESCUED', groupId, callerId, [targetId], date, r.id)
   backIfClear(db, target)
+  // PICTURE/VIDEO OFF: awardVideoMonth(db, target, date)
   return r
 }
 

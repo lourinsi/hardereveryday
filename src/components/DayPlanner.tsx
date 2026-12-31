@@ -37,7 +37,7 @@ export function DayPlanner({ date, userId }: { date: E.ISODate; userId?: string 
           helping={helpingOn(snapshot, person.id, date).length > 0}
           editable={editable}
           canFinish={canFinish}
-          canPostVideo={canFinish || (isMe && date < today && E.isSettledStatus(log?.status))}
+          // PICTURE/VIDEO OFF: canPostVideo={canFinish || (isMe && date < today && E.isSettledStatus(log?.status))}
           forFun={isMe && E.isOut(person.status)}
           ownerName={isMe ? undefined : person.display_name}
         />

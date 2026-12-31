@@ -121,13 +121,15 @@ export function withDayEdits(w: World, edits: readonly { groupId: string; date: 
 }
 
 /** Where I stand on a day in one of my groups: what the group menu and the "other group" card go by. */
-export type MyDay = 'OUT' | 'TODO' | 'SKIP_PLANNED' | 'VIDEO' | 'DONE' | 'MISSED'
+// PICTURE/VIDEO OFF: also 'VIDEO', for a settled day without its picture/video.
+export type MyDay = 'OUT' | 'TODO' | 'SKIP_PLANNED' | 'DONE' | 'MISSED'
 
 export function myDayIn(w: World, groupId: string, date: E.ISODate): MyDay {
   if (myPlayerIn(w, groupId)?.status === 'ELIMINATED') return 'OUT'
   const log = myLogIn(w, groupId, date)
   if (log?.status === 'MISSED') return 'MISSED'
-  if (E.isSettledStatus(log?.status)) return log?.video_posted ? 'DONE' : 'VIDEO'
+  // PICTURE/VIDEO OFF: if (E.isSettledStatus(log?.status)) return log?.video_posted ? 'DONE' : 'VIDEO'
+  if (E.isSettledStatus(log?.status)) return 'DONE'
   return log?.skip_planned ? 'SKIP_PLANNED' : 'TODO'
 }
 
@@ -346,6 +348,30 @@ export function perfectMonth(s: Snapshot, userId: string, date: E.ISODate, today
   return onTrack ? 'ON_TRACK' : null
 }
 
+// PICTURE/VIDEO OFF
+// /**
+//  * Where someone stands on a month's video bonus (+1 reserved for a group chat video of every day of it, skips included): how
+//  * many days have theirs so far, out of how many. Null when the month can't earn it: it is ahead or not loaded, they joined
+//  * during it, or a day of it was missed for good or done elsewhere. A late one still counts, so an open gap doesn't end it.
+//  * ("Video" is short for picture or video, here and everywhere in the code.)
+//  */
+// export function videoMonth(s: Snapshot, userId: string, date: E.ISODate, today: E.ISODate): { sent: number; total: number } | null {
+//   const ym = E.yearMonthOf(date)
+//   if (ym > E.yearMonthOf(today) || (s.months && !s.months.includes(ym))) return null
+//   const person = s.profiles.find((p) => p.id === userId)
+//   if (person && !E.isFullMonth(firstDayOf(person), date)) return null
+//   const owed = owedDays(s, userId)
+//   const logs = new Map(s.logs.filter((l) => l.user_id === userId && E.yearMonthOf(l.log_date) === ym).map((l) => [l.log_date, l]))
+//   const days = E.monthDates(date)
+//   const lost = days.some((d) => {
+//     const log = logs.get(d)
+//     return log?.resolved_via === 'elsewhere' || (log?.status === 'MISSED' && !owed.includes(d))
+//   })
+//   const sent = days.filter((d) => E.hasVideo(logs.get(d))).length
+//   if (lost || (sent < days.length && !stillIn(s, userId))) return null
+//   return { sent, total: days.length }
+// }
+
 /** "1 expiring (Feb) + 2 reserved": what a scheduled rest day uses. */
 export function skipSpendText(x: E.ScheduledSkip): string {
   const month = E.MONTH_SHORT[E.parseISODate(x.date).monthIndex]
@@ -465,17 +491,18 @@ export function whyNotSave(s: Snapshot, p: Profile, day: E.ISODate, today: E.ISO
   return null
 }
 
-/**
- * My settled days that have no group chat video yet, oldest first. Workouts from a time I was away from the group don't need
- * one here, and a day a skip covers for now is asked about first (lateDays).
- */
-export const daysWithoutVideo = (s: Snapshot, today: E.ISODate): E.ISODate[] =>
-  s.logs
-    .filter((l) => l.user_id === s.meId && l.log_date < today && lacksVideo(l) && !isOpenLate(l, today))
-    .map((l) => l.log_date)
-    .sort()
-
-export const lacksVideo = (l: DailyLog) => E.isSettledStatus(l.status) && !l.video_posted && l.resolved_via !== 'elsewhere'
+// PICTURE/VIDEO OFF
+// /**
+//  * My settled days that have no group chat video yet, oldest first. Workouts from a time I was away from the group don't need
+//  * one here, and a day a skip covers for now is asked about first (lateDays).
+//  */
+// export const daysWithoutVideo = (s: Snapshot, today: E.ISODate): E.ISODate[] =>
+//   s.logs
+//     .filter((l) => l.user_id === s.meId && l.log_date < today && lacksVideo(l) && !isOpenLate(l, today))
+//     .map((l) => l.log_date)
+//     .sort()
+//
+// export const lacksVideo = (l: DailyLog) => E.isSettledStatus(l.status) && !l.video_posted && l.resolved_via !== 'elsewhere'
 
 /** The live (OPEN or COMPLETED) rescue for a target on a date. */
 export function rescueForTarget(s: Snapshot, userId: string, date: E.ISODate): RescueRequest | undefined {

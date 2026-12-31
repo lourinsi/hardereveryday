@@ -1,4 +1,4 @@
-import { Lock, Video } from 'lucide-react'
+import { Lock } from 'lucide-react' // PICTURE/VIDEO OFF: Video
 import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
 import { dayList, dayPhrase, namesOf } from '../lib/notifications'
@@ -14,7 +14,7 @@ import {
   isOpenLate,
   isWaiting,
   lacksSkipsFor,
-  lacksVideo,
+  // PICTURE/VIDEO OFF: lacksVideo,
   nameOf,
   owedDays,
   perfectMonth,
@@ -29,6 +29,7 @@ import type { DailyLog, Profile, RescueRequest } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Mascot } from './Mascot'
 import { ChunkyButton, Notice, Sheet, Toggle } from './ui'
+// PICTURE/VIDEO OFF: import { VideoToggle } from './VideoToggle'
 
 /** What a day without a workout came to: a rest day, one that skips covered at 4:00 AM, or a missed one paid for later. */
 function restedAs(log: DailyLog, today: E.ISODate, sources: readonly E.ISODate[]): [title: string, text?: string] {
@@ -47,23 +48,16 @@ function restedAs(log: DailyLog, today: E.ISODate, sources: readonly E.ISODate[]
 
 /**
  * Banner for a settled / special day: mine, or a friend's (read-only, from the Calendar's Date View).
- * My GC video can be ticked off on the day itself, and on any settled day after it.
  */
 export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLog | undefined; person: Profile }) {
-  const { snapshot, me, today, backend, run, isLive, activeGroup, otherGroups } = useApp()
+  const { snapshot, me, today, activeGroup, otherGroups } = useApp()
   const isMe = person.id === me.id
-  const settled = E.isSettledStatus(log?.status)
-  const canPost = isMe && (isLive(date) || (date < today && settled))
-  // "Just me" has no group chat to send a video to.
-  const videoToggle = activeGroup && log && (
-    <Toggle
-      checked={log.video_posted}
-      disabled={!canPost}
-      onChange={(next) => void run(() => backend.setVideoPosted(snapshot.groupId, date, next), next ? 'Video check-in ✓' : undefined)}
-      label="Sent video to Group Chat!"
-    />
-  )
-  const noVideo = canPost && !!log && lacksVideo(log) && !isOpenLate(log, today) && activeGroup && <p className="text-xs font-bold text-ink-soft">📹 No video yet. It keeps your verified streak going.</p>
+  // PICTURE/VIDEO OFF (with isLive from useApp): ticking it off on the day itself, and on any settled day after it.
+  // const settled = E.isSettledStatus(log?.status)
+  // const canPost = isMe && (isLive(date) || (date < today && settled))
+  // "Just me" has no group chat to send a picture/video to.
+  // const videoToggle = activeGroup && log && <VideoToggle date={date} log={log} disabled={!canPost} />
+  // const noVideo = canPost && !!log && lacksVideo(log) && !isOpenLate(log, today) && activeGroup && <p className="text-xs font-bold text-ink-soft">📹 No picture/video yet. It keeps your verified streak going.</p>
 
   // Days before someone was knocked out still show what they did.
   if (E.isOut(person.status) && (!person.eliminated_date || person.eliminated_date <= date)) {
@@ -97,8 +91,7 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
         <Mascot mood="sleepy" className="size-24" />
         <div className="font-display text-2xl font-semibold">{title}</div>
         <p className="text-sm font-bold text-ink-soft">{[text, used && `${used} used`, log.note].filter(Boolean).join(' · ')}</p>
-        {videoToggle}
-        {noVideo}
+        {/* PICTURE/VIDEO OFF: {videoToggle} {noVideo} */}
       </section>
     )
   }
@@ -112,9 +105,9 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
         </div>
         <p className="text-sm font-bold text-ink-soft">
           {r ? `${r.late ? 'Missed, and done the day after' : 'Carried'} by ${nameOf(snapshot, r.savior_1_id)}${r.savior_2_id ? ` + ${nameOf(snapshot, r.savior_2_id)}` : ''}.` : ''}
-          {isMe && ' Pay the thank-you tax below and post your GC video.'}
+          {isMe && ' Pay the thank-you tax below.'}
         </p>
-        {videoToggle}
+        {/* PICTURE/VIDEO OFF: {videoToggle} */}
       </section>
     )
   }
@@ -140,7 +133,7 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
     return (
       <Notice tone={special ? 'violet' : 'mint'} icon={<span className="text-2xl">{special ? '🌟' : later ? '⏳' : '🎉'}</span>} title={title}>
         {[summaryOfLog(log), log.grace_note && `“${log.grace_note}”`, log.note].filter(Boolean).join(' · ')}
-        {canPost && lacksVideo(log) && activeGroup && <span className="mt-1 block">📹 No video yet: tick “Sent video to Group Chat!” once it&apos;s there.</span>}
+        {/* PICTURE/VIDEO OFF: {canPost && lacksVideo(log) && activeGroup && <span className="mt-1 block">📹 No picture/video yet. It&apos;s optional: tick “Sent picture/video to Group Chat!” once it&apos;s there.</span>} */}
       </Notice>
     )
   }
@@ -330,8 +323,8 @@ export function SkipCard({ date }: { date: E.ISODate }) {
               </p>
             )}
             {activeGroup && (
-              <Notice tone="amber" icon={<Video className="size-5" />}>
-                This uses your {activeGroup.name} skips only. Post your GC video on rest days too: it keeps your verified streak going.
+              <Notice tone="amber" icon={<span className="text-xl">🎟️</span>}>
+                This uses your {activeGroup.name} skips only.
               </Notice>
             )}
             <div className="flex gap-2">

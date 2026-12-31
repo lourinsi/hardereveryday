@@ -50,15 +50,21 @@ export const SPECIAL_EVENT_DAYS = [100, 200, 300] as const
 export const SPECIAL_EVENT_BONUS = 3
 /** Resting on a Month-End Boss Day (the last day of each month) costs this many skips. Twin of he_skip_cost. */
 export const BOSS_SKIP_COST = 3
+/** Reserved skips for doing a friend's workout, on the day itself or the day after they missed it. More for a Boss Day of theirs. */
 export const RESCUE_BONUS = 1
+export const BOSS_RESCUE_BONUS = 2
 /** A missed day can be saved by friends this many times a month, over all of someone's groups. Twin of he_max_rescues. */
 export const MAX_RESCUES_PER_MONTH = 2
 /** Full challenge days after a missed one to sort it out: once a month, or whenever a skip covers the day meanwhile. */
 export const GRACE_DAYS = 3
-/** Shortest note that clears a missed day by itself. */
+/** Logging a day late takes a few words: a note of at least this many characters, or a comment that is on that day already. */
 export const GRACE_NOTE_MIN = 3
+export const explainsLate = (note: string, comment: string | null | undefined): boolean => [note, comment ?? ''].some((x) => x.trim().length >= GRACE_NOTE_MIN)
 /** Reserved skips for a perfect month: every day of it worked out yourself (logged late is fine), no skips used. */
 export const PERFECT_MONTH_BONUS = 1
+// PICTURE/VIDEO OFF: the bonus for one every day of a month.
+// /** Reserved skips for a group chat video of every day of a month, days with a skip included. */
+// export const VIDEO_MONTH_BONUS = 1
 /** One point: a push-up, or 0.1 km. In units of 1/180, a squat (60), a second of plank (20) and a jump (9) are whole numbers too. */
 export const UNITS_PER_POINT = 180
 /** Friends' loads are stored in thirds of a point (loadFor), so that half of any day is a whole number of squats. */
@@ -383,6 +389,10 @@ export const isSpecialEventDay = (iso: ISODate) => (SPECIAL_EVENT_DAYS as readon
 
 /** A Boss Day costs BOSS_SKIP_COST; Days 100/200/300 (never month-end in 2027) and every other day cost 1. */
 export const skipCostOf = (iso: ISODate): 1 | typeof BOSS_SKIP_COST => (isSpecialEventDay(iso) ? 1 : isBossDay(iso) ? BOSS_SKIP_COST : 1)
+/** What doing a friend's workout of this day pays, in reserved skips: strictly this much in total, in a co-op too. Twin of he_rescue_bonus. */
+export const rescueBonusOf = (iso: ISODate): number => (isBossDay(iso) ? BOSS_RESCUE_BONUS : RESCUE_BONUS)
+/** "+1 reserved skip", or "+2 reserved skips" for a Boss Day. */
+export const rescueRewardText = (iso: ISODate): string => `+${rescueBonusOf(iso)} reserved skip${rescueBonusOf(iso) === 1 ? '' : 's'}`
 export const isSeptGiftDay = (iso: ISODate) => ENABLE_SEPT_GIFT && iso === SEPT_GIFT_DATE
 
 export function getDayInfo(iso: ISODate): DayInfo {
@@ -943,6 +953,11 @@ export const isOwnWorkout = (l: { status: LogStatus; resolved_via: ResolvedVia |
 export const isPerfectMonth = (iso: ISODate, own: (date: ISODate) => boolean) => monthDates(iso).every(own)
 export const isSettledStatus = (s: LogStatus | undefined | null) =>
   isWorkoutDone(s) || s === 'SKIPPED' || s === 'SAVED'
+
+// PICTURE/VIDEO OFF
+// /** A settled day with its group chat video, whatever the day was: a workout, a skip or a friend's help. A video month is made of these. */
+// export const hasVideo = (l: { status: LogStatus; resolved_via: ResolvedVia | null; video_posted: boolean } | undefined) =>
+//   !!l?.video_posted && isSettledStatus(l.status) && l.resolved_via !== 'elsewhere'
 
 export interface VideoStats {
   /** Settled days with their video. */

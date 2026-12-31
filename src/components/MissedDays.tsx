@@ -39,20 +39,22 @@ function Workout({ date }: { date: E.ISODate }) {
   )
 }
 
-/** "I did it": logs a day late. Just saying so isn't enough: it takes a note, or the proof. */
+/** "I did it": logs a day late. Just saying so isn't enough: it takes a note, or a comment that is on that day already. */
 function LateForm({ date, success }: { date: E.ISODate; success: string }) {
-  const { snapshot, activeGroup, backend, run, busy, celebrate } = useApp()
+  const { snapshot, me, backend, run, busy, celebrate } = useApp()
   const [note, setNote] = useState('')
-  const [proof, setProof] = useState(false)
+  // PICTURE/VIDEO OFF: const [proof, setProof] = useState(false)
   const day = E.formatShortDate(date)
-  const ready = proof || note.trim().length >= E.GRACE_NOTE_MIN
+  const comment = findLogIn(snapshot, me.id, date)?.comment
+  const commented = E.explainsLate('', comment)
+  const ready = E.explainsLate(note, comment) // PICTURE/VIDEO OFF: proof || …
   return (
     <form
       className="space-y-2.5 rounded-2xl bg-cream p-3"
       onSubmit={(e) => {
         e.preventDefault()
         void run(
-          () => backend.selfClearGraceDay(snapshot.groupId, date, note, proof),
+          () => backend.selfClearGraceDay(snapshot.groupId, date, note),
           () => {
             celebrate()
             return success
@@ -64,15 +66,17 @@ function LateForm({ date, success }: { date: E.ISODate; success: string }) {
         value={note}
         maxLength={280}
         aria-label={`Note about ${day}`}
-        placeholder="Short note, e.g. did all of it, phone was dead"
+        placeholder={commented ? 'Note (optional: your comment on that day is enough)' : 'Short note, e.g. did all of it, phone was dead'}
         onChange={(e) => setNote(e.target.value)}
         className="block w-full min-w-0 rounded-xl border-2 border-line-strong bg-white px-3 py-2 text-base font-semibold"
       />
+      {/* PICTURE/VIDEO OFF (with activeGroup from useApp)
       <div className="flex items-center gap-2.5 text-sm font-bold">
         <span className="text-ink-soft">or</span>
         <Checkbox checked={proof} onChange={setProof} label={`Proof of ${day} posted`} />
         <span>{activeGroup ? 'Proof posted in the group chat' : 'Proof posted'}</span>
       </div>
+      */}
       <ChunkyButton type="submit" tone="mint" size="sm" disabled={busy || !ready}>
         <Check className="size-4" strokeWidth={3} /> Log {day}
       </ChunkyButton>

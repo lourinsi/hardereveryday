@@ -10,7 +10,7 @@ import { ChunkyButton, Popover } from './ui'
 const TODAY_LINE: Record<MyDay, string> = {
   TODO: '⏳ Not done today',
   SKIP_PLANNED: '😴 Skip today',
-  VIDEO: "📹 Send today's video",
+  // PICTURE/VIDEO OFF: VIDEO: '📹 No picture/video yet today',
   DONE: '✅ Done today',
   MISSED: '❌ Missed today',
   OUT: "🍕 You're out",

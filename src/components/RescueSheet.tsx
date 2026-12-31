@@ -108,14 +108,14 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
         <ModeButton tone="coral" title="🦸 Solo carry" onClick={() => offer('SOLO')}>
           Do your own {fmt(load)} + {name}&apos;s {fmt(load)} = <b>{fmt(load * 2)}</b> {day} ({E.missionEquivalents(mission, 2)[0]}).
           <br />
-          Reward: strictly <b>+1 reserved skip</b> for you (even on a Boss Day).
+          Reward: strictly <b>{E.rescueRewardText(date)}</b> for you{info.isBoss && ', double for a Boss Day 🔒'}.
         </ModeButton>
       )}
       {open && !(helping && r.mode === 'COOP') && (
         <ModeButton tone="sky" title={partner ? '🤝 Join as the second helper' : '🤝 Co-op (2 helpers)'} onClick={() => offer('COOP')}>
           Each helper does their own {fmt(load)} and splits {name}&apos;s load: {fmt(share1)} + {fmt(share2)}.
           <br />
-          Reward: strictly <b>+1 reserved skip total</b> — {name} picks who gets it.
+          Reward: strictly <b>{E.rescueRewardText(date)} total</b>{info.isBoss && ', double for a Boss Day 🔒'} — {name} picks who gets it.
         </ModeButton>
       )}
       {theirType !== mission.family && (
@@ -126,7 +126,7 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
       <p className="text-xs font-semibold text-ink-soft">
         {!saidYes && <b className="text-ink">🔔 {name} gets a notification and has to accept first. </b>}
         Then log your load and tap FINISHED before that day closes at {E.CUTOFF} (Asia/Manila), and your help counts by itself. If it isn&apos;t all finished by then, it doesn&apos;t count. Until then you can both
-        change your mind. They still owe their GC video, plus a public thank-you Story on both Facebook and Instagram. A helped day never earns the +3 Special Event bonus.
+        change your mind. They owe a public thank-you Story on both Facebook and Instagram. A helped day never earns the +3 Special Event bonus.
       </p>
     </>
   )

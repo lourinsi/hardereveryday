@@ -1,15 +1,15 @@
-import { ChevronLeft, ChevronRight, Lock, VideoOff } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Lock } from 'lucide-react' // PICTURE/VIDEO OFF: VideoOff
 import type { ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { capital } from '../lib/notifications'
-import { findLogIn, firstDayOf, isInvolved, lacksVideo, missionIn, reservedBreakdown, scheduledSkips, summaryOfLog, unitsOfLog, valuesOfLog } from '../lib/selectors'
+import { findLogIn, firstDayOf, isInvolved, missionIn, reservedBreakdown, scheduledSkips, summaryOfLog, unitsOfLog, valuesOfLog } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { dayMeta } from './badgeMeta'
 import { DayLoading } from './DayLoading'
 import { ExerciseEmoji } from './ExerciseEmoji'
-import { MonthSkipsStrip, PerfectMonthNote, ScheduledSkipsButton } from './SkipBadges'
+import { MonthSkipsStrip, PerfectMonthNote, ScheduledSkipsButton } from './SkipBadges' // PICTURE/VIDEO OFF: VideoMonthNote
 import { Hint } from './ui'
 
 const STATUS_STYLE: Partial<Record<E.LogStatus, string>> = {
@@ -108,7 +108,7 @@ function DayCell({
   isLive,
   isSelected,
   helpPlanned,
-  hasChat,
+  // PICTURE/VIDEO OFF: hasChat,
   before,
   disabled,
   onOpen,
@@ -122,8 +122,8 @@ function DayCell({
   isLive: boolean
   isSelected: boolean
   helpPlanned: boolean
-  /** Settled days need a group chat video. */
-  hasChat: boolean
+  // PICTURE/VIDEO OFF: settled days show whether they have their group chat picture/video.
+  // hasChat: boolean
   /** From before they joined, with no workout on it: it doesn't count. */
   before: boolean
   disabled: boolean
@@ -138,13 +138,13 @@ function DayCell({
     : log && log.status !== 'PENDING'
       ? STATUS_STYLE[log.status]
       : undefined
-  const noVideo = hasChat && !!log && lacksVideo(log)
+  // PICTURE/VIDEO OFF: const noVideo = hasChat && !!log && lacksVideo(log)
   /** The skip that was scheduled here had to pay for a missed day. */
   const pulled = log?.status === 'PENDING' && !log.skip_planned && log.pulled_for
   const left: Mark[] = []
   if (log?.comment) left.push({ icon: '💬', words: 'has a comment' })
   if (pulled) left.push({ icon: '🪝', words: `its skip paid for ${E.formatShortDate(pulled)}` })
-  if (noVideo) left.push({ icon: <VideoOff className="size-2 opacity-80 @lg:size-3" strokeWidth={2.75} />, words: 'no video yet' })
+  // PICTURE/VIDEO OFF: if (noVideo) left.push({ icon: <VideoOff className="size-2 opacity-80 @lg:size-3" strokeWidth={2.75} />, words: 'no picture/video yet' })
   const right: Mark[] = []
   if (info.isBoss) right.push({ icon: <Lock className="size-2 text-amber-ink @lg:size-3.5" strokeWidth={2.5} />, words: 'Boss Day' })
   if (info.isSpecialEvent) right.push({ icon: '🌟', words: 'Special Event' })
@@ -239,7 +239,7 @@ export function MonthCalendar({
   onMonth: (month: number) => void
   onOpenDay: (date: E.ISODate) => void
 }) {
-  const { snapshot, me, today, activeGroup, isLive, isLoaded, loadError } = useApp()
+  const { snapshot, me, today, isLive, isLoaded, loadError } = useApp()
   const weeks = E.monthGrid(month)
   const first = E.toISODate(2027, month, 1)
   const last = E.toISODate(2027, month, E.daysInMonth(2027, month))
@@ -249,6 +249,8 @@ export function MonthCalendar({
   const friend = personId === me.id ? null : snapshot.profiles.find((p) => p.id === personId)
   /** Later than the 1st only for whoever joined after Day 1. */
   const start = firstDayOf(friend ?? me)
+  // PICTURE/VIDEO OFF (with activeGroup from useApp): the tip, on my own Calendar tab only: the popup is small. "Just me" has no group chat.
+  // const videoTip = !friend && !selected && !!activeGroup
   const helpDays = new Set(snapshot.rescues.filter((r) => r.status === 'OPEN' && r.accepted_at && isInvolved(r, personId)).map((r) => r.request_date))
 
   return (
@@ -283,7 +285,15 @@ export function MonthCalendar({
       )}
       <div className="mt-1.5">
         <PerfectMonthNote userId={personId} date={first} />
+        {/* PICTURE/VIDEO OFF: <VideoMonthNote userId={personId} date={first} brief={videoTip} /> */}
       </div>
+      {/* PICTURE/VIDEO OFF
+      {videoTip && (
+        <p className="mx-auto mt-2 w-fit rounded-2xl border-2 border-mint-pop/40 bg-mint-wash px-3 py-1.5 text-center text-xs font-extrabold text-balance text-mint-deep">
+          💡 Send a picture/video to the group chat every day for a month, and get {E.VIDEO_MONTH_BONUS} free 🪙 reserved skip!
+        </p>
+      )}
+      */}
       <div className="mt-2 mb-3 text-center text-xs font-extrabold">
         <div className="text-ink-soft">
           Starts at <Amount kind="pushups" n={E.dayNumber(first)} /> or <Amount kind="distanceTenths" n={E.dayNumber(first)} /> · +1 / +0.1 km a day
@@ -314,7 +324,7 @@ export function MonthCalendar({
               isLive={isLive(date)}
               isSelected={date === selected}
               helpPlanned={helpDays.has(date)}
-              hasChat={!!activeGroup}
+              // PICTURE/VIDEO OFF: hasChat={!!activeGroup}
               before={date < start && !E.isSettledStatus(findLogIn(snapshot, personId, date)?.status)}
               disabled={!!pickFrom && date < pickFrom}
               onOpen={() => onOpenDay(date)}
@@ -334,7 +344,7 @@ export function MonthCalendar({
       </div>
       <p className="mt-2 text-center text-[11px] font-bold text-ink-soft">
         Each day shows the workout saved for it, or else its target · 💬 comment · 🤝 help planned · ⏰ auto-skipped · 🪙 missed, paid for with a skip · 🪝 its skip went to a missed day, or the missed day it paid for
-        {activeGroup && <> · <VideoOff className="inline size-3 align-[-2px]" strokeWidth={2.75} aria-hidden="true" /> no video yet</>}
+        {/* PICTURE/VIDEO OFF: {activeGroup && <> · <VideoOff className="inline size-3 align-[-2px]" strokeWidth={2.75} aria-hidden="true" /> no picture/video yet</>} */}
       </p>
       <p className="mt-1 text-center text-xs font-extrabold text-sky-ink">
         👆 {pickFrom ? 'Tap the day you want' : 'Tap a day to open it'}
