@@ -54,8 +54,8 @@ export const BOSS_SKIP_COST = 3
 export const RESCUE_BONUS = 1
 export const BOSS_RESCUE_BONUS = 2
 /**
- * How often a month friends can do someone's day, and how often someone can do a friend's: on the day itself or the day after, in all groups
- * together. Twin of he_max_rescues.
+ * How often a month friends can do someone's day in each group, and how often someone can do a friend's in all: on the day itself or the day
+ * after. Twin of he_max_rescues.
  */
 export const MAX_RESCUES_PER_MONTH = 2
 /** Full challenge days after a missed one to sort it out: once a month, or whenever a skip covers the day meanwhile. */
@@ -855,11 +855,12 @@ export function payForMissed(funds: MissedFunds, cancelled: readonly ISODate[]) 
 
 /**
  * What it takes to undo a finished workout: nothing while its day isn't over, or if it is from before their first one, and else the skips
- * a rest day would take. The reserved skips it earned (`earned`) go as well, so those have to be there still. Twin of undo_workout.
+ * a rest day would take. Nothing either if friends had saved it in every group (`saved`): then it goes back to that. The reserved skips it
+ * earned (`earned`) go as well, so those have to be there still. Twin of undo_workout.
  */
-export function undoCost(args: { date: ISODate; today: ISODate; firstDay: ISODate; funds: MissedFunds; reserved: number; earned: number }) {
+export function undoCost(args: { date: ISODate; today: ISODate; firstDay: ISODate; funds: MissedFunds; reserved: number; earned: number; saved?: boolean }) {
   const { date, today, earned } = args
-  const over = date < today && date >= args.firstDay
+  const over = date < today && date >= args.firstDay && !args.saved
   const pay = payForMissed(over ? args.funds : { ...args.funds, cost: 0 }, [])
   const spare = over ? args.funds.reserved - pay.fromBanked : args.reserved
   return {
@@ -933,6 +934,36 @@ export function planOwed(args: {
     }
   }
   return credits
+}
+
+/**
+ * The cutoff for missed days, for everyone of someone's groups at once. A skip pays for a day in all of them. When there aren't enough, they are
+ * out of a group: the one that takes the most skips goes first (then the newest one), so that what they have keeps them in as many as it can.
+ * `groups`: the days each still waits for, the oldest group first. `plan`: planOwed for some of those days. Twin of he_end_grace in supabase/schema.sql.
+ */
+export function settleCutoff(
+  groups: readonly { id: string; owed: readonly ISODate[] }[],
+  plan: (owed: readonly ISODate[]) => OwedCredit[] | null,
+): { out: string[]; credits: OwedCredit[] } {
+  let left = groups.filter((g) => g.owed.length > 0)
+  const out: string[] = []
+  const costOf = (g: (typeof left)[number]) => g.owed.reduce((n, d) => n + skipCostOf(d), 0)
+  for (;;) {
+    const credits = plan([...new Set(left.flatMap((g) => g.owed))].sort())
+    if (credits || left.length === 0) return { out, credits: credits ?? [] }
+    const worst = left.reduce((a, b) => (costOf(b) >= costOf(a) ? b : a))
+    left = left.filter((g) => g !== worst)
+    out.push(worst.id)
+  }
+}
+
+/** "Barkada", "Barkada and Gym Bros", "Barkada, Gym Bros and Family". Twin of he_group_names. */
+export const nameList = (names: readonly string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join())
+
+/** "Apr 11", "Apr 11 and Apr 12", "Apr 11, Apr 12 and 3 more". Twin of he_day_list. */
+export function dayList(dates: readonly ISODate[]): string {
+  const days = dates.map(formatShortDate)
+  return days.length > 3 ? `${days.slice(0, 2).join(', ')} and ${days.length - 2} more` : nameList(days)
 }
 
 /** The rest days a plan calls off, soonest first. */

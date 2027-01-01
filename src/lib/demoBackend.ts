@@ -1,7 +1,7 @@
 /**
  * Local Demo Mode backend: two complete offline groups — Barkada (You, Leo, Mark, Bea, Kiko)
- * and Gym Bros (You, Mark, Dave, Sam). Everyone plays one game, which all their groups show. It lives in memory only: nothing is
- * saved or sent anywhere, so every refresh starts from the same data. It runs on its own clock, which
+ * and Gym Bros (You, Mark, Dave, Sam). Everyone's workouts and skips are the same in all their groups, and each group says for itself
+ * who is in or out. It lives in memory only: nothing is saved or sent anywhere, so every refresh starts from the same data. It runs on its own clock, which
  * Preview Date moves. Friends are simulated deterministically so every day has believable history, and all
  * rules run through the same code paths as the Postgres RPCs (see demoRules.ts).
  */
@@ -174,6 +174,7 @@ function seed(openedOn: E.ISODate): R.DemoDB {
     logs: [],
     rescues: [],
     transactions: [],
+    standings: [],
     notifications: [],
     openedOn,
     simulatedThrough: null,
@@ -265,7 +266,7 @@ const savesThen = (db: R.DemoDB, id: string, date: E.ISODate) =>
 function simulateFriendPast(db: R.DemoDB, id: string, date: E.ISODate) {
   const persona = PERSONAS[id]
   const p = R.playerOf(db, R.GAME, id)
-  if (E.isOut(p.status)) return
+  if (R.isOutOfAll(db, p)) return
   const log = R.findLog(db, R.GAME, id, date)
   if (log && log.status !== 'PENDING') return
   const twist = twistOn(db, id, date)
@@ -299,7 +300,7 @@ function sortOutYesterday(db: R.DemoDB, date: E.ISODate) {
 /** Today's live picture: most are done (or on the Special Event), and whoever tends to be late isn't yet. */
 function simulateFriendToday(db: R.DemoDB, id: string, today: E.ISODate) {
   const persona = PERSONAS[id]
-  if (E.isOut(R.playerOf(db, R.GAME, id).status)) return
+  if (R.isOutOfAll(db, R.playerOf(db, R.GAME, id))) return
   const log = R.findLog(db, R.GAME, id, today)
   if (log && log.status !== 'PENDING') return
   if (agreedHelp(db, id, today)) return
@@ -336,7 +337,7 @@ function finishHelp(db: R.DemoDB, date: E.ISODate, live: boolean) {
  */
 function autopilotMe(db: R.DemoDB, date: E.ISODate) {
   const groupId = myGame(db)
-  if (E.isOut(R.playerOf(db, groupId, DEMO_ME).status)) return
+  if (R.isOutOfAll(db, R.playerOf(db, groupId, DEMO_ME))) return
   const log = R.findLog(db, groupId, DEMO_ME, date)
   if (log && log.status !== 'PENDING') return
   if (log?.skip_planned && takePlannedRest(db, groupId, DEMO_ME, date)) return
@@ -507,7 +508,7 @@ export class DemoBackend extends LocalBackend implements Backend {
       const { display_name: name } = R.accountOf(db, userId)
       const p = R.playerOf(db, groupId, userId)
       const log = R.findLog(db, groupId, userId, today)
-      if (log?.status === 'SAVED') throw new BackendError(`${name} was already helped today — pick someone else`)
+      if (db.rescues.some((r) => r.target_user_id === userId && r.request_date === today && r.status === 'COMPLETED')) throw new BackendError(`${name} was already helped today — pick someone else`)
       if ((log?.rescue_carry_units ?? 0) > 0 || R.isHelping(db, userId, today)) {
         throw new BackendError(`${name} is helping a friend today — pick someone else`)
       }
@@ -527,18 +528,19 @@ export class DemoBackend extends LocalBackend implements Backend {
     })
   }
 
-  /** A sample friend saves the day I missed yesterday. */
-  saveMe() {
+  /** A sample friend saves the day I missed yesterday: in this group first, by someone who is only in this one if they can. Without any left there, in another. */
+  saveMe(groupId: string) {
     return this.mutate((db) => {
       const today = this.getToday()
       let refusal: unknown = new BackendError('No friends left to help')
-      for (const id of SAVIOR_PREFERENCE) {
-        const groupId = R.sharedGroup(db, id, DEMO_ME)
-        if (!groupId || E.isOut(R.playerOf(db, groupId, id).status)) continue
+      const shared = (id: string) => db.groups.filter((g) => R.inGroup(db, g.id, id) && R.inGroup(db, g.id, DEMO_ME)).map((g) => g.id)
+      const rank = (id: string) => (shared(id).includes(groupId) ? shared(id).length : 99)
+      for (const id of SAVIOR_PREFERENCE.filter((x) => shared(x).length > 0).sort((a, b) => rank(a) - rank(b))) {
+        if (R.playing(db, id).length === 0) continue
         try {
           // Their own workout of today goes first.
-          if (E.isInChallenge(today) && !E.isSettledStatus(R.findLog(db, groupId, id, today)?.status)) personaWorkout(db, id, today)
-          return void R.rescueMissedDay(db, id, groupId, DEMO_ME, E.addDays(today, -1))
+          if (E.isInChallenge(today) && !E.isSettledStatus(R.findLog(db, R.GAME, id, today)?.status)) personaWorkout(db, id, today)
+          return void R.rescueMissedDay(db, id, shared(id)[0], DEMO_ME, E.addDays(today, -1))
         } catch (err) {
           refusal = err // Resting today, for one: ask the next one.
         }

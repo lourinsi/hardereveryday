@@ -44,13 +44,17 @@ export interface Account {
 }
 
 /**
- * One person's game, as one of their groups shows it. There is only one: their workouts, skips and whether they are in or out are the same in
- * all their groups (he_mirror in supabase/schema.sql), and they bring it along to the next group they join. "Just me" is a game of its own.
+ * One person's game, as one of their groups shows it. There is only one: their workouts, rests and skips are the same in all their groups
+ * (he_mirror in supabase/schema.sql), and they bring it along to the next group they join. What each group has for itself is whether they are in
+ * or out, since only friends from a group can save a day there. "Just me" is a game of its own.
  */
 export interface GroupPlayer {
   group_id: string
   user_id: string
+  /** In this group. */
   status: MemberStatus
+  /** Days from this one on can put them out of this group: when they joined it, or were brought back. */
+  counts_from: ISODate
   /** While there are missed days to sort out: the day after the first one. */
   grace_start_date: ISODate | null
   /** The day whose 4:00 AM is the cutoff for them. */
@@ -89,7 +93,7 @@ export interface MonthlyWallet {
   banked_granted: boolean
   /** One grace period a month. */
   grace_used: boolean
-  /** How often friends did their day this month, and how often they did a friend's. Help that is only planned isn't in here (savesIn). */
+  /** How often friends did their day this month in this group, and how often they did a friend's in all. Help that is only planned isn't in here (savesIn). */
   rescues_received: number
   rescues_given: number
   created_at: string
@@ -156,8 +160,10 @@ export interface GroupMember {
 
 export interface RescueRequest {
   id: string
-  /** A group the two share. What comes of it counts in all their groups. */
+  /** A group the two share. */
   group_id: string
+  /** The groups it counts in: those the two are both in. Once it is COMPLETED, those are where the day is saved. Without a helper yet: where one is needed. */
+  group_ids: string[]
   request_date: ISODate
   target_user_id: string
   status: RescueStatus
@@ -217,6 +223,8 @@ export interface NotificationDetail {
   deadline?: ISODate
   /** Whoever left the group, or for REMOVED the group itself: neither can be looked up any more. */
   name?: string
+  /** The groups it is about, of those the person told is in. Without it: all that the two share. */
+  groups?: string[]
 }
 
 /** Something that happened, for one person's bell. */
@@ -249,7 +257,7 @@ export interface SkipTransaction {
   created_at: string
 }
 
-/** What someone's year came to, in one of my groups (the same in all of them). Twin of challenge_results in supabase/schema.sql. */
+/** What someone's year came to, in one of my groups. Twin of challenge_results in supabase/schema.sql. */
 export interface PlayerResult extends YearResult {
   group_id: string
   user_id: string
@@ -290,10 +298,17 @@ export interface Snapshot {
   meId: string
   /** The group on screen, or my "Just me" space. */
   groupId: string
-  /** That group's members, me first. */
+  /** That group's members, me first, in or out of that group. */
   profiles: Profile[]
-  /** Everyone I share a group with, me first: a friend can get help from someone in another group. The rows below are theirs, once each. */
+  /** Everyone I share a group with, me first: a friend can get help from someone in another group. The rows below are theirs, once each (`scope`). */
   mates: Profile[]
+  /**
+   * The groups someone is shown by. Friends in the group on screen: that one. Me: all of mine, so that a day one of them still waits for isn't done, and
+   * I'm only out once I'm out of all.
+   */
+  scope: ReadonlyMap<string, readonly string[]>
+  /** Where the rows of each group are. */
+  world: World
   wallets: MonthlyWallet[]
   logs: DailyLog[]
   rescues: RescueRequest[]
@@ -414,9 +429,9 @@ export interface Backend {
   /** Which sections of my bell I also get by email. None turns emails off. */
   setEmailSections(sections: readonly BellSection[]): Promise<void>
   updateProfile(patch: ProfilePatch): Promise<void>
-  /** By group vote: out in all their groups. Group owner (or an app admin in the group) only. */
+  /** By group vote: out of this group. Group owner (or an app admin in the group) only. */
   eliminateMember(groupId: string, userId: string): Promise<void>
-  /** Bring someone back who is out (or myself), in all their groups, with the Revived badge. Group owner only. */
+  /** Bring someone back who is out of this group (or myself), with the Revived badge. Group owner only. */
   reinstateMember(groupId: string, userId: string): Promise<void>
   createGroup(name: string, emoji: string): Promise<Group>
   /** Fine to call for a group you're already in. */

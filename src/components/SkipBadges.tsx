@@ -1,16 +1,24 @@
 import { ChevronDown, X } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { monthAllowance, monthSkips, perfectMonth, reservedBreakdown, scheduledSkips, skipSpendText } from '../lib/selectors' // PICTURE/VIDEO OFF: videoMonth
+import { monthAllowance, monthSkips, perfectMonth, reservedBreakdown, scheduledSkips, skipSpendText, skipsUsedText } from '../lib/selectors' // PICTURE/VIDEO OFF: videoMonth
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { ChunkyButton, Popover, Sheet } from './ui'
 
+/** An icon and a number: tapping it says what they are. */
 const HEADER_CHIP =
-  'btn-press inline-flex items-center gap-1 rounded-full border-2 border-white bg-gradient-to-b from-white px-1.5 py-1 font-display text-xs min-[400px]:px-2 min-[400px]:text-[13px] font-semibold whitespace-nowrap shadow-[0_3px_0_0_rgba(146,108,30,0.25)] sm:px-3'
-/** Small phones need the room for the bell. */
-const HEADER_CHIP_ICON = 'max-[379px]:hidden'
+  'btn-press inline-flex min-h-9 items-center gap-1.5 rounded-full border-2 border-white bg-gradient-to-b from-white px-3 font-display text-base leading-none font-semibold whitespace-nowrap shadow-[0_3px_0_0_rgba(146,108,30,0.25)]'
+
+/** "2 ⏳ + 1 🪙": skips by kind, read out as "2 expiring + 1 reserved skips". */
+export function SkipAmount({ expiring, reserved }: { expiring: number; reserved: number }) {
+  return (
+    <span role="img" aria-label={skipsUsedText(expiring, reserved)} className="whitespace-nowrap">
+      {[expiring > 0 && `${expiring} ⏳`, reserved > 0 && `${reserved} 🪙`].filter(Boolean).join(' + ')}
+    </span>
+  )
+}
 
 /** A chip's number: pops when it changes. */
 function Count({ n }: { n: number }) {
@@ -23,15 +31,20 @@ function Count({ n }: { n: number }) {
 
 /** Header chip: my reserved skips in the group on screen, the same on every tab and in every month. */
 export function ReservedSkipsChip() {
-  const { snapshot, me, today, setTab, activeGroup } = useApp()
+  const { snapshot, me, today, setTab } = useApp()
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   const { owned, held, free } = reservedBreakdown(snapshot, me.id, today)
+  const words = `${free} reserved skip${free === 1 ? '' : 's'}`
   const openLedger = () => {
     setOpen(false)
     setTab('rules')
     // After the Rules tab has rendered (and in place of setTab's scroll to the top).
-    setTimeout(() => document.getElementById('skip-ledger')?.scrollIntoView({ behavior: 'smooth' }), 60)
+    setTimeout(() => {
+      const ledger = document.getElementById('skip-ledger')
+      if (ledger instanceof HTMLDetailsElement) ledger.open = true
+      ledger?.scrollIntoView({ behavior: 'smooth' })
+    }, 60)
   }
   return (
     <>
@@ -40,29 +53,25 @@ export function ReservedSkipsChip() {
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-label={words}
         onClick={() => setOpen(true)}
         className={cx(HEADER_CHIP, 'to-amber-wash text-amber-ink')}
       >
-        <span aria-hidden="true" className={HEADER_CHIP_ICON}>
-          🪙
-        </span>{' '}
-        <Count n={free} /> Reserved
+        <span aria-hidden="true">🪙</span>
+        <Count n={free} />
       </button>
       {open && (
         <Popover anchor={anchor} onClose={() => setOpen(false)} label="Reserved skips">
           <div className="space-y-2 p-2">
-            <div className="font-display text-base font-semibold">
-              🪙 {free} reserved skip{free === 1 ? '' : 's'} free
-            </div>
-            <p className="text-sm font-bold text-ink-soft">Non-expiring · rolls over every month{activeGroup && ` · only for ${activeGroup.name}`}</p>
+            <div className="font-display text-base font-semibold">🪙 {words}</div>
+            <p className="text-sm font-bold text-ink-soft">They never expire. Every month brings {E.BANKED_SKIPS_PER_MONTH} more.</p>
             {held > 0 && (
               <p className="text-sm font-bold text-ink-soft">
                 You have {owned}, and your rest days will use {held}.
-                {held > owned && ` The ${E.BANKED_SKIPS_PER_MONTH} you get each month covers the rest.`}
               </p>
             )}
             <ChunkyButton tone="amber" size="sm" className="w-full" onClick={openLedger}>
-              Open Skip Ledger →
+              See my skips →
             </ChunkyButton>
           </div>
         </Popover>
@@ -71,14 +80,15 @@ export function ReservedSkipsChip() {
   )
 }
 
-/** Header chip next to Reserved: every rest day I've scheduled for a day still ahead, what it uses, and a way to cancel it. */
+/** Header chip next to it, once there are any: every rest day I've scheduled for a day still ahead, what it uses, and a way to cancel it. */
 export function ScheduledSkipsChip() {
   const { snapshot, me, today, busy, canPlan, isLive, setSkipPlanned, setSelectedDate, setTab } = useApp()
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   const items = scheduledSkips(snapshot, me.id, today).filter((x) => !isLive(x.date))
   const short = items.some((x) => !x.affordable)
-  const cost = items.reduce((n, x) => n + x.cost, 0)
+  // It stays while it is open: the last one can be cancelled in there.
+  if (items.length === 0 && !open) return null
   return (
     <>
       <button
@@ -86,26 +96,21 @@ export function ScheduledSkipsChip() {
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`${items.length} scheduled skip${items.length === 1 ? '' : 's'}${short ? ', not enough skips for all of them' : ''}`}
+        aria-label={`${items.length} planned skip${items.length === 1 ? '' : 's'}${short ? ', not enough skips for all of them' : ''}`}
         onClick={() => setOpen(true)}
         className={cx(HEADER_CHIP, short ? 'to-sos-wash text-sos-ink' : 'to-sky-wash text-sky-ink')}
       >
-        <span aria-hidden="true" className={HEADER_CHIP_ICON}>
-          {short ? '⚠️' : '😴'}
-        </span>{' '}
-        <Count n={items.length} /> Scheduled
+        <span aria-hidden="true">{short ? '⚠️' : '😴'}</span>
+        <Count n={items.length} />
       </button>
       {open && (
-        <Popover anchor={anchor} onClose={() => setOpen(false)} label="Scheduled skips" width={320}>
+        <Popover anchor={anchor} onClose={() => setOpen(false)} label="Planned skips" width={320}>
           <div className="space-y-2 p-2">
-            <div className="font-display text-base font-semibold">😴 Scheduled skips</div>
+            <div className="font-display text-base font-semibold">😴 Planned skips</div>
             {items.length === 0 ? (
-              <p className="text-sm font-bold text-ink-soft">None yet. Open an upcoming day in the Calendar and tick “Schedule skip”.</p>
+              <p className="text-sm font-bold text-ink-soft">None left.</p>
             ) : (
               <>
-                <p className="text-xs font-bold text-ink-soft">
-                  {items.length} rest day{items.length === 1 ? '' : 's'} · {cost} skip{cost === 1 ? '' : 's'} · each month&apos;s expiring skips go first, then reserved
-                </p>
                 <ul className="max-h-80 space-y-1.5 overflow-y-auto">
                   {items.map((x) => (
                     <li key={x.date} className={cx('flex items-center rounded-xl', x.affordable ? 'bg-cream' : 'bg-sos-wash')}>
@@ -148,32 +153,31 @@ export function ScheduledSkipsChip() {
 }
 
 /**
- * Someone else's scheduled rest days still ahead, in every month: a button with the count, opening the list.
+ * Someone else's scheduled rest days still ahead, in every month: a button with the count (or with `children`), opening the list.
  * Picking a date there goes to its month in their calendar.
  */
-export function ScheduledSkipsButton({ person, className }: { person: Profile; className?: string }) {
+export function ScheduledSkipsButton({ person, className, children }: { person: Profile; className?: string; children?: ReactNode }) {
   const { snapshot, today, isLive, openPersonCalendar } = useApp()
   const [open, setOpen] = useState(false)
   const items = scheduledSkips(snapshot, person.id, today).filter((x) => !isLive(x.date))
-  const label = `${items.length} scheduled skip${items.length === 1 ? '' : 's'}`
   return (
     <>
       <button
         type="button"
         aria-haspopup="dialog"
-        aria-label={`${person.display_name}: ${label}`}
+        aria-label={`${person.display_name}: ${items.length} planned skip${items.length === 1 ? '' : 's'}`}
         onClick={() => setOpen(true)}
         className={cx(
-          'btn-press inline-flex items-center gap-1 rounded-full border-2 border-sky-pop/40 bg-sky-wash px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap text-sky-ink',
+          !children && 'btn-press inline-flex items-center gap-1 rounded-full border-2 border-sky-pop/40 bg-sky-wash px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap text-sky-ink',
           className,
         )}
       >
-        😴 {label}
+        {children ?? <>😴 {items.length} planned</>}
       </button>
       {open && (
-        <Sheet open onClose={() => setOpen(false)} title={`😴 ${person.display_name}'s scheduled skips`}>
+        <Sheet open onClose={() => setOpen(false)} title={`😴 ${person.display_name}’s planned skips`}>
           {items.length === 0 ? (
-            <p className="text-sm font-bold text-ink-soft">{person.display_name} hasn&apos;t scheduled any rest days.</p>
+            <p className="text-sm font-bold text-ink-soft">None right now.</p>
           ) : (
             <ul className="space-y-1.5">
               {items.map((x) => (
@@ -207,7 +211,7 @@ export function ScheduledSkipsButton({ person, className }: { person: Profile; c
   )
 }
 
-/** Compact "JAN · ⏳ 4/4 left": the expiring skips of one month, for date bars and member rows. */
+/** Compact "JAN ⏳ 4/4": the expiring skips of one month that are left, for date bars and member rows. */
 export function MonthSkipsChip({ userId, date, opensCalendar = false, className }: { userId: string; date: E.ISODate; opensCalendar?: boolean; className?: string }) {
   const { snapshot, today } = useApp()
   const month = E.parseISODate(date).monthIndex
@@ -222,7 +226,7 @@ export function MonthSkipsChip({ userId, date, opensCalendar = false, className 
         className,
       )}
     >
-      {E.MONTH_SHORT[month].toUpperCase()} · ⏳ <span className="tabular-nums">{left}/{total}</span> left
+      {E.MONTH_SHORT[month].toUpperCase()} ⏳ <span className="tabular-nums">{left}/{total}</span>
       {opensCalendar && <ChevronDown className="-mr-0.5 size-3.5" strokeWidth={3} aria-label="open the calendar" />}
     </span>
   )
@@ -237,8 +241,8 @@ export function PerfectMonthNote({ userId, date }: { userId: string; date: E.ISO
   return (
     <p className="text-center text-xs font-extrabold text-mint-deep">
       {state === 'EARNED'
-        ? `🏅 Perfect ${month}: +${E.PERFECT_MONTH_BONUS} reserved skip earned`
-        : `🏅 No skips used so far · finish ${month} like this for +${E.PERFECT_MONTH_BONUS} reserved`}
+        ? `🏅 Perfect ${month}: +${E.PERFECT_MONTH_BONUS} 🪙`
+        : `🏅 Perfect so far · worth +${E.PERFECT_MONTH_BONUS} 🪙`}
     </p>
   )
 }
@@ -261,8 +265,8 @@ export function PerfectMonthNote({ userId, date }: { userId: string; date: E.ISO
 // }
 
 /** Calendar month card: a pip per skip the month came with (filled = left, outlined = set aside, crossed = spent) and when they reset. */
-export function MonthSkipsStrip({ userId, month, ownerName }: { userId: string; month: number; ownerName?: string }) {
-  const { snapshot, today } = useApp()
+export function MonthSkipsStrip({ userId, month }: { userId: string; month: number }) {
+  const { snapshot, me, today } = useApp()
   const first = E.toISODate(E.CHALLENGE_YEAR, month, 1)
   const { free: left, held } = monthSkips(snapshot, userId, first, today)
   const total = monthAllowance(snapshot, userId, first)
@@ -272,7 +276,7 @@ export function MonthSkipsStrip({ userId, month, ownerName }: { userId: string; 
     <div className="mx-auto flex w-fit flex-col items-center gap-1 rounded-2xl border-2 border-sky-pop/30 bg-sky-wash px-4 py-1.5">
       <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
         <span className="font-display text-sm font-semibold whitespace-nowrap text-sky-ink">
-          ⏳ {left}/{total} {over ? 'unused' : 'expiring left'}
+          ⏳ {left}/{total} {over ? 'unused' : 'skips left'}
         </span>
         <span className="flex gap-1" aria-hidden="true">
           {Array.from({ length: total }, (_, i) => (
@@ -293,9 +297,9 @@ export function MonthSkipsStrip({ userId, month, ownerName }: { userId: string; 
         </span>
       </div>
       <span className="text-[11px] font-extrabold text-ink-soft">
-        {ownerName && `${ownerName} · `}
-        {held > 0 && `📅 ${held} set aside · `}
-        {next ? `${over ? 'Expired' : 'Resets'} ${next}` : 'Last month · ends Dec 31'}
+        {/* A friend's are on the button under it. */}
+        {held > 0 && userId === me.id && `📅 ${held} planned · `}
+        {next ? `${over ? 'Expired' : 'New ones on'} ${next}` : 'The last month'}
       </span>
     </div>
   )

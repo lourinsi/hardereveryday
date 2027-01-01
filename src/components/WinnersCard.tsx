@@ -32,7 +32,7 @@ function Row({ p, lead }: { p: Profile & PlayerResult; lead: ReactNode }) {
 
 let celebrated = false
 
-/** From January 1, 2028 on: congratulations, and everyone in the group on screen by points. Whoever is out can't win, and owes libre food. */
+/** From January 1, 2028 on: congratulations, and everyone in the group on screen by points. Whoever is out of that group can't win there, and owes it libre food. */
 export function WinnersCard() {
   const { snapshot, world, me, today, activeGroup, celebrate } = useApp()
   const show = today > E.CHALLENGE_END && !!world.results
@@ -55,9 +55,9 @@ export function WinnersCard() {
       <div className="text-center">
         <Mascot mood="party" className="mx-auto size-28 animate-bob" />
         <div className="text-xs font-extrabold tracking-wide text-amber-ink uppercase">🏆 2027 is done{activeGroup && ` · ${activeGroup.emoji} ${activeGroup.name}`}</div>
-        <h2 className="mt-1 font-display text-2xl font-bold">{title}</h2>
+        <h2 className="mt-1 font-display text-2xl font-bold text-balance">{title}</h2>
         {today < E.RESULTS_FINAL && (
-          <p className="mt-1 text-sm font-bold text-ink-soft">⏳ Not final yet: the last days can still be logged late, until {E.formatCutoff(E.RESULTS_FINAL)}.</p>
+          <p className="mt-1 text-sm font-bold text-ink-soft">⏳ Final on {E.formatCutoff(E.RESULTS_FINAL)}: the last days can still be logged late.</p>
         )}
       </div>
       {winners.length > 0 && (
@@ -75,11 +75,11 @@ export function WinnersCard() {
               <Row key={p.id} p={p} lead="🍕" />
             ))}
           </ul>
-          {out.length > 1 && <p className="text-xs font-bold text-ink-soft">That&apos;s {out.length} libres: each of them treats the whole group, the others who are out included.</p>}
+          {out.length > 1 && <p className="text-xs font-bold text-ink-soft">That&apos;s {out.length} libres: each of them treats the whole group.</p>}
         </div>
       )}
       <p className="text-xs font-bold text-ink-soft">
-        Every day you worked out yourself gives that day&apos;s number in points (Dec 31 = {E.dayNumber(E.CHALLENGE_END)}). Rest days and days a friend did give none.
+        Points: the day&apos;s number for every workout you did yourself (Dec 31 = {E.dayNumber(E.CHALLENGE_END)}).
       </p>
     </section>
   )

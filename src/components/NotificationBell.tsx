@@ -118,7 +118,7 @@ export function NotificationBell() {
           <div className="px-2 pt-1.5 pb-2 font-display text-base font-semibold">🔔 Notifications</div>
           {items.length === 0 ? (
             <p className="px-2 pb-2 text-sm font-bold text-ink-soft">
-              Nothing yet. Missed days, friends offering you a hand, Special Events, Boss Days, 9 PM reminders and news from your groups show up here.
+              All quiet 😌 Reminders and news show up here.
             </p>
           ) : (
             <div className="max-h-[60dvh] space-y-3 overflow-y-auto">

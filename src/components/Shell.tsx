@@ -46,8 +46,7 @@ function DemoBanner() {
       <Sheet open={open} onClose={() => setOpen(false)} title="🧸 Demo Mode — Connect Supabase">
         <div className="space-y-4">
           <p className="text-sm font-semibold text-ink-soft">
-            This is a test with 2 sample groups that is never saved: refresh to start over — Barkada (Leo, Mark, Bea &amp; Kiko) and Gym Bros (Mark,
-            Dave &amp; Sam) — perfect for testing every rule with Preview Date. To play for real with your group, connect a free Supabase project:
+            A test with sample friends. Nothing is saved, and a refresh starts it over. To play for real, connect a free Supabase project:
           </p>
           <SupabaseSetupSteps />
           <details className="rounded-2xl border-2 border-dashed border-line-strong p-3">
@@ -101,7 +100,7 @@ function OfflineBanner() {
 }
 
 export function Shell() {
-  const { tab, dateView, guest, tourAgain } = useApp()
+  const { tab, dateView, guest } = useApp()
   return (
     // Room for the bottom nav (~5rem) plus breathing space. The nav also rises by the device's safe-area
     // inset (iPhone home indicator, Android gesture bar), so the last row of any page stays clear of it.
@@ -117,7 +116,7 @@ export function Shell() {
       </main>
       <BottomNav />
       {guest ? (
-        tourAgain && <FirstVisit />
+        <FirstVisit />
       ) : (
         <>
           <GroupSheet />

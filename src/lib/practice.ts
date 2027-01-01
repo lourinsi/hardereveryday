@@ -78,6 +78,7 @@ export function practiceBackend(backend: Backend, read: () => Snapshot | null, e
       return {
         id: 'practice',
         group_id: groupId,
+        group_ids: [groupId],
         request_date: date,
         target_user_id: targetUserId,
         status: 'OPEN',

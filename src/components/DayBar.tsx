@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { dayTypeIn } from '../lib/selectors'
+import { dayTypeIn, findLogIn } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { MonthCalendar } from './MonthCalendar'
@@ -46,14 +46,21 @@ export function DayBar({
   date: E.ISODate
   person: Profile
   onChange: (date: E.ISODate) => void
-  children: ReactNode
+  /** In place of the date. */
+  children?: ReactNode
   className?: string
   /** In a form that asks for a day: the earliest one to pick. */
   pickFrom?: E.ISODate
 }) {
   const { snapshot } = useApp()
   const [open, setOpen] = useState(false)
-  const strength = dayTypeIn(snapshot, person.id, date) === 'STRENGTH'
+  const log = findLogIn(snapshot, person.id, date)
+  const kind =
+    log?.status === 'SKIPPED' || (log?.status === 'PENDING' && log.skip_planned)
+      ? { icon: '😴', words: 'rest' }
+      : dayTypeIn(snapshot, person.id, date) === 'STRENGTH'
+        ? { icon: '💪', words: 'strength' }
+        : { icon: '🏃', words: 'cardio' }
   const arrow = 'grid w-11 shrink-0 place-items-center bg-cream-deep text-ink disabled:opacity-30'
   return (
     <div className={cx('w-full', className)}>
@@ -66,13 +73,11 @@ export function DayBar({
           aria-haspopup="dialog"
           title="Open the calendar"
           onClick={() => setOpen(true)}
-          className="min-w-0 flex-1 truncate px-2 py-2 text-center font-display text-[clamp(0.75rem,3.65vw,0.9375rem)] font-semibold tracking-wide uppercase sm:text-lg"
+          className="min-w-0 flex-1 truncate px-2 py-2 text-center font-display text-lg font-semibold tracking-wide"
         >
-          {children}{' '}
-          <span className={strength ? 'text-sky-ink' : 'text-mint-deep'}>
-            {strength ? '💪 Strength' : '🏃 Cardio'}
-            {/* On a phone the longer months leave no room for it. */}
-            <span className="max-sm:sr-only">{strength ? ' Day' : ' / Core Day'}</span>
+          {children ?? E.formatWeekdayDate(date)}{' '}
+          <span role="img" aria-label={kind.words}>
+            {kind.icon}
           </span>
         </button>
         <button type="button" aria-label="Next day" disabled={date >= E.CHALLENGE_END} onClick={() => onChange(E.addDays(date, 1))} className={arrow}>

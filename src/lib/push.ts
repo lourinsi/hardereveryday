@@ -17,6 +17,17 @@ export const PUSH_WHEN = 'from 9 PM if your day isn’t done, the next morning i
 /** Turned on by me on this device, so it stays on when the browser drops the subscription. */
 const WANTED_KEY = 'he.push'
 
+/** Reads or changes that. Where the browser refuses storage it isn't remembered, and nothing else goes wrong. */
+function wanted(to?: boolean): boolean {
+  try {
+    if (to) localStorage.setItem(WANTED_KEY, '1')
+    else if (to === false) localStorage.removeItem(WANTED_KEY)
+    return localStorage.getItem(WANTED_KEY) !== null
+  } catch {
+    return false
+  }
+}
+
 const registration = async () => ('serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined)
 const subscription = async () => (await registration())?.pushManager?.getSubscription() ?? null
 
@@ -50,7 +61,7 @@ export async function turnOnPush(backend: Backend, publicKey: string): Promise<P
     await (await subscription())?.unsubscribe()
     throw err
   }
-  localStorage.setItem(WANTED_KEY, '1')
+  wanted(true)
   const worker = await navigator.serviceWorker.ready
   await worker.showNotification('Notifications are on 🔔', {
     body: `You get them ${PUSH_WHEN}.`,
@@ -62,7 +73,7 @@ export async function turnOnPush(backend: Backend, publicKey: string): Promise<P
 }
 
 export async function turnOffPush(backend: Backend): Promise<PushState> {
-  localStorage.removeItem(WANTED_KEY)
+  wanted(false)
   const current = await subscription()
   if (current) {
     // This alone already stops them. If the server can't be reached now, it finds out the next time it sends one.
@@ -74,6 +85,6 @@ export async function turnOffPush(backend: Backend): Promise<PushState> {
 
 /** When the app opens: browsers sometimes drop or renew a subscription, and the server's key can change. */
 export async function refreshPush(backend: Backend, publicKey: string) {
-  if (!localStorage.getItem(WANTED_KEY) || !('Notification' in window) || Notification.permission !== 'granted') return
+  if (!wanted() || !('Notification' in window) || Notification.permission !== 'granted') return
   await subscribe(backend, publicKey)
 }

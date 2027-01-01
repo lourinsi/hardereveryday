@@ -36,11 +36,13 @@ export function AnswerOffer({ r }: { r: RescueRequest }) {
           <X className="size-4" strokeWidth={3} /> No thanks
         </ChunkyButton>
       </div>
-      <p className="text-xs font-bold text-ink-soft">
-        If you accept, you keep your skips, and owe a thank-you Story on Facebook and Instagram. You can change your mind
-        until it&apos;s done.
-        {perfectMonth(snapshot, me.id, r.request_date, today) === 'ON_TRACK' &&
-          ` It does end your perfect ${E.MONTH_NAMES[E.parseISODate(r.request_date).monthIndex]} (+${E.PERFECT_MONTH_BONUS} reserved skip).`}
+      <p className="pt-1 text-xs font-bold text-ink-soft">
+        You keep your skips and owe a thank-you Story on Facebook and Instagram.
+        {perfectMonth(snapshot, me.id, r.request_date, today) === 'ON_TRACK' && (
+          <span className="block text-amber-ink">
+            🏅 It ends your perfect {E.MONTH_NAMES[E.parseISODate(r.request_date).monthIndex]} (+{E.PERFECT_MONTH_BONUS} 🪙).
+          </span>
+        )}
       </p>
     </div>
   )

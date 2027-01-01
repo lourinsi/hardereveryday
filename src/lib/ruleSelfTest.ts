@@ -452,9 +452,9 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('today can still get its video', videos('110', '2027-04-03'), '2/2')
 
   // --- Undo: nothing while the day is open, the skips of a rest day after it -------
-  const undo = (date: E.ISODate, today: E.ISODate, { left = 4, reserved = 1, earned = 0, firstDay = E.CHALLENGE_START } = {}) => {
+  const undo = (date: E.ISODate, today: E.ISODate, { left = 4, reserved = 1, earned = 0, firstDay = E.CHALLENGE_START, saved = false } = {}) => {
     const funds = E.fundsForMissed({ missed: date, reserved, expiringLeft: left, scheduled: [] })
-    const x = E.undoCost({ date, today, firstDay, funds, reserved, earned })
+    const x = E.undoCost({ date, today, firstDay, funds, reserved, earned, saved })
     return `${x.cost}: ${x.expiring}+${x.reserved}${x.short ? `, ${x.short} short` : ''}${x.takenBack ? `, -${x.takenBack}` : ''}${x.spent ? ', spent' : ''}${x.late ? ', late' : ''}`
   }
   eq('undo on the day itself', undo('2027-01-01', '2027-01-01'), '0: 0+0')
@@ -471,6 +471,23 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('undo a Special Event, its skips spent', undo('2027-04-10', '2027-04-10', { reserved: 2, earned: 3 }), '0: 0+0, -3, spent')
   eq('undo it later: a skip, and the 3 go back', undo('2027-04-10', '2027-04-20', { reserved: 3, earned: 3 }), '1: 1+0, -3')
   eq('undo it later, when the skip has to come from the 3', undo('2027-04-10', '2027-04-20', { left: 0, reserved: 3, earned: 3 }), '1: 0+1, -3, spent')
+
+  eq('undo a day friends had saved everywhere: it goes back to that', undo('2027-01-01', '2027-01-05', { left: 0, reserved: 0, saved: true }), '0: 0+0')
+
+  // --- Out per group: skips keep someone in as many groups as they can ----------------
+  const cutoff = (skips: number, ...groups: [string, ...E.ISODate[]][]) => {
+    const plan = (owed: readonly E.ISODate[]) =>
+      E.planOwed({ owed, at: '2027-02-12', reserved: skips, expiringLeft: () => 0, scheduled: [] })
+    const { out, credits } = E.settleCutoff(groups.map(([id, ...owed]) => ({ id, owed })), plan)
+    return `out of ${out.join('') || '-'}, ${credits.length} used`
+  }
+  eq('cutoff: a skip pays for the day in both groups', cutoff(1, ['A', '2027-02-08'], ['B', '2027-02-08']), 'out of -, 1 used')
+  eq('cutoff: saved in A, so only out of B', cutoff(0, ['A'], ['B', '2027-02-08']), 'out of B, 0 used')
+  eq('cutoff: saved in neither, without skips', cutoff(0, ['A', '2027-02-08'], ['B', '2027-02-08']), 'out of BA, 0 used')
+  eq('cutoff: saved in both', cutoff(0, ['A'], ['B']), 'out of -, 0 used')
+  eq('cutoff: the group that takes the most skips goes first', cutoff(1, ['A', '2027-02-08', '2027-02-09'], ['B', '2027-02-08']), 'out of A, 1 used')
+  eq('cutoff: different days in each, one skip', cutoff(1, ['A', '2027-02-08'], ['B', '2027-02-09']), 'out of B, 1 used')
+  eq('cutoff: different days in each, two skips', cutoff(2, ['A', '2027-02-08'], ['B', '2027-02-09']), 'out of -, 2 used')
 
   // --- The winners ------------------------------------------------------------------
   const year = (status: (d: E.ISODate) => E.LogStatus, mode: (d: E.ISODate) => E.DayMode = () => 'REGULAR') =>

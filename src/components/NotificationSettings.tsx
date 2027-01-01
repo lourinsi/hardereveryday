@@ -25,8 +25,8 @@ function EmailNotifications({ from, to }: { from: string; to: string }) {
         label="📧 Email"
       />
       <p className="text-xs font-bold text-ink-soft">
-        {on ? 'What’s new in your 🔔 also goes to ' : 'Get what’s new in your 🔔 at '}
-        <b className="break-all text-ink">{to}</b>, even while the app is closed.
+        {on ? 'Your 🔔 also goes to ' : 'Get your 🔔 at '}
+        <b className="break-all text-ink">{to}</b>.
         {demo ? ' The demo sends nothing.' : on && ` Nothing there? Look in Spam for ${from}.`}
       </p>
       {on && (

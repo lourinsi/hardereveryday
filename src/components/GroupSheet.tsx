@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { clearPendingInvite, formatInviteCode, inviteLink, parseInvite, pendingInvite, stripInviteFromUrl } from '../lib/invite'
-import { membersOf } from '../lib/selectors'
+import { groupNames, membersOf, outOf } from '../lib/selectors'
 import { MAX_GROUPS, type Group } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { useNow } from '../state/clock'
@@ -57,7 +57,7 @@ function GroupsFull() {
   return (
     <div className="space-y-3">
       <p className="font-semibold text-ink-soft">
-        You can be in up to {MAX_GROUPS} groups for now, and you&apos;re in {groups.length}. Leave one first to make room.
+        {MAX_GROUPS} groups is the most. Leave one to add another.
       </p>
       {groups.map((g) => (
         <ChunkyButton
@@ -77,40 +77,35 @@ function GroupsFull() {
   )
 }
 
-const FIRST_GROUP = 'Your first group starts a fresh game, with fresh skips.'
-const COMING_BACK = 'Were you in a group before? Then you go on where you left off, days in between included.'
+const COMING_BACK = 'Been in a group before? You go on where you left off, days in between included.'
 /**
  * What joining or creating a group means for my game. In a group already: nothing changes, it is the same one there. In none yet: when I begin and with which
  * skips, and that I owe nothing for the days before.
  */
 function StartNote() {
-  const { me, groups } = useApp()
+  const { me, groups, snapshot } = useApp()
   const calendarDay = useNow(E.manilaDate)
   const first = useNow(E.firstDay)
   if (groups.length > 0) {
     return (
       <>
-        You keep the same workouts and skips in every group, so nothing to do twice.
-        {E.isOut(me.status) && " You're out of the game, so you're out there too, and owe them libre food as well."}
+        Same workouts and skips as in your other groups.
+        {outOf(snapshot).length > 0 && ` You're out of ${groupNames(snapshot, outOf(snapshot).map((g) => g.id))}, but a new group starts clean.`}
       </>
     )
   }
-  const intro = `${FIRST_GROUP} ${COMING_BACK}`
-  if (first > E.CHALLENGE_END) return <>{intro}</>
+  if (first > E.CHALLENGE_END) return <>{COMING_BACK}</>
   const target = E.targetText(E.planDayType(me.day_plan, first), E.dayNumber(first))
   const { monthIndex } = E.parseISODate(first)
-  const next = monthIndex < 11 && `, and a reserved one every month from ${E.MONTH_SHORT[monthIndex + 1]} 1 on`
+  const next = monthIndex < 11 && `, and 1 🪙 every month from ${E.MONTH_SHORT[monthIndex + 1]} 1`
   const expiring = E.expiringSkipsFor(first, first)
   const month = E.MONTH_NAMES[monthIndex]
   return (
     <>
-      {intro}
-      <span className="block pt-1">
-      👋 You start {first <= calendarDay ? 'today' : `on ${E.formatShortDate(first)}`} with {target}
-      {first > E.CHALLENGE_START && ", like everyone else that day. The days before don't count, and cost you nothing"}.
-      {!E.isFullMonth(first, first) &&
-        ` You get ${expiring || 'none'} of ${month}'s ${E.EXPIRING_SKIPS_PER_MONTH} expiring skips${expiring < E.EXPIRING_SKIPS_PER_MONTH ? ' (one less for each week that is already over)' : ''}${next || ''}.`}
-      </span>
+      👋 You start {first <= calendarDay ? 'today' : `on ${E.formatShortDate(first)}`} with <span className="whitespace-nowrap">{target}</span>.
+      {first > E.CHALLENGE_START && " The days before don't count."}
+      {!E.isFullMonth(first, first) && <span className="block">You get {expiring || 'none'} of {month}&apos;s {E.EXPIRING_SKIPS_PER_MONTH} ⏳{next}.</span>}
+      <span className="block pt-1">{COMING_BACK}</span>
     </>
   )
 }
@@ -138,7 +133,7 @@ function CreateForm() {
       <ChunkyButton type="submit" tone="violet" className="w-full" disabled={busy || !name.trim()}>
         {emoji} Create group
       </ChunkyButton>
-      <p className="text-center text-xs font-bold text-ink-soft">
+      <p className="pt-1 text-center text-xs font-bold text-pretty text-ink-soft">
         <StartNote />
       </p>
     </form>
@@ -175,12 +170,12 @@ function JoinForm() {
       <ChunkyButton type="submit" tone="sky" className="w-full" disabled={busy || !code.trim()}>
         Join group
       </ChunkyButton>
-      <p className="text-center text-xs font-bold text-ink-soft">
+      <p className="pt-1 text-center text-xs font-bold text-pretty text-ink-soft">
         <StartNote />
       </p>
       {backend.mode === 'demo' && (
         <p className="text-xs font-bold text-ink-soft">
-          Demo codes: BARKADA2 and GYMBUDS7. You start in both, so leave one first to try joining it again.
+          Demo codes: BARKADA2 and GYMBUDS7. Leave one first to join it again.
         </p>
       )}
     </form>
@@ -213,11 +208,13 @@ function ManageGroup({ group }: { group: Group }) {
     title: `Leave ${group.emoji} ${group.name}?`,
     body: [
       members.length === 1
-        ? 'You are the last member, so this group ends here and its invite code stops working.'
-        : `You won't see its members any more, and they won't see you.${isOwner ? ' The longest-standing member becomes the owner.' : ''}`,
+        ? 'You are the last one here, so the group ends and its code stops working.'
+        : `You won't see each other any more.${isOwner ? ' Whoever has been in it longest becomes the owner.' : ''}`,
       groups.length > 1
-        ? 'Your workouts and skips stay as they are in your other groups.'
-        : "It's your only group. Leaving doesn't stop the clock: in your next group you go on where you left off, and the days in between count like any other. Workouts you do on your own cover them; the rest cost skips, or can put you out.",
+        ? 'Your workouts and skips stay.'
+        : members.length === 1
+          ? 'A new group counts from the day you join it.'
+          : 'Come back here later, and the days without a workout cost skips or can put you out. A new group counts from the day you join it.',
     ].join(' '),
     label: members.length === 1 ? 'End group' : 'Leave group',
     action: async () => {
@@ -227,7 +224,7 @@ function ManageGroup({ group }: { group: Group }) {
   }
   const rotate: Confirm = {
     title: 'New invite code?',
-    body: 'The current code and every link you already shared stop working. Members stay in the group.',
+    body: 'The old code and links stop working. Everyone stays in the group.',
     label: 'Make a new code',
     action: () => run(() => backend.regenerateInviteCode(group.id), 'New invite code ready ✨'),
   }
@@ -274,7 +271,7 @@ function ManageGroup({ group }: { group: Group }) {
                     onClick={() =>
                       setConfirm({
                         title: `Remove ${p.display_name}?`,
-                        body: `${p.display_name} loses access to ${group.name}. Whoever still has the invite code can join again. Make a new code afterwards to keep them out.`,
+                        body: `Make a new code afterwards, or ${p.display_name} can join again with the old one.`,
                         label: 'Remove',
                         action: () => run(() => backend.removeGroupMember(group.id, p.id), `${p.display_name} was removed`),
                       })
@@ -395,7 +392,7 @@ export function InvitePrompt() {
       <Sheet open onClose={done} title="💌 You're invited!">
         <div className="space-y-4 text-center">
           <p className="font-semibold text-ink-soft">
-            You can be in up to {MAX_GROUPS} groups for now, and you&apos;re in {groups.length}. Leave one, then open the invite link again.
+            {MAX_GROUPS} groups is the most. Leave one, then open the link again.
           </p>
           <div className="flex gap-2">
             <ChunkyButton tone="white" className="flex-1" onClick={done}>
@@ -426,10 +423,10 @@ export function InvitePrompt() {
   return (
     <Sheet open onClose={done} title="💌 You're invited!">
       <div className="space-y-4 text-center">
-        <p className="font-semibold text-ink-soft">Join the group with this invite code?</p>
         <div className="font-display text-3xl font-bold tracking-widest text-violet-900">{formatInviteCode(code)}</div>
-        <p className="text-sm font-semibold text-ink-soft">
-          Its members will see your workouts and skips, and you&apos;ll see theirs. <StartNote />
+        <p className="font-semibold text-ink-soft">You&apos;ll see each other&apos;s workouts and skips.</p>
+        <p className="text-sm font-semibold text-pretty text-ink-soft">
+          <StartNote />
         </p>
         <div className="flex gap-2">
           <ChunkyButton tone="white" className="flex-1" onClick={done}>

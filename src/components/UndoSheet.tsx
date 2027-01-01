@@ -20,35 +20,31 @@ export function UndoSheet({ date, onClose }: { date: E.ISODate; onClose: () => v
   return (
     <Sheet open onClose={onClose} title={`↩️ Undo ${day}?`}>
       <div className="space-y-4">
-        <p className="font-semibold">
-          You finished {E.formatWeekdayDate(date)} with {summaryOfLog(findLogIn(snapshot, me.id, date))}.
-        </p>
+        <p className="text-center font-display text-lg font-semibold">✅ {summaryOfLog(findLogIn(snapshot, me.id, date))}</p>
         {plan.why ? (
           <Notice tone="amber" icon={<span className="text-xl">🚫</span>} title="This one can't be undone">
-            {plan.why} You can still change what you did with Edit.
+            {plan.why} You can still Edit it.
           </Notice>
         ) : plan.cost > 0 ? (
           <Notice tone="sos" icon={<span className="text-xl">⚠️</span>} title={`Undoing it uses ${skips}`}>
-            {day} is over, so without a workout it becomes a rest day: {skipsUsedText(plan.expiring, plan.reserved)}.{' '}
-            {plan.late
-              ? `Did it after all? Log it late by ${E.formatCutoff(E.lateUntil(date))} and ${plan.cost > 1 ? 'they come' : 'it comes'} back.`
-              : "It's too late to log it again after that."}
+            {day} becomes a rest day: {skipsUsedText(plan.expiring, plan.reserved)}.{' '}
+            {plan.late ? `Log it again by ${E.formatCutoff(E.lateUntil(date))} to get ${plan.cost > 1 ? 'them' : 'it'} back.` : 'You can’t log it again after that.'}
           </Notice>
         ) : (
-          <p className="text-sm font-bold text-ink-soft">
-            {open ? `The day is open again then, and costs nothing. Tap FINISHED again before ${E.formatCutoff(E.addDays(date, 1))} for it to count.` : 'This day was optional, so it costs nothing.'}
+          <p className="text-center text-sm font-bold text-ink-soft">
+            {open ? `No skips used. Tap FINISHED again by ${E.formatCutoff(E.addDays(date, 1))} for it to count.` : plan.saved ? 'No skips used: friends had saved this day.' : 'No skips used: this day was optional.'}
           </p>
         )}
         {!plan.why && (
           <ul className="space-y-1 text-sm font-bold empty:hidden">
             {plan.takenBack > 0 && (
               <li>
-                🪙 The +{plan.takenBack} reserved skip{plan.takenBack > 1 && 's'} it earned you {plan.takenBack > 1 ? 'go' : 'goes'} back.
+                🪙 You give back the +{plan.takenBack} 🪙 it earned.
               </li>
             )}
             {plan.cost > 0 && perfectMonth(snapshot, me.id, date, today) === 'ON_TRACK' && (
               <li>
-                🏅 It ends your perfect {month} (+{E.PERFECT_MONTH_BONUS} reserved skip).
+                🏅 It ends your perfect {month} (+{E.PERFECT_MONTH_BONUS} 🪙).
               </li>
             )}
             {groups.length > 1 && <li>👥 It changes in all your groups.</li>}

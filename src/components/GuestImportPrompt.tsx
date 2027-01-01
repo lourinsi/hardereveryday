@@ -46,8 +46,8 @@ export function GuestImportSheet({
       (out) => {
         if (out.pastNeedsSchemaUpdate) {
           return out.saved > 0
-            ? 'Today’s progress saved ✨ Re-run supabase/schema.sql to also import earlier guest days.'
-            : 'Re-run supabase/schema.sql to import earlier guest days.'
+            ? 'Today’s progress saved ✨ Earlier days couldn’t come along yet. They stay on this device.'
+            : 'Earlier days couldn’t come along yet. They stay on this device.'
         }
         if (out.saved === 0) return 'This account already had those days.'
         return plan.unimportablePastCount > 0
@@ -73,7 +73,7 @@ export function GuestImportSheet({
         <div className="flex items-center gap-3">
           <Mascot mood="happy" className="size-16 shrink-0" />
           <p className="text-sm font-semibold text-ink-soft">
-            You logged workouts as a guest in this browser. Want to save your progress to <b className="text-ink">this account</b>?
+            You worked out here before signing in. Add it to <b className="text-ink">your account</b>?
           </p>
         </div>
 
@@ -100,13 +100,13 @@ export function GuestImportSheet({
 
         {plan.conflicts > 0 && (
           <p className="text-xs font-bold text-ink-soft">
-            Days already logged on this account won’t be overwritten.
+            Days already on your account stay as they are.
           </p>
         )}
 
         {plan.unimportablePastCount > 0 && (
           <Notice tone="amber">
-            {plan.unimportablePastCount} earlier guest {plan.unimportablePastCount === 1 ? 'day stays' : 'days stay'} in guest mode — only today, future plans and notes can be saved once you&apos;re in a group.
+            {plan.unimportablePastCount} earlier {plan.unimportablePastCount === 1 ? 'day stays' : 'days stay'} on this device: in a group, only today, plans and notes can be added.
           </Notice>
         )}
 
@@ -115,7 +115,7 @@ export function GuestImportSheet({
             Keep separate
           </ChunkyButton>
           <ChunkyButton tone="coral" className="flex-1" disabled={busy || plan.transferableCount === 0} onClick={() => void save()}>
-            {busy ? 'Saving…' : 'Save to this account'}
+            {busy ? 'Saving…' : 'Add them'}
           </ChunkyButton>
         </div>
       </div>

@@ -1,14 +1,16 @@
-import { ChevronLeft, ChevronRight, Lock } from 'lucide-react' // PICTURE/VIDEO OFF: VideoOff
-import type { ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, EllipsisVertical, Lock } from 'lucide-react' // PICTURE/VIDEO OFF: VideoOff
+import { useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { capital } from '../lib/notifications'
-import { findLogIn, firstDayOf, isInvolved, missionIn, reservedBreakdown, scheduledSkips, summaryOfLog, unitsOfLog, valuesOfLog } from '../lib/selectors'
+import { findLogIn, firstDayOf, isInvolved, missionIn, reservedBreakdown, summaryOfLog, unitsOfLog, valuesOfLog } from '../lib/selectors'
 import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { dayMeta } from './badgeMeta'
 import { DayLoading } from './DayLoading'
+import { DayMenu } from './DayMenu'
 import { ExerciseEmoji } from './ExerciseEmoji'
+import { useDayTaps, useQuickDay } from './quickDay'
 import { MonthSkipsStrip, PerfectMonthNote, ScheduledSkipsButton } from './SkipBadges' // PICTURE/VIDEO OFF: VideoMonthNote
 import { Hint } from './ui'
 
@@ -99,7 +101,7 @@ function Corner({ marks, className }: { marks: readonly Mark[]; className: strin
   )
 }
 
-/** One tap opens the day. Today (or the Preview Date) keeps a coral border and dot. */
+/** One tap opens the day. Today (or the Preview Date) keeps a coral border and dot. With `onMenu` it has ⋮ as well, for the fast options. */
 function DayCell({
   date,
   mission,
@@ -111,7 +113,8 @@ function DayCell({
   // PICTURE/VIDEO OFF: hasChat,
   before,
   disabled,
-  onOpen,
+  taps,
+  onMenu,
 }: {
   date: E.ISODate
   /** The day as strength or cardio, whichever it is for them. */
@@ -127,7 +130,9 @@ function DayCell({
   /** From before they joined, with no workout on it: it doesn't count. */
   before: boolean
   disabled: boolean
-  onOpen: () => void
+  /** What tapping it does. */
+  taps: Partial<ComponentProps<'button'>>
+  onMenu?: (day: HTMLElement) => void
 }) {
   const info = E.getDayInfo(date)
   const planned = isPlannedSkip(log)
@@ -162,76 +167,72 @@ function DayCell({
     ...[...right, ...left].map((m) => m.words),
   ]
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onOpen}
-      aria-current={isToday ? 'date' : undefined}
-      aria-label={words.filter(Boolean).join(', ')}
-      className={cx(
-        // touch-manipulation: no tap delay or double-tap zoom on the grid; select-none: no highlighted numbers.
-        'relative flex aspect-[4/5] w-full touch-manipulation self-stretch flex-col items-center gap-0.5 rounded-xl border-2 py-0.5 text-center transition-transform select-none enabled:hover:-translate-y-0.5 disabled:opacity-40 sm:aspect-square sm:rounded-2xl @lg:pt-1',
-        status ??
-          (pulled
-            ? 'border-dashed border-amber-pop bg-amber-wash text-ink-soft'
-            : info.isBoss
-              ? 'border-amber-pop bg-sun/65 text-amber-ink'
-              : info.isSpecialEvent
-                ? 'border-violet-300 bg-violet-100 text-ink-soft'
-                : info.isSeptGiftDay
-                  ? 'border-mint-pop/40 bg-mint-wash text-ink-soft'
-                  : 'border-line bg-white text-ink-soft'),
-        before && 'border-dashed bg-transparent! opacity-45',
-        info.isBoss && status && 'ring-2 ring-amber-pop ring-offset-1 ring-offset-cream',
-        isSelected && 'outline-3 outline-offset-1 outline-sky-pop',
-        isToday && 'border-coral! after:absolute after:-bottom-1 after:h-1.5 after:w-1.5 after:rounded-full after:bg-coral',
-      )}
-    >
-      <span className={cx('font-display text-xs leading-none font-semibold @2xs:text-sm @lg:text-lg', !status && 'text-ink')}>{info.dayOfMonth}</span>
-      <span className="flex flex-1 items-center font-bold tracking-tight" aria-hidden="true">
-        {before ? '–' : <CellBody mission={mission} log={log} live={isLive} />}
-      </span>
-      <Corner marks={left} className="left-0 @2xs:left-px @lg:left-1" />
-      <Corner marks={right} className="right-0 @2xs:right-px @lg:right-1" />
-    </button>
-  )
-}
-
-/** "1 💪" in a line of text. */
-function Amount({ kind, n }: { kind: E.ExerciseKey; n: number }) {
-  return (
-    <Hint text={E.exerciseText(E.exerciseDef(kind), n)} className="whitespace-nowrap">
-      {E.formatExerciseValue(kind, n)} <ExerciseEmoji kind={kind} />
-    </Hint>
-  )
-}
-
-/** The exercises' emojis by name: a phone has nothing to hover with. */
-function EmojiLegend() {
-  return (
-    <div className="mt-3 grid grid-cols-3 gap-x-2 gap-y-2 text-center text-[11px] leading-tight font-bold text-ink-soft @lg:grid-cols-6" aria-hidden="true">
-      {E.ALL_EXERCISES.map((d) => (
-        <span key={d.key} className="flex flex-col items-center gap-0.5">
-          <ExerciseEmoji kind={d.key} className="text-lg" />
-          {d.label}
-          {(d.key === 'distanceTenths' || d.key === 'plankSeconds') && ` (${d.unitHint})`}
+    <div className={cx('relative flex transition-transform', !disabled && 'hover:-translate-y-0.5')}>
+      <button
+        type="button"
+        {...taps}
+        disabled={disabled}
+        aria-current={isToday ? 'date' : undefined}
+        aria-label={words.filter(Boolean).join(', ')}
+        className={cx(
+          // touch-manipulation: no tap delay or double-tap zoom on the grid; select-none and touch-callout: nothing of its own happens when a finger stays on it.
+          'relative flex aspect-[4/5] w-full touch-manipulation flex-col items-center gap-0.5 rounded-xl border-2 py-0.5 text-center transition-transform select-none [-webkit-touch-callout:none] enabled:active:scale-95 disabled:opacity-40 sm:aspect-square sm:rounded-2xl @lg:pt-1',
+          status ??
+            (pulled
+              ? 'border-dashed border-amber-pop bg-amber-wash text-ink-soft'
+              : info.isBoss
+                ? 'border-amber-pop bg-sun/65 text-amber-ink'
+                : info.isSpecialEvent
+                  ? 'border-violet-300 bg-violet-100 text-ink-soft'
+                  : info.isSeptGiftDay
+                    ? 'border-mint-pop/40 bg-mint-wash text-ink-soft'
+                    : 'border-line bg-white text-ink-soft'),
+          before && 'border-dashed bg-transparent! opacity-45',
+          info.isBoss && status && 'ring-2 ring-amber-pop ring-offset-1 ring-offset-cream',
+          isSelected && 'outline-3 outline-offset-1 outline-sky-pop',
+          isToday && 'border-coral! after:absolute after:-bottom-1 after:h-1.5 after:w-1.5 after:rounded-full after:bg-coral',
+        )}
+      >
+        <span className={cx('font-display text-xs leading-none font-semibold @2xs:text-sm @lg:text-lg', !status && 'text-ink')}>{info.dayOfMonth}</span>
+        <span className="flex flex-1 items-center font-bold tracking-tight" aria-hidden="true">
+          {before ? '–' : <CellBody mission={mission} log={log} live={isLive} />}
         </span>
-      ))}
+        <Corner marks={left} className="left-0 @2xs:left-px @lg:left-1" />
+        <Corner marks={right} className={cx('right-0 @2xs:right-px @lg:right-1', onMenu && 'top-4! @lg:top-6!')} />
+      </button>
+      {onMenu && (
+        <button
+          type="button"
+          // The day itself has the same menu, for a keyboard's menu key too.
+          tabIndex={-1}
+          aria-haspopup="dialog"
+          aria-label={`Options for ${E.formatWeekdayDate(date)}`}
+          onClick={(e) => e.currentTarget.parentElement && onMenu(e.currentTarget.parentElement)}
+          className={cx('absolute top-0 -right-[3px] grid h-6 w-4 touch-manipulation place-items-center opacity-45 hover:opacity-100 @2xs:right-0 @lg:h-8 @lg:w-7', planned && isLive ? 'text-slate-700' : 'text-ink')}
+        >
+          <EllipsisVertical className="size-3 @lg:size-4" strokeWidth={3} />
+        </button>
+      )}
     </div>
   )
 }
 
-/** One person's month: its skips, then every day's workout, rest or result. Shared by the Calendar tab and the day bar's popup. */
+/**
+ * One person's month: its skips, then every day's workout, rest or result. Shared by the Calendar tab and the day bar's popup. `quick`: my days
+ * have the fast options, two taps for a skip and a menu on holding one.
+ */
 export function MonthCalendar({
   personId,
   month,
   selected,
   pickFrom,
+  quick = false,
   onMonth,
   onOpenDay,
 }: {
   personId: string
   month: number
+  quick?: boolean
   /** The day already on screen behind the popup, outlined. */
   selected?: E.ISODate
   /** In a form that asks for a day: the earliest one to pick. */
@@ -252,6 +253,15 @@ export function MonthCalendar({
   // PICTURE/VIDEO OFF (with activeGroup from useApp): the tip, on my own Calendar tab only: the popup is small. "Just me" has no group chat.
   // const videoTip = !friend && !selected && !!activeGroup
   const helpDays = new Set(snapshot.rescues.filter((r) => r.status === 'OPEN' && r.accepted_at && isInvolved(r, personId)).map((r) => r.request_date))
+  const { canChange, toggleSkip } = useQuickDay()
+  const [menu, setMenu] = useState<E.ISODate | null>(null)
+  const menuDay = useRef<HTMLElement | null>(null)
+  const openMenu = (date: E.ISODate, day: HTMLElement) => {
+    menuDay.current = day
+    setMenu(date)
+  }
+  const tapsOf = useDayTaps({ onTap: onOpenDay, onDoubleTap: toggleSkip, onHold: openMenu })
+  const totals = TOTALS.map((t) => ({ ...t, n: count(t.status) })).filter((t) => t.n > 0)
 
   return (
     // Its days are sized by the calendar's own width: in the popup they are smaller than in the tab, on the same screen.
@@ -267,26 +277,21 @@ export function MonthCalendar({
       </div>
       {start > first && (
         <p className="mb-2 text-center text-xs font-extrabold text-sky-ink">
-          👋 {friend ? `${friend.display_name}'s` : 'Your'} first day: {E.formatShortDate(start)}. The days before don&apos;t count
+          👋 {friend ? `${friend.display_name}’s` : 'Your'} first day: {E.formatShortDate(start)}
         </p>
       )}
-      {start <= last && <MonthSkipsStrip userId={personId} month={month} ownerName={friend?.display_name} />}
+      {start <= last && <MonthSkipsStrip userId={personId} month={month} />}
       {/* My own are in the header, which the popup covers. */}
       {!friend && selected && (
-        <p className="mt-2 text-center text-xs font-extrabold text-amber-ink">
-          🪙 You have {reservedBreakdown(snapshot, me.id, today).free} reserved · 😴 {scheduledSkips(snapshot, me.id, today).filter((x) => !isLive(x.date)).length} scheduled
-        </p>
+        <p className="mt-2 text-center text-xs font-extrabold text-amber-ink">🪙 {reservedBreakdown(snapshot, me.id, today).free} reserved</p>
       )}
       {friend && (
         <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs font-extrabold text-amber-ink">
-          🪙 {friend.display_name} has {reservedBreakdown(snapshot, friend.id, today).free} reserved
+          🪙 {reservedBreakdown(snapshot, friend.id, today).free} reserved
           <ScheduledSkipsButton person={friend} />
         </div>
       )}
-      <div className="mt-1.5">
-        <PerfectMonthNote userId={personId} date={first} />
-        {/* PICTURE/VIDEO OFF: <VideoMonthNote userId={personId} date={first} brief={videoTip} /> */}
-      </div>
+      {/* PICTURE/VIDEO OFF: <VideoMonthNote userId={personId} date={first} brief={videoTip} /> */}
       {/* PICTURE/VIDEO OFF
       {videoTip && (
         <p className="mx-auto mt-2 w-fit rounded-2xl border-2 border-mint-pop/40 bg-mint-wash px-3 py-1.5 text-center text-xs font-extrabold text-balance text-mint-deep">
@@ -294,27 +299,21 @@ export function MonthCalendar({
         </p>
       )}
       */}
-      <div className="mt-2 mb-3 text-center text-xs font-extrabold">
-        <div className="text-ink-soft">
-          Starts at <Amount kind="pushups" n={E.dayNumber(first)} /> or <Amount kind="distanceTenths" n={E.dayNumber(first)} /> · +1 / +0.1 km a day
-        </div>
-        <div className="text-amber-ink">
-          🔒 Boss Day {E.formatShortDate(last)}: target = {E.dayOfYear(last)}
-        </div>
-      </div>
       {loading && loadError && (
-        <div className="mb-3">
+        <div className="mt-3">
           <DayLoading />
         </div>
       )}
-      <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-extrabold tracking-wide text-ink-soft uppercase sm:gap-2">
+      <div className="mt-3 grid grid-cols-7 gap-1 text-center text-[11px] font-extrabold tracking-wide text-ink-soft uppercase sm:gap-2">
         {E.WEEKDAY_SHORT.map((d) => (
           <div key={d}>{d}</div>
         ))}
       </div>
       <div aria-busy={loading} className={cx('mt-1 grid grid-cols-7 gap-1 sm:gap-2', loading && 'animate-pulse opacity-50')}>
-        {weeks.flat().map((date, i) =>
-          date ? (
+        {weeks.flat().map((date, i) => {
+          if (!date) return <div key={`pad-${i}`} />
+          const shortcuts = quick && !friend && canChange(date)
+          return (
             <DayCell
               key={date}
               date={date}
@@ -322,34 +321,36 @@ export function MonthCalendar({
               log={findLogIn(snapshot, personId, date)}
               isToday={date === today}
               isLive={isLive(date)}
-              isSelected={date === selected}
+              isSelected={date === selected || date === menu}
               helpPlanned={helpDays.has(date)}
               // PICTURE/VIDEO OFF: hasChat={!!activeGroup}
               before={date < start && !E.isSettledStatus(findLogIn(snapshot, personId, date)?.status)}
               disabled={!!pickFrom && date < pickFrom}
-              onOpen={() => onOpenDay(date)}
+              taps={shortcuts ? tapsOf(date) : { onClick: () => onOpenDay(date) }}
+              onMenu={shortcuts ? (day) => openMenu(date, day) : undefined}
             />
-          ) : (
-            <div key={`pad-${i}`} />
-          ),
-        )}
+          )
+        })}
       </div>
-      <EmojiLegend />
-      <div className="mt-3 flex flex-wrap justify-center gap-x-3 gap-y-1.5 text-[11px] font-bold text-ink-soft">
-        {TOTALS.map((t) => (
-          <Hint key={t.status} text={t.words}>
-            {t.icon} {count(t.status)}
-          </Hint>
-        ))}
+      {menu && <DayMenu date={menu} anchor={menuDay} onOpen={() => onOpenDay(menu)} onClose={() => setMenu(null)} />}
+      {totals.length > 0 && (
+        <div className="mt-3 flex flex-wrap justify-center gap-x-3 gap-y-1.5 text-sm font-extrabold text-ink-soft">
+          {totals.map((t) => (
+            <Hint key={t.status} text={t.words}>
+              {t.icon} {t.n}
+            </Hint>
+          ))}
+        </div>
+      )}
+      {/* Comes and goes with the skips, so below the days: they must not move under a finger. */}
+      <div className="mt-2">
+        <PerfectMonthNote userId={personId} date={first} />
       </div>
-      <p className="mt-2 text-center text-[11px] font-bold text-ink-soft">
-        Each day shows the workout saved for it, or else its target · 💬 comment · 🤝 help planned · ⏰ auto-skipped · 🪙 missed, paid for with a skip · 🪝 its skip went to a missed day, or the missed day it paid for
-        {/* PICTURE/VIDEO OFF: {activeGroup && <> · <VideoOff className="inline size-3 align-[-2px]" strokeWidth={2.75} aria-hidden="true" /> no picture/video yet</>} */}
-      </p>
-      <p className="mt-1 text-center text-xs font-extrabold text-sky-ink">
-        👆 {pickFrom ? 'Tap the day you want' : 'Tap a day to open it'}
-        {pickFrom ? '' : friend ? ` · ${friend.display_name}'s days open read-only` : ' · switch it between 💪 and 🏃, plan ahead, look back'}
-      </p>
+      {quick && !friend && (
+        <p className="mt-2 text-center text-xs font-bold text-balance text-ink-soft *:whitespace-nowrap">
+          <span><b className="text-ink">Tap</b> to open ·</span> <span><b className="text-ink">double-tap</b> to skip ·</span> <span><b className="text-ink">hold</b> for more</span>
+        </p>
+      )}
     </div>
   )
 }

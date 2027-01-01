@@ -6,7 +6,7 @@ import type { DemoBackend } from '../lib/demoBackend'
 import * as E from '../lib/harderEveryday'
 import { capital } from '../lib/notifications'
 import { practiceBackend, withPractice, type Practice } from '../lib/practice'
-import { membersOf, myGroups, personalSpace, scopeToGroup, withDayEdits, workoutPatch, type DayPatch } from '../lib/selectors'
+import { membersOf, myGroups, personalSpace, personIn, scopeToGroup, withDayEdits, workoutPatch, type DayPatch } from '../lib/selectors'
 import { OfflineError, type Backend, type DailyLog, type World } from '../lib/types'
 import {
   AppContext,
@@ -16,6 +16,7 @@ import {
   type AuthMode,
   type GroupSheetView,
   type TabId,
+  type ToastAction,
   type ToastMsg,
   type ToastTone,
 } from './appContext'
@@ -355,10 +356,11 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
     [showHash],
   )
 
-  const notify = useCallback((text: string, tone: ToastTone = 'info') => {
+  const notify = useCallback((text: string, tone: ToastTone = 'info', action?: ToastAction) => {
     const id = ++toastSeq
-    setToasts((list) => [...list.slice(-2), { id, text, tone }])
-    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), tone === 'error' ? 5000 : 3200)
+    // One with a button is about the last tap: it takes the place of the one before.
+    setToasts((list) => [...list.filter((t) => !action || !t.action).slice(-2), { id, text, tone, action }])
+    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), action ? 6000 : tone === 'error' ? 5000 : 3200)
   }, [])
 
   // A storage failure can happen on the last tap, with the guest status scrolled out of view.
@@ -420,7 +422,8 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
             setDayEdits((list) => (kept ? list.map((x) => (x.id === id ? { ...x, offline: true } : x)) : list.filter((x) => x.id !== id)))
             // A newer change of this kind is already on its way: its result is the one that counts.
             if (dayWrites.get(key) !== write || (kept && offline)) return
-            const why = kept ? "no connection. It stays here and saves once you're back online" : err instanceof Error ? err.message : String(err)
+            const problem = err instanceof Error ? err.message : String(err)
+            const why = kept ? `${problem}. It stays here and saves by itself once that works again` : problem
             notify(`Couldn't save ${what} for ${E.formatShortDate(day)}: ${why}`, 'error')
           }
         })
@@ -490,7 +493,7 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
     [backend, editDay],
   )
 
-  const me = snapshot?.profiles.find((p) => p.id === snapshot.meId) ?? null
+  const me = (snapshot && personIn(snapshot, snapshot.meId)) ?? null
 
   // Calendar grid state lives in the URL, so Back from a Date View (or a reload) restores it.
   const calendarMonth = route.month ?? E.parseISODate(dateView ?? selectedDate).monthIndex

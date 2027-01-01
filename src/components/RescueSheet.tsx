@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
 import { dayPhrase } from '../lib/notifications'
-import { badgeFor, dayTypeIn, findLogIn, friendsOf, isWaiting, personIn, rescueForTarget, savesIn, whyNotHelp } from '../lib/selectors'
+import { badgeFor, dayTypeIn, findLogIn, friendsOf, groupNames, helpGroups, helpingOn, isOutIn, isWaiting, personIn, rescueForTarget, savesIn, whyNotHelp } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar, PersonPill } from './Avatar'
@@ -38,21 +38,22 @@ export function DoItButton({
 
 /** What helping one friend on one day takes, or why it can't be that day. */
 function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODate; onClose: () => void }) {
-  const { snapshot, backend, run, me, today, isLive, setTab, setSelectedDate, practice } = useApp()
+  const { snapshot, groups, backend, run, me, today, isLive, setTab, setSelectedDate, practice } = useApp()
   const name = friend.display_name
   const day = dayPhrase(date, today)
   const info = E.getDayInfo(date)
   // Help always covers the day's Regular 1× (never the Special Event), done the way my own day is: strength or cardio.
   const mission = E.missionFor(date, dayTypeIn(snapshot, me.id, date))
   const theirType = dayTypeIn(snapshot, friend.id, date)
-  const load = E.loadFor(date)
-  const fmt = (part: number) => E.formatLoad(mission.family, part)
+  const own = E.targetText(mission.family, mission.target)
 
   const why = whyNotHelp(snapshot, friend, date, today)
   if (why) return <Notice tone="amber" icon={<span className="text-xl">🙅</span>} title={`You can't help ${name} ${day}`}>{why}</Notice>
 
-  const r = rescueForTarget(snapshot, friend.id, date)
-  const helping = r?.savior_1_id === me.id
+  const mine = helpingOn(snapshot, me.id, date).find((x) => x.target_user_id === friend.id)
+  const r = mine ?? rescueForTarget(snapshot, friend.id, date)
+  const helping = !!mine
+  const counts = mine?.group_ids ?? helpGroups(snapshot, friend.id, me.id, date, false)
   const saidYes = !!r?.accepted_at
   const saidNo = !r && snapshot.rescues.some((x) => x.declined_at && x.target_user_id === friend.id && x.request_date === date && x.savior_1_id === me.id)
   const resting = findLogIn(snapshot, friend.id, date)?.skip_planned
@@ -65,10 +66,10 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
       () => backend.offerHelp(friend.id, date, snapshot.groupId),
       (x) =>
         practice
-          ? `That's how you offer help! This was practice, so ${name} won't hear about it.`
+          ? `That's how you offer help! Just practice, so ${name} won't hear about it.`
           : x.accepted_at
             ? `You're helping ${name} ${day} 💪`
-            : `Offer sent! ${name} can accept it in their 🔔`,
+            : `Offer sent to ${name}'s 🔔`,
     ).then((x) => {
       if (!x) return
       onClose()
@@ -83,38 +84,52 @@ function HelpOptions({ friend, date, onClose }: { friend: Profile; date: E.ISODa
         <Avatar profile={friend} />
         <p className="text-sm font-bold text-ink">
           {saidYes && !r.savior_1_id && `${name} still needs a helper ${day}. `}
-          {saidNo && `${name} said no thanks to your offer. They can still change their mind, or you can offer again. `}
+          {saidNo && `${name} said no thanks. You can offer again. `}
           {short
-            ? `${name} doesn't have the skips to rest today${info.isBoss ? ` (a Boss Day costs ${E.BOSS_SKIP_COST})` : ''}. Without a workout or your help it becomes a missed day at ${E.CUTOFF}.`
+            ? `${name} can't rest today: ${info.isBoss ? `a Boss Day 🔒 takes ${E.BOSS_SKIP_COST} skips` : 'no skips left'}. Not done by ${E.CUTOFF} is a missed day.`
             : resting
-              ? `${name} ${isLive(date) ? 'is resting' : 'has a rest day scheduled'} ${day}. With your help they keep ${info.skipCost === 1 ? 'that skip' : `those ${info.skipCost} skips`}.`
-              : `With your help ${name}'s day counts as done, and they keep their skips.`}
+              ? `${name} ${isLive(date) ? 'is resting' : 'plans to rest'} ${day}. Help, and they keep ${info.skipCost === 1 ? 'that skip' : `those ${info.skipCost} skips`}.`
+              : `You do ${name}'s day, they keep their skips.`}
         </p>
       </div>
 
       {helping ? (
-        <Notice tone="mint" title={isWaiting(r) ? `Waiting for ${name}'s answer` : "You're already helping"}>
-          Do your own workout and {name}&apos;s {day}.
+        <Notice tone="mint" title={mine && isWaiting(mine) ? `Waiting for ${name}'s answer` : "You're already helping"}>
+          Do your workout and {name}&apos;s {day}.
         </Notice>
       ) : (
         <DoItButton title={`🦸 Do ${name}'s workout`} onClick={offer}>
-          Your own {fmt(load)} + {name}&apos;s {fmt(load)} = <b>{fmt(load * 2)}</b> {day} ({E.missionEquivalents(mission, 2)[0]}).
+          <b className="font-display text-base font-semibold">{E.missionEquivalents(mission, 2)[0]}</b> {day}: yours and {name}&apos;s
           <br />
-          You get <b>{E.rescueRewardText(date)}</b>{info.isBoss && ', double for a Boss Day 🔒'}.
+          You earn{' '}
+          <b role="img" aria-label={E.rescueRewardText(date)}>
+            +{E.rescueBonusOf(date)} 🪙
+          </b>
+          {info.isBoss && ', double for a Boss Day 🔒'}
         </DoItButton>
       )}
-      {theirType !== mission.family && (
-        <p className="text-sm font-bold text-ink">
-          {name}&apos;s day is {E.targetText(theirType, mission.target)}. For you that is {E.targetText(mission.family, mission.target)}, in any mix.
-        </p>
-      )}
-      <p className="text-xs font-semibold text-ink-soft">
-        {!saidYes && <b className="text-ink">🔔 {name} gets a notification and has to accept first. </b>}
-        Then log your load and tap FINISHED before that day closes at {E.CUTOFF} (Asia/Manila), and your help counts by itself. If it isn&apos;t all finished by then, it doesn&apos;t count. Until then you can both
-        change your mind. They owe a public thank-you Story on both Facebook and Instagram. A helped day never earns the +3 Special Event bonus.{' '}
-        {!helping &&
-          `You can help ${E.MAX_RESCUES_PER_MONTH} times a month: ${given === 0 ? 'this is the first' : 'this is the last one'} for ${E.MONTH_NAMES[E.parseISODate(date).monthIndex]}.`}
-      </p>
+      {groups.length > 1 && <p className="text-sm font-extrabold text-ink">👥 Counts in {groupNames(snapshot, counts)}.</p>}
+      <ul className="space-y-1 text-sm font-bold text-ink-soft">
+        {!saidYes && (
+          <li>
+            🔔 <b className="text-ink">{name} has to say yes first</b>
+          </li>
+        )}
+        <li>
+          ⏰ Tap FINISHED by {E.CUTOFF}, or it doesn&apos;t count
+        </li>
+        {theirType !== mission.family && (
+          <li>
+            🔀 {name}&apos;s {E.targetText(theirType, mission.target)} = {own} for you
+          </li>
+        )}
+        {info.isSpecialEvent && <li>⭐ No +{E.SPECIAL_EVENT_BONUS} 🪙 for a day with help</li>}
+        {!helping && (
+          <li>
+            🤝 Your {given === 0 ? 'first' : 'last'} of {E.MAX_RESCUES_PER_MONTH} in {E.MONTH_NAMES[E.parseISODate(date).monthIndex]}
+          </li>
+        )}
+      </ul>
     </>
   )
 }
@@ -168,8 +183,10 @@ export function RescueSheet({ friend: preset, date: startDate, onClose }: { frie
 
 /** Help a friend, on Today and Friends. Starts on the day on screen, or today when that one is over. */
 export function HelpFriendButton({ date }: { date: E.ISODate }) {
-  const { snapshot, today, canPlan } = useApp()
+  const { snapshot, me, today, canPlan } = useApp()
   const [open, setOpen] = useState(false)
+  // Out of the group on screen: my help wouldn't count there.
+  if (isOutIn(snapshot, snapshot.groupId, me.id)) return null
   if (!canPlan(E.maxDate(date, E.clampToChallenge(today))) || !friendsOf(snapshot).some((p) => !E.isOut(p.status))) return null
   return (
     <>

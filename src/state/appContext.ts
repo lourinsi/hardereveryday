@@ -8,10 +8,16 @@ export type TabId = 'today' | 'calendar' | 'friends' | 'rules'
 export const TABS: readonly TabId[] = ['today', 'calendar', 'friends', 'rules']
 
 export type ToastTone = 'success' | 'error' | 'info' | 'gold'
+/** A button in a toast: Undo, say. */
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
 export interface ToastMsg {
   id: number
   text: string
   tone: ToastTone
+  action?: ToastAction
 }
 
 /** The group sheet: invite + members + settings of the active group, or creating / joining another one. */
@@ -39,7 +45,7 @@ export interface AppState {
   /** What has been tried out during the guided tour. While it isn't null, nothing I do is saved. */
   practice: Practice | null
   setPractice: (practice: Practice | null) => void
-  /** Me, with my status and skips: the same in every group. */
+  /** Me, with my skips: the same in every group. I'm only out here once I'm out of all of them; my row in `snapshot.profiles` says it for the one on screen. */
   me: Profile
   /** The challenge day that closes next: it changes at 4:00 AM in Manila, not at midnight (isLive). In the demo, the day it was moved to (Preview Date). */
   today: ISODate
@@ -79,7 +85,7 @@ export interface AppState {
   live: boolean
   /** True when the user may save workout progress or schedule a skip on `date` (today or later). */
   canPlan: (date: ISODate) => boolean
-  notify: (text: string, tone?: ToastTone) => void
+  notify: (text: string, tone?: ToastTone, action?: ToastAction) => void
   celebrate: () => void
   /** Run a backend action with busy state, toasts and a reload. */
   run: <T>(fn: () => Promise<T>, success?: string | ((result: T) => string | undefined)) => Promise<T | undefined>
@@ -168,10 +174,17 @@ const tourKey = (userId: string) => `he.toured.${userId}`
 /** The demo keeps nothing on the device: there it lasts as long as the tab. */
 const tourStorage = (demo: boolean) => (demo ? sessionStorage : localStorage)
 
-/** The guided tour opens by itself once for each account on each device. */
+/** Whoever isn't signed in (ME in guestBackend.ts). */
+const GUEST = 'guest'
+
+/**
+ * The guided tour opens by itself the first time the app is opened on a device, signed in or not. Whoever has seen it doesn't get it again for
+ * signing up, or for signing out.
+ */
 export function readToured(userId: string, demo: boolean): boolean {
   try {
-    return tourStorage(demo).getItem(tourKey(userId)) !== null
+    if (tourStorage(demo).getItem(tourKey(userId)) !== null) return true
+    return userId === GUEST ? Object.keys(localStorage).some((key) => key.startsWith(tourKey(''))) : localStorage.getItem(tourKey(GUEST)) !== null
   } catch {
     // Without storage it would come back on every visit.
     return true

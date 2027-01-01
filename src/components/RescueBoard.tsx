@@ -7,6 +7,7 @@ import {
   dayTypeIn,
   declinedOffers,
   findLogIn,
+  groupNames,
   helpWillCount,
   isInvolved,
   isWaiting,
@@ -18,83 +19,77 @@ import {
   upcomingHelp,
   workedOut,
 } from '../lib/selectors'
-import type { RescueRequest } from '../lib/types'
+import type { Profile, RescueRequest, Snapshot } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { AnswerOffer } from './AnswerOffer'
 import { Avatar } from './Avatar'
 import { RescueSheet } from './RescueSheet'
 import { Checkbox, ChunkyButton, Pill } from './ui'
 
-/**
- * The helper's load always rides on their Regular workout of the day (never the Special Event), so it is shown as strength
- * or cardio, whichever theirs is. A missed day is done on the day after it, and shown as what it was for the friend.
- */
-function HelperRow({ r }: { r: RescueRequest }) {
-  const { snapshot, isLive } = useApp()
-  const helperId = r.savior_1_id
-  const share = helperId ? r.savior_1_share_units : E.loadFor(r.request_date)
-  const mission = E.missionFor(r.request_date, dayTypeIn(snapshot, r.late ? r.target_user_id : (helperId ?? r.target_user_id), r.request_date))
-  const fmt = (u: number) => E.formatUnits(mission.family, u)
-  const load = E.loadUnits(share)
-  if (!helperId) {
-    return (
-      <li className="flex items-center gap-2 rounded-2xl border-2 border-dashed border-line-strong px-3 py-2 text-sm font-bold text-ink-soft">
-        <span className="grid size-9 place-items-center rounded-full bg-cream-deep">?</span>
-        Needs a helper · {fmt(load)} to carry
-      </li>
-    )
-  }
-  const p = personIn(snapshot, helperId)
-  const log = findLogIn(snapshot, helperId, r.request_date)
-  const onSpecial = log?.mode === 'SPECIAL_EVENT'
-  /** Once it's agreed, and the day is here. */
-  const underway = r.status === 'OPEN' && !r.late && !!r.accepted_at && isLive(r.request_date)
-  const otherLoads = (log?.rescue_carry_units ?? 0) + reservedLoadOf(snapshot, helperId, r.request_date) - share
-  const missing = load - E.carryCapacity(mission, log && !onSpecial ? unitsOfLog(log) : 0, otherLoads)
-  const carried = missing <= 0
-  const ready = carried && workedOut(log)
+/** Who helps whom, as two faces. */
+function Pair({ helper, target }: { helper?: Profile; target: Profile }) {
   return (
-    <li className="flex items-center gap-2.5 rounded-2xl border-2 border-line bg-white px-3 py-2">
-      {p && <Avatar profile={p} size="sm" />}
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-display font-semibold">{nameOf(snapshot, helperId)}</div>
-        <div className="text-xs font-bold text-ink-soft">
-          {r.late ? `Did ${fmt(load)} on top of their own workout` : `Own ${fmt(mission.requiredUnits)} + carry ${fmt(load)}`}
-        </div>
-      </div>
-      {underway && (
-        <span className={cx('rounded-xl px-2 py-1 text-xs font-extrabold', ready ? 'bg-mint-wash text-mint-deep' : 'bg-amber-wash text-amber-ink')}>
-          {onSpecial ? 'On the Special Event' : ready ? 'Load ready ✓' : carried ? 'Not finished yet' : `${fmt(missing)} to go`}
-        </span>
+    <span aria-hidden="true" className="flex shrink-0 items-center">
+      {helper ? (
+        <Avatar profile={helper} className="z-1" />
+      ) : (
+        <span className="z-1 grid size-12 place-items-center rounded-full border-2 border-dashed border-line-strong bg-cream font-display text-xl font-semibold text-ink-soft">?</span>
       )}
-      {r.status === 'COMPLETED' && <Pill tone="amber">+{E.rescueBonusOf(r.request_date)} skip{E.rescueBonusOf(r.request_date) > 1 && 's'}</Pill>}
-    </li>
+      <Avatar profile={target} className="-ml-3.5" />
+    </span>
   )
 }
 
-/** Where a request stands, in a word or two. */
-function stateOf(r: RescueRequest, today: E.ISODate) {
-  if (r.status !== 'OPEN') return r.late ? 'saved' : r.status.toLowerCase()
-  if (isWaiting(r)) return 'waiting for a yes'
-  if (!r.savior_1_id) return 'needs a helper'
-  return r.request_date > today ? 'planned' : 'in progress'
+/** The same in words. */
+function sentenceOf(s: Snapshot, r: RescueRequest): string {
+  const iHelp = r.savior_1_id === s.meId
+  const who = nameOf(s, r.savior_1_id)
+  const whom = nameOf(s, r.target_user_id, 'you')
+  if (!r.savior_1_id) return r.target_user_id === s.meId ? 'You asked for help' : `${whom} needs a helper`
+  if (r.status === 'COMPLETED') return `${who} ${r.late ? 'saved' : 'helped'} ${whom}`
+  return isWaiting(r) ? `${who} offered to help ${whom}` : `${who} ${iHelp ? 'help' : 'helps'} ${whom}`
+}
+
+/**
+ * How far the helper is, once it's agreed and the day is here. Their load always rides on their Regular workout of the day (never the Special Event), so it is
+ * shown as strength or cardio, whichever theirs is.
+ */
+function Progress({ r, helperId }: { r: RescueRequest; helperId: string }) {
+  const { snapshot } = useApp()
+  const share = r.savior_1_share_units
+  const mission = E.missionFor(r.request_date, dayTypeIn(snapshot, helperId, r.request_date))
+  const log = findLogIn(snapshot, helperId, r.request_date)
+  const onSpecial = log?.mode === 'SPECIAL_EVENT'
+  const otherLoads = (log?.rescue_carry_units ?? 0) + reservedLoadOf(snapshot, helperId, r.request_date) - share
+  const missing = E.loadUnits(share) - E.carryCapacity(mission, log && !onSpecial ? unitsOfLog(log) : 0, otherLoads)
+  const ready = missing <= 0 && workedOut(log)
+  return (
+    <Pill tone={ready ? 'mint' : 'amber'}>
+      {onSpecial ? 'On the Special Event' : ready ? 'Load ready ✓' : missing <= 0 ? 'Not finished yet' : `${E.formatUnits(mission.family, missing)} to go`}
+    </Pill>
+  )
 }
 
 function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest) => void }) {
-  const { snapshot, me, today, isLive, backend, demo, run, busy, canLog, canPlan, celebrate } = useApp()
+  const { snapshot, me, today, groups, isLive, backend, demo, run, busy, canLog, canPlan, celebrate } = useApp()
   const target = personIn(snapshot, r.target_user_id)
   if (!target) return null
   const isTarget = r.target_user_id === me.id
   const reward = E.rescueRewardText(r.request_date)
   const isHelper = r.savior_1_id === me.id
   const simulatedTarget = !!demo && !isTarget
-  const whose = isTarget ? 'your' : `${target.display_name}'s`
   const taken = !!r.savior_1_id
   const waiting = isWaiting(r)
-  const tone = r.status === 'COMPLETED' ? 'mint' : r.status === 'OPEN' ? 'amber' : 'slate'
   // Agreed on, and today is the day.
   const underway = r.status === 'OPEN' && taken && !waiting && isLive(r.request_date)
   const done = underway && helpWillCount(snapshot, r)
+  const details = [
+    r.request_date === today ? 'Today' : E.formatWeekdayDate(r.request_date),
+    // What it takes, for whoever wants to.
+    !taken && E.targetText(dayTypeIn(snapshot, r.target_user_id, r.request_date), E.dayNumber(r.request_date)),
+    // Where it counts: a friend's help only does in the groups the two share.
+    groups.length > 1 && groupNames(snapshot, r.group_ids) && `👥 ${groupNames(snapshot, r.group_ids)}`,
+  ]
 
   const complete = () =>
     run(
@@ -108,29 +103,21 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
   return (
     <article className={cx('card space-y-3 p-4', r.status === 'OPEN' && 'border-amber-pop/60')}>
       <header className="flex items-center gap-3">
-        <Avatar profile={target} />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-display text-lg font-semibold">
-            {r.late ? `🛟 Saving ${whose} missed day` : isTarget ? 'Help for you' : `Help for ${target.display_name}`}
-          </div>
-          <div className="text-xs font-extrabold text-ink-soft">
-            {r.request_date === today && 'Today · '}
-            {E.formatWeekdayDate(r.request_date)}
-          </div>
-          <div className="flex flex-wrap gap-1.5 pt-1">
-            <Pill tone={tone}>{stateOf(r, today)}</Pill>
+        <Pair helper={personIn(snapshot, r.savior_1_id)} target={target} />
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <h4 className="font-display text-lg leading-tight font-semibold wrap-anywhere">{sentenceOf(snapshot, r)}</h4>
+          <p className="text-xs font-extrabold text-ink-soft">{details.filter(Boolean).join(' · ')}</p>
+          <div className="flex flex-wrap gap-1.5 pt-0.5 empty:hidden">
+            {waiting && !isTarget && <Pill tone="amber">Waiting for a yes</Pill>}
+            {underway && r.savior_1_id && !r.late && <Progress r={r} helperId={r.savior_1_id} />}
+            {r.status === 'COMPLETED' && <Pill tone="amber">+{E.rescueBonusOf(r.request_date)} 🪙</Pill>}
           </div>
         </div>
       </header>
 
-      <ul>
-        <HelperRow r={r} />
-      </ul>
       {underway && (
         <p className="text-sm font-bold text-ink-soft">
-          {done
-            ? `✅ It's done. It counts by itself at ${E.CUTOFF}, or right away with “Mark as helped”.`
-            : `⏳ It counts by itself at ${E.CUTOFF}, once it is logged and finished. If it isn't by then, it doesn't count.`}
+          {done ? `✅ It counts at ${E.CUTOFF}${isHelper || isTarget ? ', or tap “Mark as helped” now' : ''}.` : `⏰ It only counts if it's finished by ${E.CUTOFF}.`}
         </p>
       )}
 
@@ -171,7 +158,7 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
               onClick={() =>
                 void run(
                   () => backend.cancelRescue(r.id),
-                  isTarget ? 'Help cancelled' : waiting ? 'Offer taken back. You can offer again any time' : `You stepped out. You can still come back to help ${target.display_name}`,
+                  isTarget ? 'Help cancelled' : waiting ? 'Offer taken back' : `You stepped out. ${target.display_name} needs a helper again`,
                 )
               }
             >
@@ -184,11 +171,11 @@ function RescueItem({ r, onJoin }: { r: RescueRequest; onJoin: (r: RescueRequest
       {r.status === 'COMPLETED' && (
         <div className="space-y-2 rounded-2xl border-2 border-violet-200 bg-violet-50 p-3">
           <div className="font-display font-semibold text-violet-800">
-            Thank-you tax {isTarget ? '(required)' : `· ${target.display_name}`}
+            💌 Thank-you tax {isTarget ? '(required)' : `· ${target.display_name}`}
           </div>
           {(['fb', 'ig'] as const).map((k) => {
             const on = k === 'fb' ? r.fb_story_posted : r.ig_story_posted
-            const label = k === 'fb' ? 'Posted a public thank-you Story on Facebook' : 'Posted a public thank-you Story on Instagram'
+            const label = k === 'fb' ? 'Public Story on Facebook' : 'Public Story on Instagram'
             return (
               <div key={k} className="flex items-center gap-2.5 text-sm font-bold">
                 <Checkbox
@@ -218,7 +205,7 @@ function DeclinedOffer({ r }: { r: RescueRequest }) {
   return (
     <article className="card flex flex-wrap items-center justify-between gap-3 p-4">
       <p className="text-sm font-bold">
-        🙅 You said no thanks to {namesOf(snapshot, [r.savior_1_id])}&apos;s help {dayPhrase(r.request_date, today)}.
+        🙅 You said no to {namesOf(snapshot, [r.savior_1_id])}&apos;s help {dayPhrase(r.request_date, today)}.
       </p>
       <AnswerOffer r={r} />
     </article>

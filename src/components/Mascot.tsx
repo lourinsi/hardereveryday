@@ -29,7 +29,7 @@ export function Mascot({ className, mood = 'happy' }: { className?: string; mood
       {mood === 'sleepy' ? (
         <>
           <path d="M56 84h14M92 84h14" stroke="#2B2340" strokeWidth="4.5" strokeLinecap="round" />
-          <text x="118" y="40" fontSize="16" fontWeight="800" fill="#6E6483" fontFamily="Fredoka, sans-serif">z</text>
+          <text x="118" y="40" fontSize="16" fontWeight="800" fill="#6E6483" fontFamily="Fredoka Variable, sans-serif">z</text>
         </>
       ) : (
         <>

@@ -131,7 +131,7 @@ function PreviewDateSwitcher({ demo, onDone }: { demo: DemoBackend; onDone: () =
       <div className="space-y-2 rounded-2xl border-2 border-dashed border-violet-300 bg-violet-50 p-3">
         <div className="font-display font-semibold text-violet-800">Demo test controls</div>
         <p className="text-xs font-semibold text-violet-700">
-          It is <b>{time}</b> in the demo, and the challenge day is <b>{E.formatShortDate(today)}</b>. Days end at {E.CUTOFF}. See for yourself:
+          It is <b>{time}</b> in the demo, on challenge day <b>{E.formatShortDate(today)}</b>. Jump to:
         </p>
         <div className="flex flex-wrap gap-2">
           <ChunkyButton size="sm" tone="white" onClick={() => travel(() => demo.goToEvening())}>
@@ -145,12 +145,10 @@ function PreviewDateSwitcher({ demo, onDone }: { demo: DemoBackend; onDone: () =
           </ChunkyButton>
         </div>
         <p className="text-xs font-semibold text-violet-700">
-          At {E.CUTOFF} your day closes the way you left it: finished if you tapped FINISHED, else a free skip covers it until you say whether you forgot to log or
-          rested, else it&apos;s missed. The dates above are different: they play the days you jump over for you (⏩ autopilot).
+          At {E.CUTOFF} the day closes the way you left it. The dates above play the days in between for you (⏩ autopilot).
         </p>
         <p className="text-xs font-semibold text-violet-700">
-          <b>Miss a day:</b> leave it open and go to 4:05 AM. <b>Miss one without free skips:</b> drain them first. Rest days you scheduled keep theirs, so you can
-          cancel one to pay for it. <b>Bring someone back:</b> Kiko is out in Barkada, which you own.
+          <b>Miss a day:</b> leave it open and go to 4:05 AM. <b>Without free skips:</b> drain them first. <b>Bring someone back:</b> Kiko is out in Barkada.
         </p>
         <div className="flex flex-wrap gap-2">
           <ChunkyButton
@@ -175,8 +173,7 @@ function PreviewDateSwitcher({ demo, onDone }: { demo: DemoBackend; onDone: () =
           </ChunkyButton>
         </div>
         <p className="text-xs font-semibold text-violet-700">
-          <b>Help a friend{activeGroup ? ` in ${activeGroup.name}` : ''}:</b> pick who asks for it today. <b>Get helped:</b> Mark&apos;s offer is in your 🔔, or tap
-          “Ask for help” on the Today tab.
+          <b>Get helped:</b> Mark&apos;s offer is in your 🔔, or tap “Get help” on Today. <b>Help a friend{activeGroup ? ` in ${activeGroup.name}` : ''}:</b> pick who asks for it.
         </p>
         <DemoSosButtons onDone={onDone} />
       </div>

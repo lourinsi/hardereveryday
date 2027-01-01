@@ -5,6 +5,7 @@
  */
 import * as E from './harderEveryday'
 import {
+  askableIn,
   asksForHelp,
   badgeFor,
   canBeSaved,
@@ -15,7 +16,11 @@ import {
   findLogIn,
   fundsFor,
   dayTypeIn,
+  groupDays,
+  groupNames,
   groupsWith,
+  helpGroups,
+  inGroups,
   isBeforeStart,
   helpWillCount,
   isInvolved,
@@ -25,10 +30,13 @@ import {
   missionIn,
   monthSkips,
   myGroups,
+  outOf,
   owedDays,
+  owedWhere,
   perfectMonth,
   personIn,
-  rescueForTarget,
+  playingIn,
+  rescuesFor,
   reservedLoadOf,
   savableDay,
   scheduledSkips,
@@ -36,6 +44,7 @@ import {
   skipSpendText,
   skipsUsedText,
   stillIn,
+  uncoveredIn,
   unitsOfLog,
   whyNoMoreHelping,
 } from './selectors'
@@ -53,8 +62,8 @@ export interface BellItem {
   at?: string
   unread: boolean
   /**
-   * The groups it counts for: all of mine for my own game, which is the same in each, or those a friend is in with me. Big days have none: they are the
-   * same for everyone.
+   * The groups it counts for: those I'm still in for my own workouts, or those a friend is in with me. Big days have none: they are the same for
+   * everyone.
    */
   groupIds: string[]
   /** Where tapping it goes. */
@@ -80,13 +89,6 @@ export const capital = (text: string) => text.charAt(0).toUpperCase() + text.sli
 /** "a", "a or b", "a, b or c". */
 export const orList = (parts: readonly string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} or ${parts[parts.length - 1]}` : parts.join())
 
-/** "Apr 11", "Apr 11 and Apr 12", "Apr 11, Apr 12 and 3 more". Twin of he_day_list. */
-export function dayList(dates: readonly E.ISODate[]): string {
-  const days = dates.map(E.formatShortDate)
-  if (days.length > 3) return `${days.slice(0, 2).join(', ')} and ${days.length - 2} more`
-  return days.length > 1 ? `${days.slice(0, -1).join(', ')} and ${days[days.length - 1]}` : days.join()
-}
-
 /** "today", "tomorrow", "yesterday", else "on Fri, Feb 12". */
 export function dayPhrase(date: E.ISODate, today: E.ISODate): string {
   const near = new Map([
@@ -107,12 +109,16 @@ const monthName = (date: E.ISODate) => E.MONTH_NAMES[E.parseISODate(date).monthI
 
 export const namesOf = (s: Snapshot, ids: readonly (string | null)[]) => ids.map((id) => personIn(s, id)?.display_name ?? 'A friend').join(' and ')
 
-/** "Barkada", "Barkada and Gym Bros", "Barkada, Gym Bros and Family". Twin of he_group_names. */
-export const nameList = (names: readonly string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join())
+export const { dayList, nameList } = E
 
 /** The words for something that happened, or null for what the bell leaves out. `all` is everything in my bell. */
 function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly AppNotification[]): Pick<BellItem, 'icon' | 'text' | 'at' | 'offer'> & { tab?: BellItem['tab']; key?: string } | null {
   const who = namesOf(s, [n.actor_id])
+  const mineAll = groupsWith(s.world, s.meId)
+  /** The groups it is about, by name, when I'm in more than one. */
+  const named = mineAll.length > 1 ? groupNames(s, n.detail?.groups ?? []) : ''
+  /** " in Barkada", when it doesn't count in all of mine. */
+  const there = named && !mineAll.every((g) => n.detail!.groups!.includes(g.id)) ? ` in ${named}` : ''
   const mine = n.actor_id === s.meId
   const date = n.log_date ?? today
   const day = dayPhrase(date, today)
@@ -148,13 +154,13 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
       return { key: `save:${n.actor_id}:${date}:asked`, icon: '🛟', text: `${who} asked you to save their missed ${short}` }
     }
     case 'HELP_JOINED':
-      return r?.status === 'CANCELLED' ? null : { icon: '🤝', text: `${who} is helping you ${day}`, tab: 'today' }
+      return r?.status === 'CANCELLED' ? null : { icon: '🤝', text: `${who} is helping you ${day}${there}`, tab: 'today' }
     case 'HELP_LEFT':
       return { icon: '💨', text: `${who} can't help you ${day} any more`, tab: 'today' }
     case 'HELP_CANCELLED':
       return { icon: '👌', text: `${who} doesn't need help ${day} any more` }
     case 'HELP_DONE':
-      return { icon: '🎉', text: `${who} did your workout ${day}`, tab: 'today' }
+      return { icon: '🎉', text: `${who} did your workout ${day}${there && `. It counts${there}`}`, tab: 'today' }
     case 'HELP_EXPIRED':
       if (r && !r.accepted_at) return { icon: '⌛', text: `${who} didn't answer your offer to help ${day} in time` }
       return { icon: '⌛', text: `Your help for ${who} ${day} wasn't finished by ${E.CUTOFF}, so it didn't count` }
@@ -201,12 +207,15 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
       const active = ahead.length > 0 ? `. ${dayList(ahead)} ${ahead.length > 1 ? 'are active workout days' : 'is an active workout day'} again` : ''
       return { icon: '🪝', text: `Your skip${sources.length > 1 ? 's' : ''} on ${dayList(sources)} went to your missed ${short}${active}`, tab: 'today' }
     }
-    case 'RESCUED':
-      return { icon: '🦸', text: `${who} saved your missed ${short}!`, tab: 'today' }
+    case 'RESCUED': {
+      const open = owedWhere(s, s.meId, date)
+      return { icon: '🦸', text: `${who} saved your missed ${short}${there}!${open.length > 0 && there ? ` You still need saving${inGroups(s, open)}` : ''}`, tab: 'today' }
+    }
     case 'ELIMINATED':
+      if (named) return { icon: '🍕', text: mine ? `You're out of ${named}, and you owe them libre food` : `${who} is out of ${named} and owes everyone there libre food` }
       return { icon: '🍕', text: mine ? "You're out, and you owe your friends libre food" : `${who} is out and owes everyone libre food` }
     case 'REINSTATED':
-      return { icon: '💪', text: mine ? "You're back in the game, as Revived!" : `${who} is back in the game, as Revived` }
+      return { icon: '💪', text: mine ? `You're back in ${named || 'the game'}, as Revived!` : `${who} is back in ${named || 'the game'}, as Revived` }
     case 'MEMBER_JOINED':
       return { icon: '👋', text: `${who} joined the group` }
     case 'MEMBER_LEFT':
@@ -218,8 +227,8 @@ function newsOf(s: Snapshot, n: AppNotification, today: E.ISODate, all: readonly
   }
 }
 
-/** `about`: the friends it is about, where that isn't just `actorId`. */
-type Reminder = Omit<BellItem, 'groupIds' | 'unread'> & { about?: string[] }
+/** `about`: the friends it is about, where that isn't just `actorId`. `groups`: where it counts, if that isn't everywhere I see them. */
+type Reminder = Omit<BellItem, 'groupIds' | 'unread'> & { about?: string[]; groups?: readonly string[] }
 
 /**
  * What needs me: days I missed, offers to answer, friends who ask for help, promises to keep and
@@ -239,8 +248,15 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
   /** Whoever joins after 9:00 PM starts when the next day opens: the one about to close asks nothing of them. */
   const started = !!self && !isBeforeStart(self, today)
   const ending = started && E.isInChallenge(today) ? endingOf(s, self, today) : null
+  const playing = playingIn(s, me)
+  /** " in Barkada", when that isn't everywhere I play. */
+  const onlyIn = (groups: readonly string[]) => (groups.length < playing.length ? inGroups(s, groups) : '')
+  /** Where nobody has agreed to do today for me. */
+  const uncovered = uncoveredIn(s, me, today)
   /** What it comes to if today stays as it is, for the end of a sentence. */
-  const orElse = ending === 'SKIP' ? `, or it uses up ${plural(E.skipCostOf(today), 'skip')}` : ending === 'MISSED' ? ", or it's a missed day" : ''
+  const orElseIn = (groups: readonly string[]) =>
+    ending === 'SKIP' ? `, or it uses up ${plural(E.skipCostOf(today), 'skip')}` : ending === 'MISSED' ? `, or it's a missed day${onlyIn(groups)}` : ''
+  const orElse = orElseIn(uncovered)
   // My workout today, with the load I promised friends on top.
   const promised = reservedLoadOf(s, me, today)
   const mission = missionIn(s, me, today)
@@ -257,21 +273,21 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
     if (r.status === 'OPEN' && date >= today) {
       if (isWaiting(r)) {
         if (friend !== me) continue
-        const text = `${helper} wants to lend you a hand ${day}. Will you accept?`
-        add('TODO', { key: `offer:${id}`, icon: '🤝', actorId: r.savior_1_id, at: r.created_at, text, date, offer: r })
+        const text = `${helper} wants to lend you a hand ${day}${onlyIn(r.group_ids)}. Will you accept?`
+        add('TODO', { key: `offer:${id}`, icon: '🤝', actorId: r.savior_1_id, at: r.created_at, text, date, offer: r, groups: r.group_ids })
       } else if (friend === me && !r.savior_1_id) {
         if (date > today) continue
-        add('TODO', { key: `alone:${id}`, icon: '🙋', text: `Your workout today still needs a helper. If nobody steps in, it's yours to do before ${E.CUTOFF}${orElse}`, date })
+        add('TODO', { key: `alone:${id}`, icon: '🙋', text: `Your workout today still needs a helper${onlyIn(r.group_ids)}. If nobody steps in, it's yours to do before ${E.CUTOFF}${orElse}`, date, groups: r.group_ids })
       } else if (friend === me && date <= tomorrow) {
         const done = date === today && helpWillCount(s, r)
         if (finishing && date === today && !done) {
-          const text = `${helper} hasn't done your workout yet. Do it yourself before ${E.CUTOFF}${orElse}`
-          add('TODO', { key: `undone:${id}`, icon: '⏰', actorId: r.savior_1_id, text, date })
+          const text = `${helper} hasn't done your workout yet. Do it yourself before ${E.CUTOFF}${orElseIn(r.group_ids)}`
+          add('TODO', { key: `undone:${id}`, icon: '⏰', actorId: r.savior_1_id, text, date, groups: r.group_ids })
         } else {
           const text = done
             ? `${helper} did your workout today. It counts once one of you taps “Mark as helped”, or by itself at ${E.CUTOFF}`
-            : `${helper} will do your workout ${day}`
-          add('SOON', { key: `helped:${id}:${done ? 'done' : day}`, icon: '🤝', actorId: r.savior_1_id, text, date })
+            : `${helper} will do your workout ${day}${onlyIn(r.group_ids)}`
+          add('SOON', { key: `helped:${id}:${done ? 'done' : day}`, icon: '🤝', actorId: r.savior_1_id, text, date, groups: r.group_ids })
         }
       } else if (r.savior_1_id === me && date <= tomorrow) {
         const name = namesOf(s, [friend])
@@ -283,7 +299,7 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
           add('TODO', { key: `promise:${id}:today`, icon: '🦸', actorId: friend, text: `You're helping ${name} today: ${soFar}. Finish before ${E.CUTOFF}, or your help doesn't count`, date })
         }
       } else if (asksForHelp(s, r, today)) {
-        add('SOON', { key: `asked:${id}`, icon: '🙋', actorId: friend, at: r.created_at, text: `${namesOf(s, [friend])} asked for help ${day}`, date, tab: 'friends' })
+        add('SOON', { key: `asked:${id}`, icon: '🙋', actorId: friend, at: r.created_at, text: `${namesOf(s, [friend])} asked for help ${day}`, date, tab: 'friends', groups: r.group_ids })
       }
     } else if (r.status === 'COMPLETED' && friend === me) {
       const owed = [!r.fb_story_posted && 'Facebook', !r.ig_story_posted && 'Instagram'].filter(Boolean).join(' and ')
@@ -307,16 +323,23 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
     const yesterday = E.addDays(today, -1)
     const ways = waysOut(s, today, hasChat)
     const grace = self.status === 'GRACE'
-    const friend = ways.friend && `${findLogIn(s, me, yesterday)?.save_asked_at ? 'wait for' : 'ask'} a friend to save ${owed.length > 1 ? E.formatShortDate(yesterday) : 'it'}`
+    /** The groups that still wait for them: another one can have them saved already. */
+    const waiting = playing.filter((g) => owed.some((d) => owedWhere(s, me, d).includes(g)))
+    const asking = askableIn(s, yesterday, true)
+    const from = playing.length < 2 ? '' : asking.length > 1 ? ' from each group' : ` from ${groupNames(s, asking)}`
+    const friend = ways.friend && `${findLogIn(s, me, yesterday)?.save_asked_at ? 'wait for' : 'ask'} a friend${from} to save ${owed.length > 1 ? E.formatShortDate(yesterday) : 'it'}`
     const options = [grace && `log ${it} late if you did ${it}`, ways.skips && 'use a skip', friend].filter((x) => typeof x === 'string')
     const what = orList(options)
-    const missed = `You missed ${days}${grace ? '' : ', and that month has no grace period left'}`
+    const still = onlyIn(waiting)
+    const missed = `You missed ${days}${still && `, and still need saving${still}`}${grace ? '' : `${still ? '. That' : ', and that'} month has no grace period left`}`
+    const { out } = cutoffPlan(s, self, today)
+    const gone = `you're out${playing.length > 1 && out.length > 0 ? ` of ${groupNames(s, out)}` : ''}`
     const text = what
-      ? `${missed}. ${capital(what)}, before ${E.formatCutoff(self.grace_deadline_date)}${cutoffPlan(s, self, today) ? '' : ", or you're out"}`
-      : `${missed}, nor skips or rescues to save it: you're out on ${E.formatCutoff(self.grace_deadline_date)}`
+      ? `${missed}. ${capital(what)}, before ${E.formatCutoff(self.grace_deadline_date)}${out.length > 0 ? `, or ${gone}` : ''}`
+      : `${missed}, nor skips or rescues to save it: ${gone} on ${E.formatCutoff(self.grace_deadline_date)}`
     // Another key on the last day, so that it goes out by email once more.
     const lastDay = self.grace_deadline_date <= tomorrow ? 'last:' : ''
-    add('TODO', { key: `owed:${lastDay}${owed.join()}`, icon: grace ? '⏳' : '🚨', text, date: page })
+    add('TODO', { key: `owed:${lastDay}${owed.join()}`, icon: grace ? '⏳' : '🚨', text, date: page, groups: waiting })
   }
 
   // A friend's that I can still save.
@@ -327,15 +350,14 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
     const asked = findLogIn(s, p.id, missed)?.save_asked_at
     const what = `missed ${E.formatShortDate(missed)} (${E.targetText(family, target)})`
     const text = asked ? `${p.display_name} asks you to save their ${what} today, before ${E.CUTOFF}` : `${p.display_name} ${what}. You can save it today, before ${E.CUTOFF}`
-    add('SOON', { key: `save:${p.id}:${missed}:${asked ? 'asked' : 'all'}`, icon: '🛟', actorId: p.id, text, date: page, tab: 'friends' })
+    add('SOON', { key: `save:${p.id}:${missed}:${asked ? 'asked' : 'all'}`, icon: '🛟', actorId: p.id, text, date: page, tab: 'friends', groups: helpGroups(s, p.id, me, missed, true) })
   }
 
   const rests = scheduledSkips(s, me, today)
   for (const x of rests) {
     if (E.diffDays(today, x.date) > SHORT_SKIP_DAYS) continue
-    // A friend does that day's workout for me: that comes before the rest.
-    const help = rescueForTarget(s, me, x.date)
-    if (help?.accepted_at && help.savior_1_id) continue
+    // Friends do that day's workout for me, in every group: that comes before the rest.
+    if (uncoveredIn(s, me, x.date).length === 0) continue
     if (x.affordable) {
       if (x.date === tomorrow) add('SOON', { key: `rest:${x.date}`, icon: '😴', text: `Rest day tomorrow, as you planned. It uses ${skipSpendText(x)}`, date: x.date })
     } else {
@@ -359,14 +381,16 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
   const short = rests.some((x) => x.date === today && !x.affordable)
   const pulled = log?.skip_planned && !short && (ending === 'MISSED' || ending === 'OUT') // it pays for a missed day tonight
   const open = started && !settled && log?.status !== 'MISSED' && !short
+  const standing = groupDays(s, me, today)
+  const nobodyIn = standing.filter((x) => x.state === 'OPEN').map((x) => x.group.id)
   // In the evening the reminder to finish says so.
-  if (hasChat && !evening && ending === 'MISSED' && open && !rescueForTarget(s, me, today)) {
+  if (hasChat && !evening && ending === 'MISSED' && open && nobodyIn.length > 0) {
     const why = pulled
       ? 'Your rest day today goes to a day you missed, so today would be missed too'
       : rests.some((x) => x.affordable)
         ? 'Your skips are set aside for rest days, so none covers today'
         : 'You have no skips left to cover today'
-    add('TODO', { key: `sos:${today}`, icon: '🆘', text: `${why}. Work out or ask for help before ${E.CUTOFF}`, date: today })
+    add('TODO', { key: `sos:${today}`, icon: '🆘', text: `${why}. Work out or ask for help${onlyIn(nobodyIn)} before ${E.CUTOFF}`, date: today, groups: nobodyIn })
   }
   if (evening && E.isInChallenge(today) && log?.status !== 'MISSED') {
     if (settled || ending === 'REST') {
@@ -374,7 +398,8 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
       // if (hasChat && !log?.video_posted) {
       //   add('TODO', { key: `video:${today}`, icon: '📹', text: `${settled ? 'Your day is done' : "You're resting today"}. You can still send your GC picture/video before ${E.CUTOFF}`, date: today })
       // }
-    } else if (open && !rescueForTarget(s, me, today)?.accepted_at) {
+    } else if (open && (!hasChat || standing.some((x) => x.state === 'OPEN' || x.state === 'OFFER'))) {
+      const covered = standing.filter((x) => x.state === 'HELPER' || x.state === 'SAVED').map((x) => x.group.id)
       const friends = promised > 0 ? namesOf(s, s.rescues.filter((r) => r.status === 'OPEN' && r.accepted_at && r.request_date === today && r.savior_1_id === me).map((r) => r.target_user_id)) : ''
       const soFar =
         units > 0
@@ -386,14 +411,15 @@ function remindersIn(s: Snapshot, today: E.ISODate, hasChat: boolean, evening: b
       const text =
         units >= need && !log?.skip_planned
           ? `You've ticked all of today's workout. Done it? Tap FINISHED before ${E.CUTOFF}${orElse}`
-          : `${soFar}. Finish${hasChat && ending === 'MISSED' && !friends ? ' or ask for help' : ''} before ${E.CUTOFF}${orElse}${friends && (orElse ? ', and your help doesn\'t count' : ', or your help doesn\'t count')}`
+          : `${covered.length > 0 ? `A friend's help counts only${inGroups(s, covered)}. ` : ''}${soFar}. Finish${hasChat && ending === 'MISSED' && !friends ? ' or ask for help' : ''} before ${E.CUTOFF}${orElse}${friends && (orElse ? ', and your help doesn\'t count' : ', or your help doesn\'t count')}`
       add('TODO', { key: `finish:${today}`, icon: '⏰', text, date: today })
     }
     // Friends who would miss the day, with nobody on it yet.
     const atRisk = s.profiles.filter((p) => {
-      const r = rescueForTarget(s, p.id, today)
-      const covered = r && (r.savior_1_id || isInvolved(r, me))
-      return p.id !== me && badgeFor(s, p, today, today) === 'SOS' && !covered
+      if (p.id === me || badgeFor(s, p, today, today) !== 'SOS') return false
+      // Where somebody could still step in.
+      const open = groupDays(s, p.id, today).filter((x) => x.state === 'OPEN' || x.state === 'ASKED')
+      return open.length > 0 && !rescuesFor(s, p.id, today).some((r) => isInvolved(r, me))
     })
     if (atRisk.length > 0) {
       const ids = atRisk.map((p) => p.id)
@@ -482,8 +508,8 @@ function bigDays(s: Snapshot, today: E.ISODate, hasFriends: boolean): Reminder[]
 const GROUP_NEWS = new Set<AppNotification['kind']>(['MEMBER_JOINED', 'MEMBER_LEFT', 'NEW_OWNER'])
 
 /**
- * Everything in my bell: what needs me first, then what's coming up, then the news. I have one game in all my groups, so everything is in here once, with the
- * groups it counts for. `seen` holds the keys of reminders I have already looked at. From 9:00 PM on (`evening`)
+ * Everything in my bell: what needs me first, then what's coming up, then the news. My workouts are the same in all my groups, so everything is in here once,
+ * with the groups it counts for. `seen` holds the keys of reminders I have already looked at. From 9:00 PM on (`evening`)
  * it also reminds me of what isn't done yet today.
  */
 export function bellItems(w: World, today: E.ISODate, seen: ReadonlySet<string>, evening: boolean): BellItem[] {
@@ -495,9 +521,11 @@ export function bellItems(w: World, today: E.ISODate, seen: ReadonlySet<string>,
     const friends = ids.filter((id) => id && id !== w.meId)
     return friends.length === 0 ? mine : mine.filter((g) => friends.some((id) => groupsWith(w, id!).some((x) => x.id === g)))
   }
-  const remind = ({ about, ...x }: Reminder, groupIds = groupsOf(about ?? [x.actorId])): BellItem => ({ ...x, groupIds, unread: x.section === 'TODO' || !seen.has(x.key) })
+  // What is only about me counts where I am still in.
+  const gone = new Set(outOf(s).map((g) => g.id))
+  const remind = ({ about, groups: where, ...x }: Reminder, groupIds = where ? mine.filter((g) => where.includes(g)) : groupsOf(about ?? [x.actorId]).filter((g) => x.actorId || !gone.has(g))): BellItem => ({ ...x, groupIds, unread: x.section === 'TODO' || !seen.has(x.key) })
   const items: BellItem[] = []
-  // Out of the game: nothing left to do.
+  // Out of every group: nothing left to do.
   if (stillIn(s, w.meId)) {
     items.push(...remindersIn(s, today, groups.length > 0, evening).map((x) => remind(x)))
     for (const r of declinedOffers(s, w.meId, today)) {
@@ -529,7 +557,7 @@ export function bellItems(w: World, today: E.ISODate, seen: ReadonlySet<string>,
       actorId: n.actor_id,
       // My own yes to an offer isn't news to me.
       unread: !n.read_at && n.kind !== 'HELP_OFFER',
-      groupIds: n.kind === 'REMOVED' ? [] : GROUP_NEWS.has(n.kind) ? mine.filter((g) => g === n.group_id) : groupsOf([n.actor_id]),
+      groupIds: n.kind === 'REMOVED' ? [] : GROUP_NEWS.has(n.kind) ? mine.filter((g) => g === n.group_id) : n.detail?.groups ? mine.filter((g) => n.detail!.groups!.includes(g)) : groupsOf([n.actor_id]),
       date: n.log_date ?? undefined,
     })
   }

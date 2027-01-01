@@ -1,6 +1,7 @@
-import { LogIn, LogOut } from 'lucide-react'
+import { LogOut } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
+import { isSupabaseConfigured } from '../lib/supabase'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { SavesUsed, StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
@@ -14,15 +15,15 @@ const withCurrent = (options: string[], current: string) => (options.includes(cu
 
 /** Where I stand in the group on screen. */
 function MyGame() {
-  const { me, today, activeGroup } = useApp()
+  const { me, snapshot, today, activeGroup } = useApp()
   if (!activeGroup) return null
   return (
-    <section aria-label={`You in ${activeGroup.name}`} className="mb-4 space-y-2 rounded-2xl bg-cream p-3">
-      <div className="text-xs font-extrabold text-ink-soft">
-        You in {activeGroup.emoji} {activeGroup.name}
+    <section aria-label={`You in ${activeGroup.name}`} className="mb-4 space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-sm font-extrabold">
+        {activeGroup.emoji} {activeGroup.name}
+        <StatusPills person={snapshot.profiles.find((p) => p.id === me.id) ?? me} />
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <StatusPills person={me} />
+      <div className="grid grid-cols-2 gap-2">
         {/* PICTURE/VIDEO OFF: <VideoStreak person={me} /> */}
         <SavesUsed person={me} date={today} />
       </div>
@@ -31,7 +32,7 @@ function MyGame() {
 }
 
 function ProfileEditor({ onDone }: { onDone: () => void }) {
-  const { me, backend, run, busy, notify, guest } = useApp()
+  const { me, backend, run, busy, notify } = useApp()
   const [name, setName] = useState(me.display_name)
   const [emoji, setEmoji] = useState(me.avatar_emoji)
   const [color, setColor] = useState(me.avatar_color)
@@ -55,7 +56,7 @@ function ProfileEditor({ onDone }: { onDone: () => void }) {
       <div className="flex items-center gap-3">
         <Avatar profile={{ ...me, avatar_emoji: emoji, avatar_color: color }} size="lg" />
         <label className="min-w-0 flex-1">
-          <span className="mb-1 block text-xs font-extrabold text-ink-soft">{guest ? 'Guest name' : 'Name your friends see'}</span>
+          <span className="mb-1 block text-xs font-extrabold text-ink-soft">Name</span>
           <input
             value={name}
             maxLength={40}
@@ -101,30 +102,16 @@ function ProfileEditor({ onDone }: { onDone: () => void }) {
         {busy ? 'Saving…' : 'Save profile'}
       </ChunkyButton>
       <div className="border-t-2 border-dashed border-line pt-3 text-center">
-        {guest ? (
-          <ChunkyButton
-            tone="white"
-            size="sm"
-            aria-haspopup="dialog"
-            onClick={() => {
-              onDone()
-              guest.openAuth('signin')
-            }}
-          >
-            <LogIn className="size-4" /> Sign in
-          </ChunkyButton>
-        ) : (
-          <ChunkyButton tone="white" size="sm" onClick={() => void signOut()}>
-            <LogOut className="size-4" /> {backend.mode === 'demo' ? 'Sign out of the demo' : 'Sign out'}
-          </ChunkyButton>
-        )}
+        <ChunkyButton tone="white" size="sm" onClick={() => void signOut()}>
+          <LogOut className="size-4" /> {backend.mode === 'demo' ? 'Sign out of the demo' : 'Sign out'}
+        </ChunkyButton>
       </div>
     </form>
   )
 }
 
-/** Header button: my avatar on every tab. Opens my name, avatar and color, plus Sign out. */
-export function ProfileButton() {
+/** My avatar on every tab. Opens my name, avatar and color, plus Sign out. */
+function ProfileButton() {
   const { me } = useApp()
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
@@ -138,5 +125,22 @@ export function ProfileButton() {
         <ProfileEditor onDone={close} />
       </Sheet>
     </>
+  )
+}
+
+/** Header button: the way in, and my avatar once I'm signed in. */
+export function AccountButton() {
+  const { guest } = useApp()
+  if (!guest) return <ProfileButton />
+  return (
+    <button
+      type="button"
+      data-tour="account"
+      aria-haspopup="dialog"
+      onClick={() => guest.openAuth('signin')}
+      className="btn-press min-h-9 shrink-0 rounded-full border-2 border-white bg-gradient-to-b from-coral to-tangerine px-3.5 font-display text-sm font-semibold whitespace-nowrap text-white shadow-[0_3px_0_0_#e05a4a]"
+    >
+      {isSupabaseConfigured ? 'Sign in / up' : 'Sign in'}
+    </button>
   )
 }

@@ -38,6 +38,8 @@ const PAGE = 1000
 /** Rows get their transaction's start time, so a slow one can land just behind what was already fetched. */
 const OVERLAP_MS = 60_000
 const LEDGER_ROWS = 200
+/** How many live connections were opened so far. */
+let channels = 0
 /** An id that no group has. */
 const NOWHERE = '00000000-0000-0000-0000-000000000000'
 
@@ -46,11 +48,13 @@ const SLOW_JOIN_MS = 3000
 
 /** The database is older than this build: a table, column or function is missing. */
 const OUTDATED = new Set(['PGRST202', 'PGRST204', 'PGRST205', '42P01', '42703', '42883'])
-/** How browsers say that a request never got through. */
-const UNREACHABLE = /failed to fetch|networkerror|load failed|network connection|timed out|aborted/i
-function fail(what: string, error: { code?: string; message: string }) {
-  if (OUTDATED.has(error.code ?? '')) return new BackendError('the database needs an update — re-run supabase/schema.sql')
-  if (!error.code && UNREACHABLE.test(error.message)) return new OfflineError('no connection, check your internet')
+/** The server was reached, but couldn't take it right now: too busy, restarting, or it wants a newer login first. None of it was done. */
+const NOT_NOW = (status: number) => status === 401 || status === 408 || status === 429 || status > 501
+/** `status` is 0 when a request never got through. */
+function fail(what: string, error: { code?: string; message: string }, status: number) {
+  if (OUTDATED.has(error.code ?? '')) return new BackendError("the app and the database don't match. Reload the page (if that doesn't help: re-run supabase/schema.sql)")
+  if (status === 0) return new OfflineError('no connection, check your internet')
+  if (NOT_NOW(status)) return new OfflineError("the server isn't answering right now")
   return new BackendError(what + error.message)
 }
 
@@ -132,8 +136,8 @@ export class SupabaseBackend implements Backend {
   }
 
   private async rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
-    const { data, error } = await this.client.rpc(fn, args)
-    if (error) throw fail('', { code: error.code, message: error.message || `${fn} failed` })
+    const { data, error, status } = await this.client.rpc(fn, args)
+    if (error) throw fail('', { code: error.code, message: error.message || `${fn} failed` }, status)
     return data as T
   }
 
@@ -143,8 +147,8 @@ export class SupabaseBackend implements Backend {
     for (let from = 0; ; from += PAGE) {
       let q = narrow(this.client.from(table).select('*'))
       for (const column of orderBy) q = q.order(column, { ascending: true })
-      const { data, error } = await q.range(from, from + PAGE - 1)
-      if (error) throw fail(`${table}: `, error)
+      const { data, error, status } = await q.range(from, from + PAGE - 1)
+      if (error) throw fail(`${table}: `, error, status)
       rows.push(...((data ?? []) as T[]))
       if (!data || data.length < PAGE) return rows
     }
@@ -208,8 +212,8 @@ export class SupabaseBackend implements Backend {
       // PICTURE/VIDEO OFF: this.rpc<PlayerVideos[]>('video_stats', { p_today: this.today }),
     ])
     const [groupMembers, players, accounts, wallets, rescues, config, bell, results] = small
-    if (bell.error) throw fail('notifications: ', bell.error)
-    if (config.error) throw fail('app_config: ', config.error)
+    if (bell.error) throw fail('notifications: ', bell.error, bell.status)
+    if (config.error) throw fail('app_config: ', config.error, config.status)
     const settings = config.data as { push_public_key?: string | null; email_from?: string | null; reset_at?: string | null } | null
     const cache = await this.refresh([settings?.reset_at, ...groups.map((g) => g.id).sort()].join(), months, (groups.find((g) => !g.personal_of) ?? groups[0])?.id)
     this.world = {
@@ -251,7 +255,7 @@ export class SupabaseBackend implements Backend {
       ),
       ...missing.map((m) => this.fetchLogs((q) => q.gte('log_date', `${m}-01`).lte('log_date', monthEnd(m)))),
     ])
-    if (ledger.error) throw fail('skip_transactions: ', ledger.error)
+    if (ledger.error) throw fail('skip_transactions: ', ledger.error, ledger.status)
     const next: Cache = {
       scope,
       months: new Set([...(old?.months ?? []), ...missing]),
@@ -292,7 +296,8 @@ export class SupabaseBackend implements Backend {
       changes = []
       if (news && !stopped) onChange()
     }
-    const channel = this.client.channel('harder-everyday-sync')
+    // A name of its own: asked for one that is still closing, the client hands that back, and nothing would come in any more.
+    const channel = this.client.channel(`harder-everyday-sync-${++channels}`)
     for (const table of Object.keys(WATCHED)) {
       channel.on<Row>('postgres_changes', { event: '*', schema: 'public', table }, (change) => {
         changes.push(change)

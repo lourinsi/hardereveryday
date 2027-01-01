@@ -20,7 +20,7 @@ export function PhoneNotifications({ publicKey }: { publicKey: string }) {
   const [saving, setSaving] = useState(false)
   // It is in the bell and in the settings, and both can be on screen.
   useEffect(() => {
-    const read = () => void pushState().then(setState)
+    const read = () => void pushState().then(setState, () => setState('UNAVAILABLE'))
     read()
     window.addEventListener(CHANGED, read)
     return () => window.removeEventListener(CHANGED, read)
