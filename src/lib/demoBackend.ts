@@ -1,6 +1,6 @@
 /**
  * Local Demo Mode backend: two complete offline groups — Barkada (You, Leo, Mark, Bea, Kiko)
- * and Gym Bros (You, Mark, Dave, Sam), each its own game. It lives in memory only: nothing is
+ * and Gym Bros (You, Mark, Dave, Sam). Everyone plays one game, which all their groups show. It lives in memory only: nothing is
  * saved or sent anywhere, so every refresh starts from the same data. It runs on its own clock, which
  * Preview Date moves. Friends are simulated deterministically so every day has believable history, and all
  * rules run through the same code paths as the Postgres RPCs (see demoRules.ts).
@@ -8,7 +8,7 @@
 import * as E from './harderEveryday'
 import * as R from './demoRules'
 import { LocalBackend } from './localBackend'
-import { isInvolved, newPlayer } from './selectors'
+import { newPlayer } from './selectors'
 import { signOutDemo } from './supabase'
 import {
   BackendError,
@@ -18,7 +18,6 @@ import {
   type Backend,
   type BellSection,
   type Group,
-  type GroupMember,
   type RescueRequest,
   type World,
 } from './types'
@@ -58,8 +57,11 @@ const PERSONAS: Record<string, Persona> = {
 }
 const SAVIOR_PREFERENCE = ['mark', 'leo', 'bea', 'sam', 'dave', 'kiko']
 
-/** MISSED: the day closes unfinished, with no free skips left. CLEARED / SAVED: and the day after, they clear it themselves or Mark saves it. IDLE: they just don't show up. */
-type Twist = 'MISSED' | 'CLEARED' | 'SAVED' | 'IDLE'
+/**
+ * MISSED: the day closes unfinished, with no free skips left. CLEARED / savedBy: and the day after, they clear it themselves or that friend saves it.
+ * IDLE: they just don't show up.
+ */
+type Twist = 'MISSED' | 'CLEARED' | 'IDLE' | { savedBy: string }
 
 /**
  * What the sample friends are in the middle of when the demo opens, in days from that day. The rest days before it are
@@ -81,10 +83,10 @@ const STORIES: Record<string, { rested: readonly E.ISODate[]; days: Record<strin
     rested: ['2027-01-03', '2027-01-08', '2027-01-14', '2027-01-21', '2027-01-26', '2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05'],
     days: { '-4': 'CLEARED', '-1': 'MISSED' },
   },
-  // Last chance with both rescues of the month used: at the cutoff a scheduled rest day has to pay for it.
+  // Last chance, and friends have saved him twice this month already: at the cutoff a scheduled rest day has to pay for it.
   sam: {
     rested: ['2027-01-06', '2027-01-12', '2027-01-17', '2027-01-23', '2027-01-28', '2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04'],
-    days: { '-5': 'SAVED', '-3': 'SAVED', '-1': 'MISSED' },
+    days: { '-5': { savedBy: 'mark' }, '-3': { savedBy: 'dave' }, '-1': 'MISSED' },
   },
 }
 
@@ -114,40 +116,35 @@ function twistOn(db: R.DemoDB, id: string, date: E.ISODate): Twist | undefined {
  * The two sample groups, plus your "Just me" space for when you leave both. Mark is in both groups.
  * You own Barkada (rename, rotate, kick, bring back); Mark owns Gym Bros (you're a plain member there).
  */
-function seedGroups(): Pick<R.DemoDB, 'groups' | 'groupMembers' | 'players'> {
+function seedGroups(db: R.DemoDB) {
   const samples = [
     { id: 'barkada', name: 'Barkada', emoji: '🌴', code: 'BARKADA2', members: [DEMO_ME, 'leo', 'mark', 'bea', 'kiko'] },
     { id: 'gym-bros', name: 'Gym Bros', emoji: '🏋️', code: 'GYMBUDS7', members: ['mark', DEMO_ME, 'dave', 'sam'] },
   ]
   // The first member owns the group; the rest joined one minute apart.
-  const at = (day: number, minute: number) => new Date(Date.UTC(2026, 11, day, 0, minute)).toISOString()
-  const groups: Group[] = samples.map((g, i) => ({
-    id: g.id,
-    name: g.name,
-    emoji: g.emoji,
-    invite_code: g.code,
-    created_by: g.members[0],
-    created_at: at(i + 1, 0),
-    personal_of: null,
-  }))
-  groups.push({ id: 'just-me', name: 'Just me', emoji: '🙂', invite_code: 'me-', created_by: DEMO_ME, created_at: at(1, 0), personal_of: DEMO_ME })
-  const groupMembers: GroupMember[] = samples.flatMap((g, i) =>
-    g.members.map((user_id, k) => ({ group_id: g.id, user_id, role: k === 0 ? ('owner' as const) : ('member' as const), joined_at: at(i + 1, k) })),
-  )
-  groupMembers.push({ group_id: 'just-me', user_id: DEMO_ME, role: 'owner', joined_at: at(1, 0) })
-  return { groups, groupMembers, players: groupMembers.map((m) => newPlayer(m.group_id, m.user_id, m.joined_at)) }
+  const at = (day: number, minute: number) => Date.UTC(2026, 11, day, 0, minute)
+  db.now = at(1, 0)
+  const solo: Group = { id: 'just-me', name: 'Just me', emoji: '🙂', invite_code: 'me-', created_by: DEMO_ME, created_at: new Date(db.now).toISOString(), personal_of: DEMO_ME }
+  db.groups.push(solo)
+  db.groupMembers.push({ group_id: solo.id, user_id: DEMO_ME, role: 'owner', joined_at: solo.created_at })
+  db.players.push(newPlayer(solo.id, DEMO_ME, solo.created_at))
+  samples.forEach((g, i) => {
+    db.groups.push({ id: g.id, name: g.name, emoji: g.emoji, invite_code: g.code, created_by: g.members[0], created_at: new Date(at(i + 1, 0)).toISOString(), personal_of: null })
+    g.members.forEach((id, k) => {
+      db.now = at(i + 1, k)
+      R.enterGroup(db, g.id, id, k === 0 ? 'owner' : 'member')
+    })
+  })
 }
 
-function addFriendComment(db: R.DemoDB, groupId: string, id: string, date: E.ISODate) {
+function addFriendComment(db: R.DemoDB, id: string, date: E.ISODate) {
   const text = FRIEND_COMMENTS[id]?.[offsetOf(db, date)]
-  if (text) R.setDayComment(db, groupId, id, date, text)
+  if (text) R.setDayComment(db, R.GAME, id, date, text)
 }
 
-/** Each sample friend in each of their groups. */
-const friendGames = (db: R.DemoDB) => db.groupMembers.filter((m) => m.user_id in PERSONAS)
-
-/** The games you are playing: your groups, or "Just me" without any. */
-const myGames = (db: R.DemoDB) => db.groupMembers.filter((m) => m.user_id === DEMO_ME && R.inPlay(db, m.group_id, DEMO_ME)).map((m) => m.group_id)
+const FRIENDS = Object.keys(PERSONAS)
+/** The game I am playing: my groups', or "Just me" without any. */
+const myGame = (db: R.DemoDB) => (R.sharedGroup(db, DEMO_ME, DEMO_ME) === 'just-me' ? 'just-me' : R.GAME)
 
 function seed(openedOn: E.ISODate): R.DemoDB {
   const p = (id: string, name: string, emoji: string, color: string, role: Account['role'] = 'member'): Account => ({
@@ -170,7 +167,9 @@ function seed(openedOn: E.ISODate): R.DemoDB {
       p('dave', 'Dave', '🐼', '#E3E8FF'),
       p('sam', 'Sam', '🐨', '#E2E8F0'),
     ],
-    ...seedGroups(),
+    groups: [],
+    groupMembers: [],
+    players: [],
     wallets: [],
     logs: [],
     rescues: [],
@@ -182,10 +181,10 @@ function seed(openedOn: E.ISODate): R.DemoDB {
     nextTxId: 1,
     nextNotificationId: 1,
   }
-  for (const m of friendGames(db)) {
-    for (const date of (FRIEND_PLANS[m.user_id] ?? []).map((n) => E.addDays(openedOn, n))) {
-      if (E.isInChallenge(date)) R.setSkipPlanned(db, m.group_id, m.user_id, date, true)
-    }
+  seedGroups(db)
+  db.now = E.LAUNCH_INSTANT_MS
+  for (const [id, days] of Object.entries(FRIEND_PLANS)) {
+    for (const date of days.map((n) => E.addDays(openedOn, n))) if (E.isInChallenge(date)) R.setSkipPlanned(db, R.GAME, id, date, true)
   }
   return db
 }
@@ -209,8 +208,8 @@ function safe(fn: () => void) {
 }
 
 /** Take away the skips someone has free, expiring first. Rest days they have scheduled keep theirs. */
-function drain(db: R.DemoDB, groupId: string, id: string, date: E.ISODate) {
-  const p = R.playerOf(db, groupId, id)
+function drain(db: R.DemoDB, game: string, id: string, date: E.ISODate) {
+  const p = R.playerOf(db, game, id)
   const wallet = R.walletsOf(db, p).find((w) => w.year_month === E.yearMonthOf(date))
   const used = { EXPIRING: 0, BANKED: 0 }
   while (R.freeSkips(db, p, date) > 0) {
@@ -222,113 +221,109 @@ function drain(db: R.DemoDB, groupId: string, id: string, date: E.ISODate) {
       used.BANKED++
     }
   }
-  for (const bucket of ['EXPIRING', 'BANKED'] as const) R.addTx(db, groupId, id, date, bucket, -used[bucket], 'DEMO_DRAIN')
+  for (const bucket of ['EXPIRING', 'BANKED'] as const) R.addTx(db, p, date, bucket, -used[bucket], 'DEMO_DRAIN')
 }
 
-function personaWorkout(db: R.DemoDB, groupId: string, id: string, date: E.ISODate, videoPosted = true, mode: E.DayMode = 'REGULAR') {
-  const type = R.dayTypeOf(db, groupId, id, date)
+function personaWorkout(db: R.DemoDB, id: string, date: E.ISODate, videoPosted = true, mode: E.DayMode = 'REGULAR') {
+  const type = R.dayTypeOf(db, R.GAME, id, date)
   const mission = E.missionFor(date, type, mode)
-  const existing = R.findLog(db, groupId, id, date)
-  const carry = mode === 'REGULAR' ? (existing?.rescue_carry_units ?? 0) + R.reservedLoad(db, groupId, id, date) : 0
+  const existing = R.findLog(db, R.GAME, id, date)
+  const carry = mode === 'REGULAR' ? (existing?.rescue_carry_units ?? 0) + R.reservedLoad(db, id, date) : 0
   const total = E.finishNeed(mission, carry)
   // A persona's usual mix, limited to what the mission counts (Special Event: push-ups only).
   const usual = (PERSONAS[id]?.keys[mission.family] ?? []).filter((k) => mission.exercises.some((d) => d.key === k))
   const values = E.autoFill(mission.exercises, usual.length ? usual : [mission.exercises[0].key], total)
-  R.logWorkout(db, id, { groupId, date, type, mode, values, markFinished: true, videoPosted })
+  R.logWorkout(db, id, { groupId: R.GAME, date, type, mode, values, markFinished: true, videoPosted })
 }
 
-function restDay(db: R.DemoDB, groupId: string, id: string, date: E.ISODate) {
-  R.takeRest(db, groupId, id, date)
-  R.setVideoPosted(db, groupId, id, date, true)
+function restDay(db: R.DemoDB, game: string, id: string, date: E.ISODate) {
+  R.takeRest(db, game, id, date)
+  R.setVideoPosted(db, game, id, date, true)
 }
 
 /** Take a scheduled rest day, or drop it when they can't afford it (or are helping a friend). */
-function takePlannedRest(db: R.DemoDB, groupId: string, id: string, date: E.ISODate): boolean {
-  if (!R.isHelping(db, groupId, id, date) && E.canAffordSkip(date, R.walletState(db, groupId, id, date))) {
-    restDay(db, groupId, id, date)
+function takePlannedRest(db: R.DemoDB, game: string, id: string, date: E.ISODate): boolean {
+  if (!R.isHelping(db, id, date) && E.canAffordSkip(date, R.walletState(db, game, id, date))) {
+    restDay(db, game, id, date)
     return true
   }
-  R.setSkipPlanned(db, groupId, id, date, false)
+  R.setSkipPlanned(db, game, id, date, false)
   return false
 }
 
 /** Help they said yes to (or asked for) that day, still to be done. */
-const agreedHelp = (db: R.DemoDB, groupId: string, id: string, date: E.ISODate) =>
-  db.rescues.find((r) => r.group_id === groupId && r.target_user_id === id && r.request_date === date && r.status === 'OPEN' && r.accepted_at)
+const agreedHelp = (db: R.DemoDB, id: string, date: E.ISODate) =>
+  db.rescues.find((r) => r.target_user_id === id && r.request_date === date && r.status === 'OPEN' && r.accepted_at)
 
-/** As many helpers as it takes: one, or two for a co-op. */
-const hasHelpers = (r: RescueRequest | undefined) => !!r?.savior_1_id && (r.mode === 'SOLO' || !!r.savior_2_id)
+/** Whose story has this friend saving their day before that one? It takes finishing your own workout first. */
+const savesThen = (db: R.DemoDB, id: string, date: E.ISODate) =>
+  Object.keys(STORIES).filter((x) => {
+    const twist = twistOn(db, x, E.addDays(date, -1))
+    return typeof twist === 'object' && twist.savedBy === id
+  })
 
-/** Has someone's story put Mark on duty that day? Saving a friend's missed day takes finishing your own workout first. */
-const markSaves = (db: R.DemoDB, date: E.ISODate) => Object.keys(STORIES).filter((id) => twistOn(db, id, E.addDays(date, -1)) === 'SAVED')
-
-function simulateFriendPast(db: R.DemoDB, groupId: string, id: string, date: E.ISODate) {
+function simulateFriendPast(db: R.DemoDB, id: string, date: E.ISODate) {
   const persona = PERSONAS[id]
-  const p = R.playerOf(db, groupId, id)
+  const p = R.playerOf(db, R.GAME, id)
   if (E.isOut(p.status)) return
-  const log = R.findLog(db, groupId, id, date)
+  const log = R.findLog(db, R.GAME, id, date)
   if (log && log.status !== 'PENDING') return
   const twist = twistOn(db, id, date)
-  if (twist) return twist === 'IDLE' ? undefined : drain(db, groupId, id, date)
-  if (log?.skip_planned && takePlannedRest(db, groupId, id, date)) return
+  if (twist) return twist === 'IDLE' ? undefined : drain(db, R.GAME, id, date)
+  if (log?.skip_planned && takePlannedRest(db, R.GAME, id, date)) return
   const info = E.getDayInfo(date)
-  const busySaving = R.isHelping(db, groupId, id, date) || (id === 'mark' && markSaves(db, date).length > 0)
+  const busySaving = R.isHelping(db, id, date) || savesThen(db, id, date).length > 0
   // Until the demo opens, their stories say when they rested.
   const story = date < db.openedOn ? STORIES[id] : undefined
-  if (story?.rested.includes(date) && E.canAffordSkip(date, R.walletState(db, groupId, id, date))) return restDay(db, groupId, id, date)
+  if (story?.rested.includes(date) && E.canAffordSkip(date, R.walletState(db, R.GAME, id, date))) return restDay(db, R.GAME, id, date)
   const canRest = !busySaving && !story && R.freeSkips(db, p, date) >= info.skipCost
   if (info.isSpecialEvent && !busySaving) {
-    if (persona.special === 'SPECIAL') return personaWorkout(db, groupId, id, date, true, 'SPECIAL_EVENT')
-    if (persona.special === 'SKIP' && canRest) return restDay(db, groupId, id, date)
+    if (persona.special === 'SPECIAL') return personaWorkout(db, id, date, true, 'SPECIAL_EVENT')
+    if (persona.special === 'SKIP' && canRest) return restDay(db, R.GAME, id, date)
   }
-  if (canRest && rand(id, date, 'skip') < persona.skipRate) return restDay(db, groupId, id, date)
+  if (canRest && rand(id, date, 'skip') < persona.skipRate) return restDay(db, R.GAME, id, date)
   const forgot = !!persona.forgetful && rand(id, date, 'video') < 0.1
-  personaWorkout(db, groupId, id, date, !forgot)
+  personaWorkout(db, id, date, !forgot)
 }
 
-/** The day after a missed one, once everybody has worked out: they clear it with a note, or Mark saves it. */
+/** The day after a missed one, once everybody has worked out: they clear it with a note, or a friend saves it. */
 function sortOutYesterday(db: R.DemoDB, date: E.ISODate) {
   const missed = E.addDays(date, -1)
-  for (const { group_id, user_id } of friendGames(db)) {
-    const twist = twistOn(db, user_id, missed)
-    if (twist === 'CLEARED') R.selfClearGraceDay(db, group_id, user_id, missed, 'Did it after midnight, too tired to log it')
-    if (twist === 'SAVED') wrapUpHelp(db, R.rescueMissedDay(db, 'mark', group_id, user_id, missed, 'SOLO'))
+  for (const id of FRIENDS) {
+    const twist = twistOn(db, id, missed)
+    if (twist === 'CLEARED') R.selfClearGraceDay(db, R.GAME, id, missed, 'Did it after midnight, too tired to log it')
+    if (typeof twist === 'object') wrapUpHelp(db, R.rescueMissedDay(db, twist.savedBy, R.sharedGroup(db, twist.savedBy, id)!, id, missed))
   }
 }
 
 /** Today's live picture: most are done (or on the Special Event), and whoever tends to be late isn't yet. */
-function simulateFriendToday(db: R.DemoDB, groupId: string, id: string, today: E.ISODate) {
+function simulateFriendToday(db: R.DemoDB, id: string, today: E.ISODate) {
   const persona = PERSONAS[id]
-  if (E.isOut(R.playerOf(db, groupId, id).status)) return
-  const log = R.findLog(db, groupId, id, today)
+  if (E.isOut(R.playerOf(db, R.GAME, id).status)) return
+  const log = R.findLog(db, R.GAME, id, today)
   if (log && log.status !== 'PENDING') return
-  if (agreedHelp(db, groupId, id, today)) return
-  if (log?.skip_planned && takePlannedRest(db, groupId, id, today)) return
-  if (R.isHelping(db, groupId, id, today)) return personaWorkout(db, groupId, id, today)
-  if (E.isSpecialEventDay(today) && persona.special === 'SPECIAL') return personaWorkout(db, groupId, id, today, true, 'SPECIAL_EVENT')
-  if (!persona.late) personaWorkout(db, groupId, id, today)
+  if (agreedHelp(db, id, today)) return
+  if (log?.skip_planned && takePlannedRest(db, R.GAME, id, today)) return
+  if (R.isHelping(db, id, today)) return personaWorkout(db, id, today)
+  if (E.isSpecialEventDay(today) && persona.special === 'SPECIAL') return personaWorkout(db, id, today, true, 'SPECIAL_EVENT')
+  if (!persona.late) personaWorkout(db, id, today)
 }
 
-/** What a friend who was helped does next: sends the video and thanks the helpers. */
+/** What a friend who was helped does next: sends the video and thanks the helper. */
 function wrapUpHelp(db: R.DemoDB, r: RescueRequest) {
-  R.setVideoPosted(db, r.group_id, r.target_user_id, r.request_date, true)
+  R.setVideoPosted(db, R.GAME, r.target_user_id, r.request_date, true)
   R.confirmThankYou(db, r.target_user_id, r.id, true, true)
 }
 
 /** Agreed help gets done, once everyone's workouts are in. On the day itself (`live`) your own part is up to you. */
 function finishHelp(db: R.DemoDB, date: E.ISODate, live: boolean) {
   for (const r of db.rescues) {
-    if (r.request_date !== date || r.status !== 'OPEN' || !r.accepted_at || !r.savior_1_id || !hasHelpers(r)) continue
-    const first = r.savior_1_id
-    const mine = first === DEMO_ME || r.savior_2_id === DEMO_ME
-    if (live && mine) continue
+    const helper = r.savior_1_id
+    if (r.request_date !== date || r.status !== 'OPEN' || !r.accepted_at || !helper || (live && helper === DEMO_ME)) continue
     safe(() => {
-      if (r.mode === 'SOLO') R.completeRescueSolo(db, first, r.id)
-      else R.completeRescueCoop(db, first, r.id)
-      if (r.target_user_id !== DEMO_ME) {
-        wrapUpHelp(db, r)
-        if (r.mode === 'COOP') R.awardCoopSkip(db, r.target_user_id, r.id, mine ? DEMO_ME : first, false)
-      } else if (!live) R.setVideoPosted(db, r.group_id, DEMO_ME, date, true)
+      R.completeRescueSolo(db, helper, r.id)
+      if (r.target_user_id !== DEMO_ME) wrapUpHelp(db, r)
+      else if (!live) R.setVideoPosted(db, R.GAME, DEMO_ME, date, true)
     })
   }
 }
@@ -339,13 +334,14 @@ function finishHelp(db: R.DemoDB, date: E.ISODate, live: boolean) {
  * to a Regular 1× with the same exercises if it was short), and an untouched day is auto-cleared
  * (Regular, 1×, as strength or cardio: whichever the day is). Load you promised to a friend that day comes on top. Each one counts its GC video as posted.
  */
-function autopilotMe(db: R.DemoDB, groupId: string, date: E.ISODate) {
+function autopilotMe(db: R.DemoDB, date: E.ISODate) {
+  const groupId = myGame(db)
   if (E.isOut(R.playerOf(db, groupId, DEMO_ME).status)) return
   const log = R.findLog(db, groupId, DEMO_ME, date)
   if (log && log.status !== 'PENDING') return
   if (log?.skip_planned && takePlannedRest(db, groupId, DEMO_ME, date)) return
   const type = R.dayTypeOf(db, groupId, DEMO_ME, date)
-  const carry = (log?.rescue_carry_units ?? 0) + R.reservedLoad(db, groupId, DEMO_ME, date)
+  const carry = (log?.rescue_carry_units ?? 0) + R.reservedLoad(db, DEMO_ME, date)
   if (log && R.logUnits(log) > 0 && R.logUnits(log) >= E.finishNeed(R.logMission(log), carry)) {
     const note = log.note ?? '⏩ Done as planned (time travel)'
     const values = E.sanitizeWorkout(R.logMission(log), R.logValues(log))
@@ -372,15 +368,15 @@ function advance(db: R.DemoDB, to: number, autopilot: boolean) {
     R.catchUp(db)
     // Whoever is getting help waits for it, and works out after all if it falls through.
     const play = (waiting: boolean) => {
-      const ready = (groupId: string, id: string) => !waiting || !hasHelpers(agreedHelp(db, groupId, id, date))
-      for (const m of friendGames(db)) if (ready(m.group_id, m.user_id)) safe(() => simulateFriendPast(db, m.group_id, m.user_id, date))
-      if (autopilot) for (const g of myGames(db)) if (ready(g, DEMO_ME)) safe(() => autopilotMe(db, g, date))
+      const ready = (id: string) => !waiting || !agreedHelp(db, id, date)?.savior_1_id
+      for (const id of FRIENDS) if (ready(id)) safe(() => simulateFriendPast(db, id, date))
+      if (autopilot && ready(DEMO_ME)) safe(() => autopilotMe(db, date))
     }
     play(true)
     finishHelp(db, date, !autopilot)
     play(false)
     safe(() => sortOutYesterday(db, date))
-    for (const m of friendGames(db)) addFriendComment(db, m.group_id, m.user_id, date)
+    for (const id of FRIENDS) addFriendComment(db, id, date)
     db.simulatedThrough = date
     db.now = morningAfter(date)
     R.catchUp(db)
@@ -388,9 +384,9 @@ function advance(db: R.DemoDB, to: number, autopilot: boolean) {
   db.now = to
   R.catchUp(db)
   if (!E.isInChallenge(today)) return
-  for (const m of friendGames(db)) {
-    safe(() => simulateFriendToday(db, m.group_id, m.user_id, today))
-    addFriendComment(db, m.group_id, m.user_id, today)
+  for (const id of FRIENDS) {
+    safe(() => simulateFriendToday(db, id, today))
+    addFriendComment(db, id, today)
   }
   finishHelp(db, today, true)
 }
@@ -408,7 +404,7 @@ function start(now: number): R.DemoDB {
   advance(db, now, true)
   for (const n of db.notifications) if (dayOf(n.created_at) < today) n.read_at = n.created_at
   const day = E.addDays(today, 3)
-  if (E.isInChallenge(day)) safe(() => R.offerHelp(db, 'mark', DEMO_ME, day, 'barkada', 'SOLO'))
+  if (E.isInChallenge(day)) safe(() => R.offerHelp(db, 'mark', DEMO_ME, day, 'barkada'))
   return db
 }
 
@@ -495,11 +491,11 @@ export class DemoBackend extends LocalBackend implements Backend {
     this.emit()
   }
 
-  /** Empty my own free skips in one group, to try running out of them. */
-  drainMySkips(groupId: string) {
+  /** Empty my own free skips, to try running out of them. */
+  drainMySkips() {
     return this.mutate((db) => {
       this.assertToday(this.getToday())
-      drain(db, groupId, DEMO_ME, this.getToday())
+      drain(db, myGame(db), DEMO_ME, this.getToday())
     })
   }
 
@@ -509,18 +505,19 @@ export class DemoBackend extends LocalBackend implements Backend {
       const today = this.getToday()
       this.assertToday(today)
       const { display_name: name } = R.accountOf(db, userId)
+      const p = R.playerOf(db, groupId, userId)
       const log = R.findLog(db, groupId, userId, today)
       if (log?.status === 'SAVED') throw new BackendError(`${name} was already helped today — pick someone else`)
-      if ((log?.rescue_carry_units ?? 0) > 0 || R.isHelping(db, groupId, userId, today)) {
+      if ((log?.rescue_carry_units ?? 0) > 0 || R.isHelping(db, userId, today)) {
         throw new BackendError(`${name} is helping a friend today — pick someone else`)
       }
       if (log && log.status !== 'PENDING') {
         const undone = db.transactions.filter(
-          (t) => t.group_id === groupId && t.user_id === userId && t.log_date === today && /^(SKIP_|SPECIAL_EVENT)/.test(t.reason),
+          (t) => t.group_id === p.group_id && t.user_id === userId && t.log_date === today && /^(SKIP_|SPECIAL_EVENT)/.test(t.reason),
         )
-        const wallet = db.wallets.find((x) => x.group_id === groupId && x.user_id === userId && x.year_month === E.yearMonthOf(today))
+        const wallet = R.walletsOf(db, p).find((x) => x.year_month === E.yearMonthOf(today))
         for (const t of undone) {
-          if (t.bucket === 'BANKED') R.playerOf(db, groupId, userId).banked_skips -= t.delta
+          if (t.bucket === 'BANKED') p.banked_skips -= t.delta
           else if (wallet) wallet.expiring_skips_left -= t.delta
         }
         db.transactions = db.transactions.filter((t) => !undone.includes(t))
@@ -530,40 +527,37 @@ export class DemoBackend extends LocalBackend implements Backend {
     })
   }
 
-  /** Sample friends save the day I missed yesterday: one of them, or two as a co-op. */
-  saveMe(groupId: string, mode: E.RescueMode) {
-    return this.mutate((db) => this.lateHelpers(db, groupId, DEMO_ME, mode))
-  }
-
-  /** Sample friends do (what is left of) somebody's missed day, today's own workout first. */
-  private lateHelpers(db: R.DemoDB, groupId: string, targetId: string, mode: E.RescueMode) {
-    const today = this.getToday()
-    let refusal: unknown = new BackendError('No friends left in this group to help')
-    for (const id of SAVIOR_PREFERENCE) {
-      if (id === targetId || !R.inGroup(db, groupId, id) || E.isOut(R.playerOf(db, groupId, id).status)) continue
-      try {
-        if (E.isInChallenge(today) && !E.isSettledStatus(R.findLog(db, groupId, id, today)?.status)) personaWorkout(db, groupId, id, today)
-        if (R.rescueMissedDay(db, id, groupId, targetId, E.addDays(today, -1), mode).status === 'COMPLETED') return
-      } catch (err) {
-        refusal = err // Resting today, for one: ask the next one.
+  /** A sample friend saves the day I missed yesterday. */
+  saveMe() {
+    return this.mutate((db) => {
+      const today = this.getToday()
+      let refusal: unknown = new BackendError('No friends left to help')
+      for (const id of SAVIOR_PREFERENCE) {
+        const groupId = R.sharedGroup(db, id, DEMO_ME)
+        if (!groupId || E.isOut(R.playerOf(db, groupId, id).status)) continue
+        try {
+          // Their own workout of today goes first.
+          if (E.isInChallenge(today) && !E.isSettledStatus(R.findLog(db, groupId, id, today)?.status)) personaWorkout(db, id, today)
+          return void R.rescueMissedDay(db, id, groupId, DEMO_ME, E.addDays(today, -1))
+        } catch (err) {
+          refusal = err // Resting today, for one: ask the next one.
+        }
       }
-    }
-    throw refusal
+      throw refusal
+    })
   }
 
   /** Sample friends who are helping someone today log the load for it (Regular track), once it's agreed. */
   private carryToday(db: R.DemoDB) {
     for (const r of db.rescues) {
-      if (!E.isOpenDay(r.request_date, this.now()) || r.status !== 'OPEN' || !r.accepted_at) continue
-      for (const sid of [r.savior_1_id, r.savior_2_id]) {
-        if (!sid || sid === DEMO_ME) continue
-        const log = R.getOrCreateLog(db, r.group_id, sid, r.request_date)
-        const mission = E.missionFor(r.request_date, log.day_type)
-        const total = E.finishNeed(mission, log.rescue_carry_units + R.reservedLoad(db, r.group_id, sid, r.request_date))
-        if (R.logUnits(log) >= total) continue
-        const values = E.autoFill(mission.exercises, PERSONAS[sid].keys[mission.family], total)
-        R.logWorkout(db, sid, { groupId: r.group_id, date: r.request_date, type: log.day_type, mode: 'REGULAR', values, markFinished: true, videoPosted: true })
-      }
+      const helper = r.savior_1_id
+      if (!E.isOpenDay(r.request_date, this.now()) || r.status !== 'OPEN' || !r.accepted_at || !helper || helper === DEMO_ME) continue
+      const log = R.getOrCreateLog(db, R.GAME, helper, r.request_date)
+      const mission = E.missionFor(r.request_date, log.day_type)
+      const total = E.finishNeed(mission, log.rescue_carry_units + R.reservedLoad(db, helper, r.request_date))
+      if (R.logUnits(log) >= total) continue
+      const values = E.autoFill(mission.exercises, PERSONAS[helper].keys[mission.family], total)
+      R.logWorkout(db, helper, { groupId: R.GAME, date: r.request_date, type: log.day_type, mode: 'REGULAR', values, markFinished: true, videoPosted: true })
     }
   }
 
@@ -576,27 +570,23 @@ export class DemoBackend extends LocalBackend implements Backend {
     })
   }
 
-  /** Simulated friends take the empty savior slot(s). */
-  simulateSaviors(requestId: string, mode: E.RescueMode) {
+  /** A sample friend offers to help with a request nobody has taken yet. */
+  simulateHelper(requestId: string) {
     return this.mutate((db) => {
       const r = db.rescues.find((x) => x.id === requestId)
-      if (!r || r.status !== 'OPEN') throw new BackendError('This request for help is closed')
-      if (r.late) return this.lateHelpers(db, r.group_id, r.target_user_id, 'COOP')
+      if (!r || r.status !== 'OPEN' || r.savior_1_id) throw new BackendError('This request for help is closed')
       this.assertPlanDate(r.request_date)
-      const join = (as: E.RescueMode) => {
-        for (const id of SAVIOR_PREFERENCE) {
-          if (isInvolved(r, id) || !R.inGroup(db, r.group_id, id)) continue
-          try {
-            return void R.offerHelp(db, id, r.target_user_id, r.request_date, r.group_id, as)
-          } catch {
-            // Resting, on the Special Event, or out of the game: ask the next one.
-          }
+      for (const id of SAVIOR_PREFERENCE) {
+        const groupId = id !== r.target_user_id && R.sharedGroup(db, id, r.target_user_id)
+        if (!groupId) continue
+        try {
+          R.offerHelp(db, id, r.target_user_id, r.request_date, groupId)
+          return this.carryToday(db)
+        } catch {
+          // Resting, on the Special Event, out of the game or helped twice already: ask the next one.
         }
-        throw new BackendError('No free friends left in this group to help that day')
       }
-      if (!r.savior_1_id) join(mode)
-      if ((mode === 'COOP' || r.mode === 'COOP') && !r.savior_2_id) join('COOP')
-      this.carryToday(db)
+      throw new BackendError('No friend is free to help that day')
     })
   }
 
@@ -605,24 +595,16 @@ export class DemoBackend extends LocalBackend implements Backend {
   load(): Promise<World> {
     const db = this.db
     const today = this.getToday()
-    // The same rows Supabase's RLS would return: my groups, who is in them, and what happened there.
-    const mine = (x: { group_id: string }) => R.inGroup(db, x.group_id, DEMO_ME)
+    // The same rows Supabase's RLS would return.
+    const rows = R.worldRows(db, DEMO_ME)
     return Promise.resolve({
       meId: DEMO_ME,
-      groups: db.groups.filter((g) => R.inGroup(db, g.id, DEMO_ME)),
-      groupMembers: db.groupMembers.filter(mine),
-      players: db.players.filter(mine),
-      accounts: db.accounts.filter((p) => R.sharesGroup(db, DEMO_ME, p.id)),
-      wallets: db.wallets.filter(mine),
-      logs: db.logs.filter(mine),
-      rescues: db.rescues.filter(mine),
-      transactions: db.transactions.filter((t) => t.user_id === DEMO_ME && mine(t)),
+      ...rows,
       // Going back in time also takes back the news from after that day.
-      notifications: db.notifications
-        .filter((n) => n.user_id === DEMO_ME && mine(n) && dayOf(n.created_at) <= today)
+      notifications: rows.notifications
+        .filter((n) => dayOf(n.created_at) <= today)
         .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)
         .slice(0, NOTIFICATION_ROWS),
-      videos: R.videoStats(db, today).filter(mine),
       pushKey: null,
       // To try the switches: nothing is ever sent.
       emails: { from: 'harder-everyday@example.com', to: 'you@example.com' },
@@ -643,15 +625,6 @@ export class DemoBackend extends LocalBackend implements Backend {
     return this.mutate(R.catchUp)
   }
 
-  copyWorkout(date: E.ISODate, fromGroupId: string, toGroupId: string) {
-    return this.mutate((db) => {
-      this.assertOpen(date)
-      if (!R.copyWorkout(db, DEMO_ME, date, fromGroupId, toGroupId)) {
-        throw new BackendError("That workout can't be counted here — log it instead")
-      }
-    })
-  }
-
   askToSave(groupId: string, date: E.ISODate) {
     return this.mutate((db) => R.askToSave(db, groupId, DEMO_ME, date))
   }
@@ -665,10 +638,10 @@ export class DemoBackend extends LocalBackend implements Backend {
     })
   }
 
-  offerHelp(targetUserId: string, date: E.ISODate, groupId: string, mode: E.RescueMode) {
+  offerHelp(targetUserId: string, date: E.ISODate, groupId: string) {
     return this.mutate((db) => {
       this.assertPlanDate(date)
-      return R.offerHelp(db, DEMO_ME, targetUserId, date, groupId, mode)
+      return R.offerHelp(db, DEMO_ME, targetUserId, date, groupId)
     })
   }
 
@@ -684,41 +657,21 @@ export class DemoBackend extends LocalBackend implements Backend {
     return this.mutate((db) => R.cancelRescue(db, DEMO_ME, requestId))
   }
 
-  private afterRescue(db: R.DemoDB, requestId: string) {
-    const r = db.rescues.find((x) => x.id === requestId)
-    if (r && r.target_user_id !== DEMO_ME) wrapUpHelp(db, r)
-  }
-
   completeRescueSolo(requestId: string) {
     this.rescueDate(requestId)
     return this.mutate((db) => {
       const out = R.completeRescueSolo(db, DEMO_ME, requestId)
-      this.afterRescue(db, requestId)
-      return out
-    })
-  }
-
-  completeRescueCoop(requestId: string) {
-    this.rescueDate(requestId)
-    return this.mutate((db) => {
-      const out = R.completeRescueCoop(db, DEMO_ME, requestId)
-      this.afterRescue(db, requestId)
-      return out
-    })
-  }
-
-  rescueMissedDay(groupId: string, targetUserId: string, date: E.ISODate, mode: E.RescueMode) {
-    return this.mutate((db) => {
-      const r = R.rescueMissedDay(db, DEMO_ME, groupId, targetUserId, date, mode)
-      if (r.status === 'COMPLETED') wrapUpHelp(db, r)
-      return r
-    })
-  }
-
-  awardCoopSkip(requestId: string, recipientId: string) {
-    return this.mutate((db) => {
       const r = db.rescues.find((x) => x.id === requestId)
-      R.awardCoopSkip(db, DEMO_ME, requestId, recipientId, !!r && r.target_user_id !== DEMO_ME)
+      if (r && r.target_user_id !== DEMO_ME) wrapUpHelp(db, r)
+      return out
+    })
+  }
+
+  rescueMissedDay(groupId: string, targetUserId: string, date: E.ISODate) {
+    return this.mutate((db) => {
+      const r = R.rescueMissedDay(db, DEMO_ME, groupId, targetUserId, date)
+      wrapUpHelp(db, r)
+      return r
     })
   }
 

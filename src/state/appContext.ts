@@ -22,7 +22,7 @@ export interface AppState {
   backend: Backend
   demo: DemoBackend | null
   guest: { openAuth: (mode: AuthMode) => void; temporary: boolean } | null
-  /** The game on screen: one group's members, logs, skips and rescues (or just mine, in "Just me"). */
+  /** The group on screen: its members, with the one game each of them plays in all their groups (or just mine, in "Just me"). */
   snapshot: Snapshot
   /** Everything loaded from all my groups, for the few places that look beyond the one on screen. */
   world: World
@@ -30,8 +30,6 @@ export interface AppState {
   groups: Group[]
   /** The group on screen (null = I'm in none, so I'm playing my "Just me" space). */
   activeGroup: Group | null
-  /** My other friend groups. */
-  otherGroups: Group[]
   setActiveGroup: (id: string) => void
   groupSheet: GroupSheetView | null
   openGroupSheet: (view: GroupSheetView | null) => void
@@ -41,7 +39,7 @@ export interface AppState {
   /** What has been tried out during the guided tour. While it isn't null, nothing I do is saved. */
   practice: Practice | null
   setPractice: (practice: Practice | null) => void
-  /** Me, with my status and skips in the group on screen. */
+  /** Me, with my status and skips: the same in every group. */
   me: Profile
   /** The challenge day that closes next: it changes at 4:00 AM in Manila, not at midnight (isLive). In the demo, the day it was moved to (Preview Date). */
   today: ISODate
@@ -69,7 +67,7 @@ export interface AppState {
   closeDateView: () => void
   /** True when the player may finish / skip / post video on `date` right now (date is "today"). */
   canLog: (date: ISODate) => boolean
-  /** True when `date` is today and open for logging, whether or not I'm still in this group's game. */
+  /** True when `date` is today and open for logging, whether or not I'm still in the game. */
   isLive: (date: ISODate) => boolean
   /** False while that month's logs are still on their way. */
   isLoaded: (date: ISODate) => boolean
@@ -88,13 +86,13 @@ export interface AppState {
   busy: boolean
   /** Schedule or cancel a skip. Shows at once and saves in the background; undone with a message if saving fails. */
   setSkipPlanned: (date: ISODate, planned: boolean) => void
-  /** Days in this group whose scheduled-skip change is still on its way to the server. */
+  /** Days whose scheduled-skip change is still on its way to the server. */
   savingSkips: ReadonlySet<ISODate>
   /** Make one of my days strength or cardio. Shows at once, on the calendar too, and saves in the background like a skip. */
   setDayType: (date: ISODate, type: DayType) => void
   /** Keep the workout of an unfinished day of mine as it is being filled in: shows at once and saves in the background. */
   saveWorkout: (date: ISODate, mission: Mission, values: WorkoutValues) => void
-  /** Days in this group whose workout hasn't reached the server: on its way, or waiting for a connection. */
+  /** Days whose workout hasn't reached the server: on its way, or waiting for a connection. */
   unsavedWorkouts: ReadonlyMap<ISODate, 'SAVING' | 'OFFLINE'>
   reload: () => Promise<void>
 }

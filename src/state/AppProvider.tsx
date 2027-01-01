@@ -29,7 +29,7 @@ let dayEditSeq = 0
 /** A change to a day shown before the server has it. Dropped once load number `settledBy` (or later) arrives. */
 interface DayEdit {
   id: number
-  /** The kind of change, on one day in one group. A newer edit takes its place. */
+  /** The kind of change, on one day. A newer edit takes its place. */
   key: string
   groupId: string
   date: E.ISODate
@@ -120,8 +120,7 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
   const groups = useMemo(() => (edited ? myGroups(edited) : []), [edited])
   const activeGroup = groups.find((g) => g.id === groupPref) ?? groups[0] ?? null
   const activeGroupId = activeGroup?.id ?? null
-  const otherGroups = useMemo(() => groups.filter((g) => g.id !== activeGroupId), [groups, activeGroupId])
-  /** The game on screen: a group's, or my "Just me" space while I'm in none. */
+  /** Where my game is kept: the group on screen, as all of them hold the same one, or my "Just me" space while I'm in none. */
   const spaceId = activeGroupId ?? (edited && personalSpace(edited)?.id) ?? null
   const world = useMemo(() => (edited && practice && spaceId ? withPractice(edited, spaceId, practice) : edited), [edited, practice, spaceId])
   const snapshot = useMemo(() => (world && spaceId ? scopeToGroup(world, spaceId) : null), [world, spaceId])
@@ -135,17 +134,17 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
     [practising, backend, snapshot, practise],
   )
   const savingSkips = useMemo(
-    () => new Set(dayEdits.filter((x) => 'skip_planned' in x.patch && x.settledBy === undefined && x.groupId === spaceId).map((x) => x.date)),
-    [dayEdits, spaceId],
+    () => new Set(dayEdits.filter((x) => 'skip_planned' in x.patch && x.settledBy === undefined).map((x) => x.date)),
+    [dayEdits],
   )
   const unsavedWorkouts = useMemo(
     () =>
       new Map(
         dayEdits
-          .filter((x) => 'pushups' in x.patch && x.settledBy === undefined && x.groupId === spaceId)
+          .filter((x) => 'pushups' in x.patch && x.settledBy === undefined)
           .map((x) => [x.date, x.offline ? 'OFFLINE' : 'SAVING'] as const),
       ),
-    [dayEdits, spaceId],
+    [dayEdits],
   )
   useEffect(() => {
     if (activeGroupId && remote) storeGroup(activeGroupId)
@@ -407,8 +406,7 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
 
   /** Send a change to the server after any earlier ones to that day, unless a newer one of its kind has replaced it by then. */
   const sendEdit = useCallback(
-    ({ id, key, groupId, date, what, save, keep, offline }: DayEdit, pause?: Promise<void>) => {
-      const day = `${groupId}|${date}`
+    ({ id, key, date: day, what, save, keep, offline }: DayEdit, pause?: Promise<void>) => {
       const state = requests.current
       const write: Promise<void> = Promise.all([dayQueues.get(day), pause])
         .then(async () => {
@@ -423,7 +421,7 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
             // A newer change of this kind is already on its way: its result is the one that counts.
             if (dayWrites.get(key) !== write || (kept && offline)) return
             const why = kept ? "no connection. It stays here and saves once you're back online" : err instanceof Error ? err.message : String(err)
-            notify(`Couldn't save ${what} for ${E.formatShortDate(date)}: ${why}`, 'error')
+            notify(`Couldn't save ${what} for ${E.formatShortDate(day)}: ${why}`, 'error')
           }
         })
         .then(() => {
@@ -444,7 +442,7 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
       const groupId = spaceId
       if (!groupId) return
       if (practising) return practise(date, patch)
-      const key = [groupId, date, kind].join('|')
+      const key = `${date}|${kind}`
       const edit: DayEdit = { id: ++dayEditSeq, key, groupId, date, patch, what, save: () => save(groupId), keep: typing }
       setDayEdits((list) => [...list.filter((x) => x.key !== key), edit])
       // Guest saves need no network debounce. A refresh right after a tap should keep it.
@@ -602,7 +600,6 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
             world,
             groups,
             activeGroup,
-            otherGroups,
             setActiveGroup,
             groupSheet,
             openGroupSheet,
@@ -652,7 +649,6 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
       world,
       groups,
       activeGroup,
-      otherGroups,
       setActiveGroup,
       groupSheet,
       tourAgain,

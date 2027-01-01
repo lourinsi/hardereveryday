@@ -184,6 +184,7 @@ export class GuestBackend extends LocalBackend implements Backend {
       pushKey: null,
       emails: null,
       months: null,
+      results: null,
     }
   }
 
@@ -204,16 +205,13 @@ export class GuestBackend extends LocalBackend implements Backend {
   }
 
   // Guest data never goes through the account client, even if called outside the normal UI.
-  copyWorkout = accountOnly
   askToSave = accountOnly
   requestRescue = accountOnly
   offerHelp = accountOnly
   answerHelp = accountOnly
   cancelRescue = accountOnly
   completeRescueSolo = accountOnly
-  completeRescueCoop = accountOnly
   rescueMissedDay = accountOnly
-  awardCoopSkip = accountOnly
   confirmThankYou = accountOnly
   savePushSubscription = accountOnly
   removePushSubscription = accountOnly

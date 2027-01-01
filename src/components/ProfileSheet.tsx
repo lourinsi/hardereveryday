@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { cx } from '../lib/cx'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
-import { RescuesUsed, StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
+import { SavesUsed, StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
 import { ChunkyButton, Sheet } from './ui'
 
 const EMOJIS = ['🐶', '🦁', '🦊', '🐼', '🐨', '🐯', '🐸', '🐵', '🐰', '🐻', '🐧', '🦄', '🐙', '🐢', '🦖', '🐱']
@@ -24,7 +24,7 @@ function MyGame() {
       <div className="flex flex-wrap items-center gap-1.5">
         <StatusPills person={me} />
         {/* PICTURE/VIDEO OFF: <VideoStreak person={me} /> */}
-        <RescuesUsed person={me} date={today} />
+        <SavesUsed person={me} date={today} />
       </div>
     </section>
   )

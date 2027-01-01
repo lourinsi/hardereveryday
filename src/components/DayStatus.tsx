@@ -3,13 +3,10 @@ import { useState } from 'react'
 import * as E from '../lib/harderEveryday'
 import { dayList, dayPhrase, namesOf } from '../lib/notifications'
 import {
-  doneElsewhere,
   endingOf,
   findLogIn,
   graceUsed,
-  hasAllHelpers,
   helpWillCount,
-  helpersOf,
   helpingOn,
   isOpenLate,
   isWaiting,
@@ -50,7 +47,7 @@ function restedAs(log: DailyLog, today: E.ISODate, sources: readonly E.ISODate[]
  * Banner for a settled / special day: mine, or a friend's (read-only, from the Calendar's Date View).
  */
 export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLog | undefined; person: Profile }) {
-  const { snapshot, me, today, activeGroup, otherGroups } = useApp()
+  const { snapshot, me, today, groups } = useApp()
   const isMe = person.id === me.id
   // PICTURE/VIDEO OFF (with isLive from useApp): ticking it off on the day itself, and on any settled day after it.
   // const settled = E.isSettledStatus(log?.status)
@@ -74,8 +71,8 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
           title={isMe ? "Eliminated: you're out, libre food time!" : `${person.display_name} is eliminated and owes the group libre food`}
         >
           {person.eliminated_reason ?? 'Eliminated.'}
-          {isMe && ' You can keep logging workouts for fun. Only the group’s owner can bring you back, in Rules → Group admin.'}
-          {isMe && otherGroups.length > 0 && ` This only counts in ${activeGroup?.name ?? 'this group'}: your other group goes on.`}
+          {isMe && ' You can keep logging workouts for fun. Only a group’s owner can bring you back, in Rules → Group admin.'}
+          {isMe && groups.length > 1 && ` You're out in all your groups, and owe each of them libre food.`}
         </Notice>
         {forFun}
       </>
@@ -104,7 +101,7 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
           {r?.late ? (isMe ? 'A friend saved you!' : `${person.display_name} was saved!`) : isMe ? 'A friend helped you!' : `${person.display_name} got help!`}
         </div>
         <p className="text-sm font-bold text-ink-soft">
-          {r ? `${r.late ? 'Missed, and done the day after' : 'Carried'} by ${nameOf(snapshot, r.savior_1_id)}${r.savior_2_id ? ` + ${nameOf(snapshot, r.savior_2_id)}` : ''}.` : ''}
+          {r ? `${r.late ? 'Missed, and done the day after' : 'Carried'} by ${nameOf(snapshot, r.savior_1_id)}.` : ''}
           {isMe && ' Pay the thank-you tax below.'}
         </p>
         {/* PICTURE/VIDEO OFF: {videoToggle} */}
@@ -128,7 +125,7 @@ export function DayBanner({ date, log, person }: { date: E.ISODate; log: DailyLo
       : later
         ? 'Cleared, logged late'
         : log.resolved_via === 'elsewhere'
-          ? 'Worked out in another group'
+          ? 'Worked out on your own'
           : 'CLEARED! Day done.'
     return (
       <Notice tone={special ? 'violet' : 'mint'} icon={<span className="text-2xl">{special ? '🌟' : later ? '⏳' : '🎉'}</span>} title={title}>
@@ -154,25 +151,22 @@ export function PulledSkipNotice({ log, person }: { log: DailyLog; person: Profi
 
 /** Where the help I'm getting that day stands. The card itself is on the same page. */
 function MyHelpLine({ r }: { r: RescueRequest }) {
-  const { snapshot, world, isLive, activeGroup } = useApp()
-  const helpers = namesOf(snapshot, helpersOf(r))
+  const { snapshot, isLive } = useApp()
+  const helper = namesOf(snapshot, [r.savior_1_id])
   const isToday = isLive(r.request_date)
-  const done = isToday && helpWillCount(snapshot, r, (id) => doneElsewhere(world, snapshot.groupId, id, r.request_date))
-  const text = isWaiting(r)
-    ? `${helpers} offered to do this workout for you. Say yes or no above.`
-    : !r.savior_1_id
-      ? `You asked ${activeGroup?.name ?? 'your group'} for help. You get a 🔔 when someone takes it.`
-      : hasAllHelpers(r)
-        ? done
-          ? `${helpers} did this workout for you. It counts by itself at ${E.CUTOFF}.`
-          : `${helpers} will do this workout for you.${isToday ? ` It counts if they finish it before ${E.CUTOFF}.` : ''}`
-        : `${helpers} is in, but this co-op still needs a second helper.`
+  const text = !r.savior_1_id
+    ? 'You asked your friends for help. You get a 🔔 when someone takes it.'
+    : isWaiting(r)
+      ? `${helper} offered to do this workout for you. Say yes or no above.`
+      : isToday && helpWillCount(snapshot, r)
+        ? `${helper} did this workout for you. It counts by itself at ${E.CUTOFF}.`
+        : `${helper} will do this workout for you.${isToday ? ` It counts if they finish it before ${E.CUTOFF}.` : ''}`
   return <p className="text-sm font-extrabold text-sky-ink">🤝 {text}</p>
 }
 
 /** Use-a-skip / ask-for-help card for a PENDING day. */
 export function SkipCard({ date }: { date: E.ISODate }) {
-  const { snapshot, world, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet, practice, guest } = useApp()
+  const { snapshot, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet, practice, guest } = useApp()
   const [confirm, setConfirm] = useState(false)
   const info = E.getDayInfo(date)
   const wallet = walletOf(snapshot, me.id, date)
@@ -182,7 +176,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
   const day = dayPhrase(date, today)
   const ask = () => {
     if (!activeGroup) return
-    const asked = practice ? "That's how you ask for help! This was practice, so nobody hears about it." : `Asked ${activeGroup.name} for help ${day}. They each get a 🔔 🤝`
+    const asked = practice ? "That's how you ask for help! This was practice, so nobody hears about it." : `Asked your friends for help ${day}. They each get a 🔔 🤝`
     void run(() => backend.requestRescue(date, activeGroup.id), asked)
   }
 
@@ -276,7 +270,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
     const left = scheduledSkips(snapshot, me.id, today, date).filter((x) => x.affordable)
     const broken = planned.filter((x) => x.affordable && !left.some((y) => y.date === x.date)).map((x) => x.date)
     // With every skip set aside, leaving today open isn't covered.
-    const uncovered = !sos && !doneElsewhere(world, snapshot.groupId, me.id, date) && ['MISSED', 'OUT'].includes(endingOf(snapshot, me, today))
+    const uncovered = !sos && ['MISSED', 'OUT'].includes(endingOf(snapshot, me, today))
     return (
       <section data-tour="rest" className="card flex flex-col items-center gap-3 p-4 sm:flex-row">
         <div className="flex-1 text-center sm:text-left">
@@ -322,11 +316,6 @@ export function SkipCard({ date }: { date: E.ISODate }) {
                 {E.MONTH_NAMES[info.monthIndex]}.
               </p>
             )}
-            {activeGroup && (
-              <Notice tone="amber" icon={<span className="text-xl">🎟️</span>}>
-                This uses your {activeGroup.name} skips only.
-              </Notice>
-            )}
             <div className="flex gap-2">
               <ChunkyButton tone="white" className="flex-1" onClick={() => setConfirm(false)}>
                 Keep grinding
@@ -362,7 +351,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
       </p>
       {!sos && activeGroup && (
         <ChunkyButton data-tour="rest-tap" tone="sos" disabled={busy} onClick={ask}>
-          Ask {activeGroup.emoji} {activeGroup.name} for help
+          Ask your friends for help
         </ChunkyButton>
       )}
       {!sos && !activeGroup && !guest && (

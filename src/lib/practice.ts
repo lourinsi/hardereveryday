@@ -1,10 +1,10 @@
 import * as E from './harderEveryday'
-import { newLog, walletOf, workoutPatch } from './selectors'
+import { newLog, sameGameAs, walletOf, workoutPatch } from './selectors'
 import { BackendError, type Backend, type DailyLog, type Snapshot, type World } from './types'
 
 /**
  * Practice, during the guided tour: what someone tries out shows on the real pages, on top of what is loaded, and is gone
- * when the tour moves on. None of it reaches the server, or the demo's data. My days in the group on screen, by date.
+ * when the tour moves on. None of it reaches the server, or the demo's data. My days, by date.
  */
 export type Practice = Readonly<Record<E.ISODate, Partial<DailyLog>>>
 
@@ -31,14 +31,17 @@ export const UNTOUCHED: Partial<DailyLog> = {
 }
 
 export function withPractice(w: World, groupId: string, practice: Practice): World {
-  const mine = (l: DailyLog) => l.user_id === w.meId && l.group_id === groupId
+  const same = sameGameAs(w, groupId)
+  const mine = (l: DailyLog) => l.user_id === w.meId && same.includes(l.group_id)
   const plan = w.accounts.find((a) => a.id === w.meId)?.day_plan
   const dates = Object.keys(practice)
   if (dates.length === 0) return w
-  const practised = dates.map((date) => ({
-    ...(w.logs.find((l) => mine(l) && l.log_date === date) ?? newLog(groupId, w.meId, date, E.planDayType(plan, date))),
-    ...practice[date],
-  }))
+  const practised = same.flatMap((g) =>
+    dates.map((date) => ({
+      ...(w.logs.find((l) => l.user_id === w.meId && l.group_id === g && l.log_date === date) ?? newLog(g, w.meId, date, E.planDayType(plan, date))),
+      ...practice[date],
+    })),
+  )
   return { ...w, logs: [...w.logs.filter((l) => !(mine(l) && practice[l.log_date])), ...practised] }
 }
 
@@ -54,6 +57,10 @@ export function practiceBackend(backend: Backend, read: () => Snapshot | null, e
       })
       return { status, specialBonus: markFinished && special ? E.SPECIAL_EVENT_BONUS : undefined }
     },
+    async undoWorkout(_groupId, date) {
+      edit(date, UNFINISHED)
+      return { expiring: 0, reserved: 0, takenBack: 0 }
+    },
     async setVideoPosted(_groupId, date, posted) {
       edit(date, { video_posted: posted })
     },
@@ -67,19 +74,15 @@ export function practiceBackend(backend: Backend, read: () => Snapshot | null, e
     async requestRescue() {
       return 'practice'
     },
-    async offerHelp(targetUserId, date, groupId, mode) {
+    async offerHelp(targetUserId, date, groupId) {
       return {
         id: 'practice',
         group_id: groupId,
         request_date: date,
         target_user_id: targetUserId,
-        mode,
         status: 'OPEN',
         savior_1_id: read()?.meId ?? null,
         savior_1_share_units: 0,
-        savior_2_id: null,
-        savior_2_share_units: 0,
-        skip_recipient_id: null,
         fb_story_posted: false,
         ig_story_posted: false,
         created_at: new Date().toISOString(),

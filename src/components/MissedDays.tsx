@@ -2,7 +2,7 @@ import { Bot, Check, LifeBuoy, Moon, Ticket } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { dayList, namesOf, waysOut } from '../lib/notifications'
+import { dayList, waysOut } from '../lib/notifications'
 import {
   canBeSaved,
   cutoffPlan,
@@ -10,14 +10,12 @@ import {
   findLogIn,
   friendsOf,
   fundsFor,
-  helpersOf,
   lateDays,
   owedDays,
   plannedRests,
-  rescueForTarget,
-  rescuesReceived,
   scheduledSkips,
   skipsUsedText,
+  whyNoMoreSaves,
 } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { Checkbox, ChunkyButton, Sheet } from './ui'
@@ -84,7 +82,7 @@ function LateForm({ date, success }: { date: E.ISODate; success: string }) {
   )
 }
 
-/** Asks my group to save yesterday's missed day, once. Nothing where that can't happen. */
+/** Asks my friends to save yesterday's missed day, once. Nothing where that can't happen. */
 function AskFriends({ date }: { date: E.ISODate }) {
   const { snapshot, me, today, backend, run, busy, activeGroup } = useApp()
   if (!activeGroup || friendsOf(snapshot).length === 0 || !canBeSaved(snapshot, me.id, date, today)) return null
@@ -97,7 +95,7 @@ function AskFriends({ date }: { date: E.ISODate }) {
       tone="white"
       size="sm"
       disabled={busy}
-      onClick={() => void run(() => backend.askToSave(snapshot.groupId, date), `Asked ${activeGroup.name} to save ${day}. They each get a 🔔`)}
+      onClick={() => void run(() => backend.askToSave(snapshot.groupId, date), `Asked your friends to save ${day}. They each get a 🔔`)}
     >
       <LifeBuoy className="size-4" /> Ask a friend to save it
     </ChunkyButton>
@@ -192,7 +190,7 @@ function SkipSheet({ date, onClose }: { date: E.ISODate; onClose: () => void }) 
               <p className="text-sm font-bold">
                 {me.status === 'GRACE'
                   ? `Do it yourself after all and log it late, before ${E.formatCutoff(me.grace_deadline_date ?? '')}.`
-                  : `Friends can only save a day on the day after it, and not more than ${E.MAX_RESCUES_PER_MONTH} a month.`}
+                  : `Friends can only save a day on the day after it, and not more than ${E.MAX_RESCUES_PER_MONTH} times a month.`}
               </p>
             )}
           </>
@@ -299,17 +297,10 @@ function OwedDays({ owed, deadline }: { owed: E.ISODate[]; deadline: E.ISODate }
 
   // A friend can still save yesterday, today.
   const yesterday = E.addDays(today, -1)
-  const half = rescueForTarget(snapshot, me.id, yesterday)
-  const full = rescuesReceived(snapshot, me.id, yesterday) >= E.MAX_RESCUES_PER_MONTH
   const day = E.formatShortDate(yesterday)
-  const friends = !activeGroup || !owed.includes(yesterday)
-    ? null
-    : full
-      ? `${E.MAX_RESCUES_PER_MONTH}/${E.MAX_RESCUES_PER_MONTH} monthly rescues used, so friends can't save ${day}.`
-      : half
-        ? `${namesOf(snapshot, helpersOf(half))} did half of ${day}. A second friend has to do the rest before ${E.CUTOFF}.`
-        : null
-  const save = (mode: E.RescueMode) => void run(() => demo!.saveMe(snapshot.groupId, mode), `${day} is saved (demo) 🛟`)
+  const savable = !!activeGroup && owed.includes(yesterday)
+  const noMore = savable ? whyNoMoreSaves(snapshot, me.id, yesterday) : null
+  const save = () => void run(() => demo!.saveMe(), `${day} is saved (demo) 🛟`)
 
   return (
     <section
@@ -336,19 +327,12 @@ function OwedDays({ owed, deadline }: { owed: E.ISODate[]; deadline: E.ISODate }
           <MissedDay key={d} date={d} />
         ))}
       </ul>
-      {friends && <p className="text-sm font-bold">🛟 {friends}</p>}
+      {noMore && <p className="text-sm font-bold">🛟 {noMore}</p>}
       <p className="text-sm font-extrabold">If nothing changes by then, {otherwise}</p>
-      {demo && activeGroup && owed.includes(yesterday) && !full && (
-        <div className="flex flex-wrap gap-2">
-          <ChunkyButton tone="white" size="sm" disabled={busy} onClick={() => save('SOLO')}>
-            <Bot className="size-4" /> A friend saves {day}
-          </ChunkyButton>
-          {!half && (
-            <ChunkyButton tone="white" size="sm" disabled={busy} onClick={() => save('COOP')}>
-              <Bot className="size-4" /> Two friends (co-op)
-            </ChunkyButton>
-          )}
-        </div>
+      {demo && savable && !noMore && (
+        <ChunkyButton tone="white" size="sm" disabled={busy} onClick={save}>
+          <Bot className="size-4" /> A friend saves {day}
+        </ChunkyButton>
       )}
     </section>
   )

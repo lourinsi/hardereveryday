@@ -3,15 +3,15 @@
  * bundled (`npm run email:build`), so an email says exactly what the bell says.
  */
 import * as E from './harderEveryday'
-import { bellItems, type BellItem } from './notifications'
-import { myGroups, myPlayerIn, personalSpace } from './selectors'
+import { bellItems, itemGroups, type BellItem } from './notifications'
+import { myGroups } from './selectors'
 import type { BellSection, World } from './types'
 
 /** Opens the app on its notification settings. */
 export const NOTIFICATIONS_HASH = '#rules?notifications'
 
 /** What email_batch in supabase/schema.sql hands out: the data of all players, and where to reach them. */
-export type EmailBatch = Omit<World, 'meId' | 'transactions' | 'pushKey' | 'emails' | 'months'> & {
+export type EmailBatch = Omit<World, 'meId' | 'transactions' | 'pushKey' | 'emails' | 'months' | 'results'> & {
   months: string[]
   people: { id: string; email: string }[]
   /** The address the app says emails come from; null until the first time it works. */
@@ -50,7 +50,7 @@ function worldOf(batch: EmailBatch, meId: string): World {
     accounts: batch.accounts.filter((a) => mates.has(a.id)),
     wallets: here(batch.wallets),
     logs: here(batch.logs),
-    rescues: here(batch.rescues),
+    rescues: batch.rescues.filter((r) => mine.has(r.group_id) || mates.has(r.target_user_id)),
     transactions: [],
     // Whether they have seen it in the app already makes no difference.
     notifications: here(batch.notifications)
@@ -60,6 +60,7 @@ function worldOf(batch: EmailBatch, meId: string): World {
     pushKey: null,
     emails: null,
     months: batch.months,
+    results: null,
   }
 }
 
@@ -83,9 +84,7 @@ export function draftEmails(batch: EmailBatch, nowMs: number): Draft[] {
     const account = world.accounts.find((a) => a.id === id)
     if (!account) return []
     const groups = myGroups(world)
-    // Big days are the same in every group, but what they come to depends on how that day is planned there.
-    const game = groups.find((g) => myPlayerIn(world, g.id)?.status !== 'ELIMINATED') ?? groups[0] ?? personalSpace(world)
-    const items = bellItems(world, today, game?.id ?? '', new Set(), E.isEvening(nowMs))
+    const items = bellItems(world, today, new Set(), E.isEvening(nowMs))
       .filter((x) => x.unread && (x.section !== 'NEWS' || (!!x.at && nowMs - Date.parse(x.at) < NEWS_MS)))
       .map((x) => ({ ...x, keys: emailKeys(x.key) }))
     return [{ userId: id, to: email, sections: account.email_sections, items, groups }]
@@ -103,7 +102,7 @@ const shorten = (text: string, max: number) => ([...text].length > max ? `${[...
 function linkOf(x: BellItem, today: E.ISODate): string {
   if (x.tab === 'friends') return '#friends'
   if (!x.date || x.date === today || !E.isInChallenge(x.date)) return '#today'
-  return `#calendar?${new URLSearchParams({ date: x.date, friend: 'you', ...(x.groupId && { group: x.groupId }) })}`
+  return `#calendar?${new URLSearchParams({ date: x.date, friend: 'you', ...(x.groupIds[0] && { group: x.groupIds[0] }) })}`
 }
 
 /** One email with everything that is new, the most urgent first. `appUrl` has no slash at the end. */
@@ -118,10 +117,7 @@ export function composeEmail(
   // That I am out comes before a friend who is.
   const first = items.find((x) => x.section === items[0].section && x.actorId === userId) ?? items[0]
   const more = items.length > 1 ? ` (+${items.length - 1} more)` : ''
-  const groupOf = (x: BellItem) => {
-    const g = groups.length > 1 && groups.find((g) => g.id === x.groupId)
-    return g ? `${g.emoji} ${g.name}` : ''
-  }
+  const groupOf = (x: BellItem) => itemGroups(x, groups)
   const sections = (Object.keys(HEADINGS) as BellSection[])
     .map((id) => ({ title: HEADINGS[id], rows: items.filter((x) => x.section === id) }))
     .filter((s) => s.rows.length > 0)

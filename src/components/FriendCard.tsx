@@ -2,7 +2,7 @@ import { HeartHandshake } from 'lucide-react' // PICTURE/VIDEO OFF: Video, Video
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { badgeFor, canHelp, findLogIn, firstDayOf, helpersOf, nameOf, rescueForTarget, summaryOfLog } from '../lib/selectors'
+import { badgeFor, canHelp, findLogIn, firstDayOf, nameOf, rescueForTarget, summaryOfLog } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
@@ -69,10 +69,7 @@ export function FriendCard({ profile, date, onHelp }: { profile: Profile; date: 
           </span>
         )}
         {badge === 'SAVED' && rescue && (
-          <span>
-            Carried by {nameOf(snapshot, rescue.savior_1_id)}
-            {rescue.savior_2_id && ` + ${nameOf(snapshot, rescue.savior_2_id)}`}
-          </span>
+          <span>Carried by {nameOf(snapshot, rescue.savior_1_id)}</span>
         )}
         {badge === 'SOS' && (
           <span className="rounded-lg border-2 border-amber-pop/60 bg-amber-wash px-2 py-0.5 text-xs text-amber-ink">
@@ -87,7 +84,7 @@ export function FriendCard({ profile, date, onHelp }: { profile: Profile; date: 
         )}
         {badge === 'NOT_YET' && !summary && <span className="text-ink-soft">No log yet</span>}
         {badge === 'HELP' && !summary && rescue && (
-          <span className="text-ink-soft">{rescue.savior_1_id ? `From ${helpersOf(rescue).map((id) => nameOf(snapshot, id, 'you')).join(' and ')}` : 'Needs a helper'}</span>
+          <span className="text-ink-soft">{rescue.savior_1_id ? `From ${nameOf(snapshot, rescue.savior_1_id, 'you')}` : 'Needs a helper'}</span>
         )}
         {badge === 'ELIMINATED' && <span className="text-ink-soft">Owes the group libre food</span>}
         {badge === 'BEFORE' && <span className="text-ink-soft">First day: {E.formatShortDate(firstDayOf(profile))}</span>}

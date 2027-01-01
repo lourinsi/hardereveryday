@@ -1,5 +1,5 @@
 import * as E from './harderEveryday.ts'
-import type { DailyLog, Group, GroupMember, GroupPlayer, MonthlyWallet, Profile, RescueRequest, Snapshot, World } from './types.ts'
+import type { Account, DailyLog, Group, GroupMember, GroupPlayer, MonthlyWallet, PlayerResult, Profile, RescueRequest, Snapshot, World } from './types.ts'
 
 /** A game's days by person and date. Every change comes as a new list, so a list only has to be sorted out once. */
 const logIndexes = new WeakMap<Snapshot['logs'], Map<string, DailyLog>>()
@@ -13,9 +13,12 @@ export function findLogIn({ logs }: Snapshot, userId: string, date: E.ISODate): 
   return index.get(`${userId}|${date}`)
 }
 
+/** Anyone I share a group with, also when they aren't in the one on screen. */
+export const personIn = (s: Snapshot, userId: string | null | undefined): Profile | undefined => s.mates.find((p) => p.id === userId)
+
 /** What someone's day is: strength or cardio. Their own pick, or what their plan says. */
 export const dayTypeIn = (s: Snapshot, userId: string, date: E.ISODate): E.DayType =>
-  findLogIn(s, userId, date)?.day_type ?? E.planDayType(s.profiles.find((p) => p.id === userId)?.day_plan, date)
+  findLogIn(s, userId, date)?.day_type ?? E.planDayType(personIn(s, userId)?.day_plan, date)
 
 /** The mission of someone's day: the Regular one, or the Special Event if that's what they are on. */
 export function missionIn(s: Snapshot, userId: string, date: E.ISODate): E.Mission {
@@ -57,7 +60,7 @@ export function newLog(groupId: string, userId: string, date: E.ISODate, type: E
   }
 }
 
-/** Someone who has just joined a group, as the database would create them: every day before their first one is closed. */
+/** Someone who has just joined their first group, as the database would create them: every day before their first one is closed. */
 export const newPlayer = (groupId: string, userId: string, joinedAt: string): GroupPlayer => ({
   group_id: groupId,
   user_id: userId,
@@ -75,17 +78,21 @@ export const newPlayer = (groupId: string, userId: string, joinedAt: string): Gr
   joined_at: joinedAt,
 })
 
-/** The first day that counts for someone in this group: the date they joined, or Day 1. */
+/** The first day that counts for someone: the date they joined their first group, or Day 1. */
 export const firstDayOf = (p: Pick<GroupPlayer, 'joined_at'>): E.ISODate => E.firstDay(Date.parse(p.joined_at))
 
 /** A day from before they joined: nothing was due then, so nothing is missing. */
 export const isBeforeStart = (p: Pick<GroupPlayer, 'joined_at'>, date: E.ISODate) => date < firstDayOf(p)
 
-/** My log in one of my groups, whichever is on screen. */
+/** The groups that show the same game as this one: all of mine, or "Just me" by itself. */
+export const sameGameAs = (w: World, groupId: string): string[] => {
+  const mine = myGroups(w).map((g) => g.id)
+  return mine.includes(groupId) ? mine : [groupId]
+}
+
+/** My log as one of my groups, or "Just me", has it. */
 export const myLogIn = (w: World, groupId: string, date: E.ISODate) =>
   w.logs.find((l) => l.user_id === w.meId && l.group_id === groupId && l.log_date === date)
-
-export const myPlayerIn = (w: World, groupId: string) => w.players.find((p) => p.user_id === w.meId && p.group_id === groupId)
 
 type WorkoutColumns = 'pushups' | 'pullups' | 'squats' | 'distance_km' | 'plank_seconds' | 'jumps'
 
@@ -107,26 +114,28 @@ export const workoutPatch = (m: E.Mission, v: E.WorkoutValues): DayPatch => ({
   jumps: v.jumps,
 })
 
-/** My just-tapped changes on top of what is loaded, so the screen doesn't wait for the server. */
+/** My just-tapped changes on top of what is loaded, so the screen doesn't wait for the server. They show in all my groups, like the real thing. */
 export function withDayEdits(w: World, edits: readonly { groupId: string; date: E.ISODate; patch: DayPatch }[]): World {
   if (edits.length === 0) return w
   const plan = w.accounts.find((a) => a.id === w.meId)?.day_plan
   const logs = [...w.logs]
   for (const { groupId, date, patch } of edits) {
-    const i = logs.findIndex((l) => l.user_id === w.meId && l.group_id === groupId && l.log_date === date)
-    if (i < 0) logs.push({ ...newLog(groupId, w.meId, date, E.planDayType(plan, date)), ...patch })
-    else if (logs[i].status === 'PENDING') logs[i] = { ...logs[i], ...patch }
+    for (const g of sameGameAs(w, groupId)) {
+      const i = logs.findIndex((l) => l.user_id === w.meId && l.group_id === g && l.log_date === date)
+      if (i < 0) logs.push({ ...newLog(g, w.meId, date, E.planDayType(plan, date)), ...patch })
+      else if (logs[i].status === 'PENDING') logs[i] = { ...logs[i], ...patch }
+    }
   }
   return { ...w, logs }
 }
 
-/** Where I stand on a day in one of my groups: what the group menu and the "other group" card go by. */
+/** Where I stand on a day: what the group menu goes by. */
 // PICTURE/VIDEO OFF: also 'VIDEO', for a settled day without its picture/video.
 export type MyDay = 'OUT' | 'TODO' | 'SKIP_PLANNED' | 'DONE' | 'MISSED'
 
-export function myDayIn(w: World, groupId: string, date: E.ISODate): MyDay {
-  if (myPlayerIn(w, groupId)?.status === 'ELIMINATED') return 'OUT'
-  const log = myLogIn(w, groupId, date)
+export function myDay(s: Snapshot, date: E.ISODate): MyDay {
+  if (!stillIn(s, s.meId)) return 'OUT'
+  const log = findLogIn(s, s.meId, date)
   if (log?.status === 'MISSED') return 'MISSED'
   // PICTURE/VIDEO OFF: if (E.isSettledStatus(log?.status)) return log?.video_posted ? 'DONE' : 'VIDEO'
   if (E.isSettledStatus(log?.status)) return 'DONE'
@@ -134,7 +143,7 @@ export function myDayIn(w: World, groupId: string, date: E.ISODate): MyDay {
 }
 
 export const isInvolved = (r: RescueRequest, userId: string) =>
-  r.target_user_id === userId || r.savior_1_id === userId || r.savior_2_id === userId
+  r.target_user_id === userId || r.savior_1_id === userId
 
 export const membersOf = (w: { groupMembers: GroupMember[] }, groupId: string) => w.groupMembers.filter((m) => m.group_id === groupId)
 
@@ -150,30 +159,77 @@ export function myGroups(w: World): Group[] {
 /** My private "Just me" space, played while I'm in no friend group. */
 export const personalSpace = (w: World) => w.groups.find((g) => g.personal_of === w.meId)
 
-/** One group's game: its members (me first) with their status and skips there, and only what happened in it. */
-export function scopeToGroup(w: World, groupId: string): Snapshot {
-  const accounts = new Map(w.accounts.map((a) => [a.id, a]))
-  const players = new Map(w.players.filter((p) => p.group_id === groupId).map((p) => [p.user_id, p]))
-  const videos = new Map(w.videos.filter((v) => v.group_id === groupId).map((v) => [v.user_id, v]))
-  const profiles: Profile[] = []
-  for (const { user_id, joined_at } of membersOf(w, groupId)) {
-    const account = accounts.get(user_id)
-    if (!account) continue
-    const player = players.get(user_id) ?? newPlayer(groupId, user_id, joined_at)
-    profiles.push({ ...player, ...account, videos: videos.get(user_id) ?? { verified: 0, streak: 0 } })
+/** The groups of mine that someone is in as well (for me: all of them), in the order I joined them. */
+export const groupsWith = (w: World, userId: string): Group[] => myGroups(w).filter((g) => membersOf(w, g.id).some((m) => m.user_id === userId))
+
+type Games = Omit<Snapshot, 'groupId' | 'profiles'>
+const games = new WeakMap<World, Games>()
+
+/** The game of everyone I share a group with, me included, once each. It is the same in every group, so one that they are in with me will do. */
+function gamesOf(w: World): Games {
+  const known = games.get(w)
+  if (known) return known
+  const where = new Map(w.accounts.map((a) => [a.id, groupsWith(w, a.id)[0]?.id]))
+  const here = <T extends { group_id: string; user_id: string }>(rows: readonly T[]) => rows.filter((x) => where.get(x.user_id) === x.group_id)
+  const made: Games = {
+    meId: w.meId,
+    mates: peopleOf(w, here(w.players), here(w.videos), where),
+    wallets: here(w.wallets),
+    logs: here(w.logs),
+    rescues: w.rescues,
+    transactions: here(w.transactions),
+    months: w.months,
   }
-  profiles.sort((a, b) => Number(b.id === w.meId) - Number(a.id === w.meId) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
-  const ids = new Set(profiles.map((p) => p.id))
+  games.set(w, made)
+  return made
+}
+
+function peopleOf(w: World, players: GroupPlayer[], videos: World['videos'], where: ReadonlyMap<string, string | undefined>): Profile[] {
+  const meFirst = (a: Account, b: Account) =>
+    Number(b.id === w.meId) - Number(a.id === w.meId) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
+  return [...w.accounts].sort(meFirst).flatMap((account) => {
+    const groupId = where.get(account.id)
+    const member = w.groupMembers.find((m) => m.group_id === groupId && m.user_id === account.id)
+    if (!groupId || !member) return []
+    const player = players.find((p) => p.user_id === account.id) ?? newPlayer(groupId, account.id, member.joined_at)
+    return [{ ...player, ...account, videos: videos.find((v) => v.user_id === account.id) ?? { verified: 0, streak: 0 } }]
+  })
+}
+
+/** What the screen shows: the people of one of my groups (or only me, in "Just me"), and everyone's game. */
+export function scopeToGroup(w: World, groupId: string): Snapshot {
+  if (groupId !== personalSpace(w)?.id) {
+    const all = gamesOf(w)
+    const members = new Set(membersOf(w, groupId).map((m) => m.user_id))
+    return { ...all, groupId, profiles: all.mates.filter((p) => members.has(p.id)) }
+  }
+  const here = <T extends { group_id: string; user_id: string }>(rows: readonly T[]) => rows.filter((x) => x.group_id === groupId && x.user_id === w.meId)
+  const mates = peopleOf(w, here(w.players), here(w.videos), new Map([[w.meId, groupId]]))
   return {
     meId: w.meId,
     groupId,
-    profiles,
-    wallets: w.wallets.filter((x) => x.group_id === groupId && ids.has(x.user_id)),
-    logs: w.logs.filter((l) => l.group_id === groupId && ids.has(l.user_id)),
-    rescues: w.rescues.filter((x) => x.group_id === groupId),
-    transactions: w.transactions.filter((t) => t.group_id === groupId),
+    profiles: mates,
+    mates,
+    wallets: here(w.wallets),
+    logs: here(w.logs),
+    rescues: [],
+    transactions: here(w.transactions),
     months: w.months,
   }
+}
+
+/** The same for all my groups at once, everyone in them counted once: what the bell and the emails go by. */
+export function scopeToMates(w: World): Snapshot | null {
+  const [first] = myGroups(w)
+  if (first) return { ...gamesOf(w), groupId: first.id, profiles: gamesOf(w).mates }
+  const solo = personalSpace(w)
+  return solo ? scopeToGroup(w, solo.id) : null
+}
+
+/** The list of winners of the group on screen once the year is over: whoever is still in, by points, and whoever is out. */
+export function winnersOf(s: Snapshot, results: readonly PlayerResult[]): { winners: (Profile & PlayerResult & { place: number })[]; out: (Profile & PlayerResult)[] } {
+  const rows = s.profiles.map((p) => ({ ...p, ...(results.find((r) => r.group_id === s.groupId && r.user_id === p.id) ?? { ...E.resultsOf([]), group_id: s.groupId, user_id: p.id }) }))
+  return { winners: E.ranked(rows.filter((x) => !E.isOut(x.status))), out: rows.filter((x) => E.isOut(x.status)).sort((a, b) => b.points - a.points) }
 }
 
 export function valuesOfLog(log: DailyLog | undefined): E.WorkoutValues {
@@ -257,7 +313,7 @@ export function freeAtClose(planned: readonly E.ISODate[], wallets: readonly Mon
 export function walletOf(s: Snapshot, userId: string, date: E.ISODate): E.WalletState & { hasWallet: boolean } {
   const wallets = s.wallets.filter((x) => x.user_id === userId)
   const w = wallets.find((x) => x.year_month === E.yearMonthOf(date))
-  const p = s.profiles.find((x) => x.id === userId)
+  const p = personIn(s, userId)
   return { expiringLeft: w?.expiring_skips_left ?? 0, banked: E.bankedOn(date, p?.banked_skips ?? 0, wallets), hasWallet: !!w }
 }
 
@@ -269,7 +325,7 @@ export function monthSkipsLeft(s: Snapshot, userId: string, date: E.ISODate, tod
   const ym = E.yearMonthOf(date)
   const w = s.wallets.find((x) => x.user_id === userId && x.year_month === ym)
   if (w) return w.expiring_skips_left
-  const out = s.profiles.find((p) => p.id === userId)?.status === 'ELIMINATED'
+  const out = personIn(s, userId)?.status === 'ELIMINATED'
   return out || ym < E.yearMonthOf(today) ? 0 : E.EXPIRING_SKIPS_PER_MONTH
 }
 
@@ -284,7 +340,7 @@ export function reservedSkips(s: Snapshot, userId: string, today: E.ISODate): nu
  * day that isn't scheduled yet, to show what it would use.
  */
 export function scheduledSkips(s: Snapshot, userId: string, today: E.ISODate, withDate?: E.ISODate): E.ScheduledSkip[] {
-  const person = s.profiles.find((p) => p.id === userId)
+  const person = personIn(s, userId)
   if (!person || E.isOut(person.status)) return []
   const dates = new Set(plannedRests(s.logs, userId))
   if (withDate) dates.add(withDate)
@@ -298,7 +354,7 @@ export const plannedRests = (logs: readonly DailyLog[], userId: string): E.ISODa
 
 /** The expiring skips a month came with for someone: fewer for the one they joined in. A month before that shows the usual 4, unused. */
 export function monthAllowance(s: Snapshot, userId: string, date: E.ISODate): number {
-  const person = s.profiles.find((p) => p.id === userId)
+  const person = personIn(s, userId)
   const first = person && firstDayOf(person)
   return !first || E.yearMonthOf(date) < E.yearMonthOf(first) ? E.EXPIRING_SKIPS_PER_MONTH : E.expiringSkipsFor(first, date)
 }
@@ -336,7 +392,7 @@ export function lacksSkipsFor(s: Snapshot, userId: string, today: E.ISODate, dat
 export function perfectMonth(s: Snapshot, userId: string, date: E.ISODate, today: E.ISODate): 'EARNED' | 'ON_TRACK' | null {
   const ym = E.yearMonthOf(date)
   if (ym > E.yearMonthOf(today) || (s.months && !s.months.includes(ym))) return null
-  const person = s.profiles.find((p) => p.id === userId)
+  const person = personIn(s, userId)
   if (person && !E.isFullMonth(firstDayOf(person), date)) return null
   const logs = new Map(s.logs.filter((l) => l.user_id === userId && E.yearMonthOf(l.log_date) === ym).map((l) => [l.log_date, l]))
   if (ym < E.yearMonthOf(today)) return E.isPerfectMonth(date, (d) => E.isOwnWorkout(logs.get(d))) ? 'EARNED' : null
@@ -383,11 +439,11 @@ export const skipsUsedText = (expiring: number, reserved: number): string =>
   `${[expiring > 0 && `${expiring} expiring`, reserved > 0 && `${reserved} reserved`].filter(Boolean).join(' + ')} skip${expiring + reserved === 1 ? '' : 's'}`
 
 /** In the game, missed days to sort out or not. */
-export const stillIn = (s: Snapshot, userId: string) => s.profiles.some((p) => p.id === userId && !E.isOut(p.status))
+export const stillIn = (s: Snapshot, userId: string) => s.mates.some((p) => p.id === userId && !E.isOut(p.status))
 
 /** The missed days someone still has to sort out, oldest first. */
 export function owedDays(s: Snapshot, userId: string): E.ISODate[] {
-  const start = s.profiles.find((p) => p.id === userId)?.grace_start_date
+  const start = personIn(s, userId)?.grace_start_date
   if (!start) return []
   const first = E.addDays(start, -1)
   return s.logs
@@ -419,7 +475,7 @@ export function cutoffPlan(s: Snapshot, p: Profile, today: E.ISODate): E.OwedCre
 /** How today ends for someone if nothing changes before 4:00 AM. OUT: the cutoff of days they still owe, with nothing to pay for them. */
 export type Ending = 'DONE' | 'REST' | 'SKIP' | 'MISSED' | 'OUT'
 
-/** By the rules that close the day (he_settle_player), as far as this group goes: a workout done in another one counts here too. */
+/** By the rules that close the day (he_settle_player). */
 export function endingOf(s: Snapshot, p: Profile, today: E.ISODate): Ending {
   const tomorrow = E.addDays(today, 1)
   const log = findLogIn(s, p.id, today)
@@ -469,13 +525,36 @@ export const fundsFor = (s: Snapshot, userId: string, today: E.ISODate, missed: 
 export const graceUsed = (s: Snapshot, userId: string, date: E.ISODate) =>
   !!s.wallets.find((w) => w.user_id === userId && w.year_month === E.yearMonthOf(date))?.grace_used
 
-/** Missed days friends saved for someone in the month of `date`, over all their groups. */
-export const rescuesReceived = (s: Snapshot, userId: string, date: E.ISODate) =>
-  s.wallets.find((w) => w.user_id === userId && w.year_month === E.yearMonthOf(date))?.rescues_received ?? 0
+/**
+ * How often friends do someone's day in the month of `date`, and how often they do a friend's, in all their groups together. Help that both have
+ * agreed on counts from then on. Twin of he_saves.
+ */
+export function savesIn(s: Snapshot, userId: string, date: E.ISODate): { received: number; given: number } {
+  const ym = E.yearMonthOf(date)
+  const done = s.wallets.find((w) => w.user_id === userId && w.year_month === ym)
+  const planned = s.rescues.filter((r) => r.status === 'OPEN' && r.accepted_at && r.savior_1_id && E.yearMonthOf(r.request_date) === ym)
+  return {
+    received: (done?.rescues_received ?? 0) + planned.filter((r) => r.target_user_id === userId).length,
+    given: (done?.rescues_given ?? 0) + planned.filter((r) => r.savior_1_id === userId).length,
+  }
+}
+
+const monthOf = (date: E.ISODate) => E.MONTH_NAMES[E.parseISODate(date).monthIndex]
+const timesAMonth = `${E.MAX_RESCUES_PER_MONTH} times a month`
+
+/** Why a friend of theirs can't do a day of this person any more, or null. `who`: "You", or their name. Twin of he_require_saves. */
+export const whyNoMoreSaves = (s: Snapshot, userId: string, date: E.ISODate): string | null =>
+  savesIn(s, userId, date).received < E.MAX_RESCUES_PER_MONTH
+    ? null
+    : `${userId === s.meId ? 'Friends can only save you' : `${nameOf(s, userId)} can only be saved`} ${timesAMonth}, and ${monthOf(date)} is used up.`
+
+/** Why I can't do a friend's day any more in the month of `date`, or null. */
+export const whyNoMoreHelping = (s: Snapshot, date: E.ISODate): string | null =>
+  savesIn(s, s.meId, date).given < E.MAX_RESCUES_PER_MONTH ? null : `You can only save a friend ${timesAMonth}, and ${monthOf(date)} is used up.`
 
 /** Whether friends can still save this missed day of someone's: only on the day after it, and not more often than the month allows. */
 export const canBeSaved = (s: Snapshot, userId: string, missed: E.ISODate, today: E.ISODate) =>
-  missed === E.addDays(today, -1) && rescuesReceived(s, userId, missed) < E.MAX_RESCUES_PER_MONTH
+  missed === E.addDays(today, -1) && !whyNoMoreSaves(s, userId, missed)
 
 /** The missed day of a friend that can be saved today: yesterday's. */
 export function savableDay(s: Snapshot, p: Profile, today: E.ISODate): E.ISODate | null {
@@ -485,10 +564,40 @@ export function savableDay(s: Snapshot, p: Profile, today: E.ISODate): E.ISODate
 
 /** Why I can't save this friend's missed day right now, or null when I can: rescue_missed_day's checks, said before I try. */
 export function whyNotSave(s: Snapshot, p: Profile, day: E.ISODate, today: E.ISODate): string | null {
-  if (rescuesReceived(s, p.id, day) >= E.MAX_RESCUES_PER_MONTH) return `${E.MAX_RESCUES_PER_MONTH}/${E.MAX_RESCUES_PER_MONTH} monthly rescues used`
-  if (!stillIn(s, s.meId)) return "You're out of the game in this group."
+  const noMore = whyNoMoreSaves(s, p.id, day)
+  if (noMore) return noMore
+  if (!stillIn(s, s.meId)) return "You're out of the game."
+  const mine = whyNoMoreHelping(s, day)
+  if (mine) return mine
   if (E.isInChallenge(today) && !E.isWorkoutDone(findLogIn(s, s.meId, today)?.status)) return 'Finish your own workout of today first.'
   return null
+}
+
+/** What undoing a finished workout of mine takes (E.undoCost), and why it can't be done, if so: undo_workout's checks, said before I try. */
+export function undoPlan(s: Snapshot, date: E.ISODate, today: E.ISODate): ReturnType<typeof E.undoCost> & { why: string | null } {
+  const me = personIn(s, s.meId)!
+  const log = findLogIn(s, s.meId, date)
+  const perfect = E.yearMonthOf(date) < E.yearMonthOf(today) && perfectMonth(s, s.meId, date, today) === 'EARNED'
+  const plan = E.undoCost({
+    date,
+    today,
+    firstDay: firstDayOf(me),
+    funds: fundsFor(s, s.meId, today, date),
+    reserved: me.banked_skips,
+    earned: (log?.status === 'SPECIAL_CLEARED' ? E.SPECIAL_EVENT_BONUS : 0) + (perfect ? E.PERFECT_MONTH_BONUS : 0),
+  })
+  const onTop = (log?.rescue_carry_units ?? 0) > 0 || s.rescues.some((r) => r.late && r.status === 'COMPLETED' && r.savior_1_id === s.meId && r.request_date === E.addDays(date, -1))
+  const skips = (n: number) => `${n} skip${n === 1 ? '' : 's'}`
+  const why = onTop
+    ? "You did a friend's workout on top of this one, so it can't be undone."
+    : plan.cost > 0 && E.isOut(me.status)
+      ? "You're out of the game, so there are no skips to undo it with."
+      : plan.short > 0
+        ? `Undoing it takes ${skips(plan.cost)}, and you're ${plan.short} short.`
+        : plan.spent
+          ? "You have used the reserved skips it earned you, so it can't be undone."
+          : null
+  return { ...plan, why }
 }
 
 // PICTURE/VIDEO OFF
@@ -509,20 +618,19 @@ export function rescueForTarget(s: Snapshot, userId: string, date: E.ISODate): R
   return s.rescues.find((r) => r.target_user_id === userId && r.request_date === date && r.status !== 'CANCELLED')
 }
 
-export function rescuesOn(s: Snapshot, date: E.ISODate): RescueRequest[] {
-  return s.rescues.filter((r) => r.request_date === date && r.status !== 'CANCELLED')
+/** Help that has to do with the group on screen: a friend in it gets it, or I am part of it. With `userId`: theirs, whoever it is with. */
+const concerns = (s: Snapshot, r: RescueRequest, userId?: string) =>
+  userId ? isInvolved(r, userId) : isInvolved(r, s.meId) || s.profiles.some((p) => p.id === r.target_user_id)
+
+export function rescuesOn(s: Snapshot, date: E.ISODate, userId?: string): RescueRequest[] {
+  return s.rescues.filter((r) => r.request_date === date && r.status !== 'CANCELLED' && concerns(s, r, userId))
 }
 
-export const shareOf = (r: RescueRequest, userId: string) =>
-  (r.savior_1_id === userId ? r.savior_1_share_units : 0) + (r.savior_2_id === userId ? r.savior_2_share_units : 0)
+/** The load someone does for it. */
+export const shareOf = (r: RescueRequest, userId: string) => (r.savior_1_id === userId ? r.savior_1_share_units : 0)
 
 /** Offered, and the friend hasn't said yes or no yet. */
 export const isWaiting = (r: RescueRequest) => r.status === 'OPEN' && !r.accepted_at
-
-export const helpersOf = (r: RescueRequest) => [r.savior_1_id, r.savior_2_id].filter((id) => id !== null)
-
-/** As many helpers as it takes: one, or two for a co-op. */
-export const hasAllHelpers = (r: RescueRequest) => !!r.savior_1_id && (r.mode === 'SOLO' || !!r.savior_2_id)
 
 /** What keeps someone from helping a friend that day: they do their own workout then too, the Regular one. Twin of he_why_not_free. */
 function busyOn(s: Snapshot, userId: string, date: E.ISODate): 'NO_WORKOUT' | 'RESTING' | 'SPECIAL' | 'GETTING_HELP' | null {
@@ -534,14 +642,10 @@ function busyOn(s: Snapshot, userId: string, date: E.ISODate): 'NO_WORKOUT' | 'R
   return help?.status === 'OPEN' && help.accepted_at ? 'GETTING_HELP' : null
 }
 
-/** The helpers of a request who could do it as things stand. */
-export const freeHelpersOf = (s: Snapshot, r: RescueRequest) =>
-  helpersOf(r).filter((id) => stillIn(s, id) && !busyOn(s, id, r.request_date))
+/** Whether the helper of a request could do it as things stand. */
+export const isHelperFree = (s: Snapshot, r: RescueRequest) => !!r.savior_1_id && stillIn(s, r.savior_1_id) && !busyOn(s, r.savior_1_id, r.request_date)
 
-/**
- * Offers someone said no to and can still accept: the day isn't over or done, no other help is lined up
- * for it, and at least one of the helpers is still free.
- */
+/** Offers someone said no to and can still accept: the day isn't over or done, no other help is lined up for it, and the helper is still free. */
 export function declinedOffers(s: Snapshot, userId: string, today: E.ISODate): RescueRequest[] {
   if (!stillIn(s, userId)) return []
   return s.rescues.filter(
@@ -551,13 +655,13 @@ export function declinedOffers(s: Snapshot, userId: string, today: E.ISODate): R
       r.request_date >= today &&
       !E.isSettledStatus(findLogIn(s, userId, r.request_date)?.status) &&
       !rescueForTarget(s, userId, r.request_date) &&
-      freeHelpersOf(s, r).length > 0,
+      isHelperFree(s, r),
   )
 }
 
 /** OPEN help the user gives that day, offers included: no rest day and no Special Event for them then. */
 export function helpingOn(s: Snapshot, userId: string, date: E.ISODate): RescueRequest[] {
-  return s.rescues.filter((r) => r.request_date === date && r.status === 'OPEN' && helpersOf(r).includes(userId))
+  return s.rescues.filter((r) => r.request_date === date && r.status === 'OPEN' && r.savior_1_id === userId)
 }
 
 /** The part of it that was accepted: load still to carry. */
@@ -565,8 +669,8 @@ export const myOpenClaims = (s: Snapshot, userId: string, date: E.ISODate) => he
 
 /** A friend who said yes to help, or asked for it, still needs a helper that day, and I could be the one. */
 function needsMe(s: Snapshot, r: RescueRequest, today: E.ISODate): boolean {
-  const friend = s.profiles.find((p) => p.id === r.target_user_id)
-  return stillIn(s, s.meId) && !!friend && !!r.accepted_at && !hasAllHelpers(r) && !whyNotHelp(s, friend, r.request_date, today)
+  const friend = personIn(s, r.target_user_id)
+  return stillIn(s, s.meId) && !!friend && !!r.accepted_at && !r.savior_1_id && !whyNotHelp(s, friend, r.request_date, today)
 }
 
 /** A friend asked for help on a day still to come, and I could be the one. (Their yes to an offer comes later than the offer.) */
@@ -585,36 +689,28 @@ export const asksForHelp = (s: Snapshot, r: RescueRequest, today: E.ISODate) =>
 export function upcomingHelp(s: Snapshot, today: E.ISODate, except: E.ISODate, userId?: string): RescueRequest[] {
   return s.rescues
     .filter((r) => r.status === 'OPEN' && r.request_date >= today && r.request_date !== except)
-    .filter((r) => !userId || isInvolved(r, userId) || (userId === s.meId && needsMe(s, r, today)))
+    .filter((r) => concerns(s, r, userId) || (userId === s.meId && needsMe(s, r, today)))
     .sort((a, b) => a.request_date.localeCompare(b.request_date))
 }
 
 /**
- * Whether help that was agreed on counts once the day closes, as things stand: each helper's workout holds this load on top of
- * their own 1×, and of what they promised others before. `elsewhere` finds a workout they did in another group, which counts
- * here too by then. Twin of he_has_carried.
+ * Whether help that was agreed on counts once the day closes, as things stand: the helper's workout holds this load on top of their own 1×, and of
+ * what they promised others before. Twin of he_has_carried.
  */
-export const helpWillCount = (s: Snapshot, r: RescueRequest, elsewhere: (userId: string) => DailyLog | undefined): boolean =>
-  hasAllHelpers(r) &&
-  helpersOf(r).every((id) => {
-    const here = findLogIn(s, id, r.request_date)
-    const counts = (log: DailyLog | undefined) => log?.status === 'CLEARED'
-    const log = counts(here) || (here && here.status !== 'PENDING') ? here : elsewhere(id)
-    if (!log || log.mode !== 'REGULAR' || !counts(log)) return false
-    const first = myOpenClaims(s, id, r.request_date).filter((q) => q.id !== r.id && (q.accepted_at ?? '') < (r.accepted_at ?? ''))
-    return unitsOfLog(log) >= E.finishNeed(missionOfLog(log), [r, ...first].reduce((n, q) => n + shareOf(q, id), here?.rescue_carry_units ?? 0))
-  })
-
-/** A workout someone did that day in another of my groups: it counts in this one as well once the day closes. */
-export const doneElsewhere = (w: World, groupId: string, userId: string, date: E.ISODate): DailyLog | undefined =>
-  w.logs.find((l) => l.user_id === userId && l.log_date === date && l.group_id !== groupId && workedOut(l))
+export function helpWillCount(s: Snapshot, r: RescueRequest): boolean {
+  const id = r.savior_1_id
+  const log = id ? findLogIn(s, id, r.request_date) : undefined
+  if (!id || log?.status !== 'CLEARED' || log.mode !== 'REGULAR') return false
+  const first = myOpenClaims(s, id, r.request_date).filter((q) => q.id !== r.id && (q.accepted_at ?? '') < (r.accepted_at ?? ''))
+  return unitsOfLog(log) >= E.finishNeed(missionOfLog(log), [r, ...first].reduce((n, q) => n + shareOf(q, id), log.rescue_carry_units))
+}
 
 /** Load promised to friends that day and still to be done. */
 export function reservedLoadOf(s: Snapshot, userId: string, date: E.ISODate): number {
   return myOpenClaims(s, userId, date).reduce((sum, r) => sum + shareOf(r, userId), 0)
 }
 
-/** BEFORE: a day from before they joined the group. */
+/** BEFORE: a day from before they joined. */
 export type Badge = 'CLEARED' | 'SPECIAL' | 'RESTING' | 'SAVED' | 'SOS' | 'HELP' | 'NOT_YET' | 'MISSED' | 'ELIMINATED' | 'READY' | 'BEFORE'
 
 export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISODate): Badge {
@@ -641,11 +737,11 @@ export function badgeFor(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISOD
   return agreed ? 'HELP' : 'NOT_YET'
 }
 
-/** Help a Friend: anyone else whose day isn't done yet, skips left or not, while there is room for a helper. */
+/** Help a Friend: anyone else whose day isn't done yet, skips left or not, as long as nobody else is helping them. */
 export function canHelp(s: Snapshot, p: Profile, date: E.ISODate, today: E.ISODate): boolean {
   if (p.id === s.meId || !['SOS', 'HELP', 'NOT_YET', 'READY'].includes(badgeFor(s, p, date, today))) return false
   const r = rescueForTarget(s, p.id, date)
-  return !r || !r.savior_2_id || isInvolved(r, s.meId)
+  return !r?.savior_1_id || r.savior_1_id === s.meId
 }
 
 /** Why I can't help this friend that day, or null when I can: offer_help's checks, said before I try. */
@@ -662,14 +758,17 @@ export function whyNotHelp(s: Snapshot, p: Profile, date: E.ISODate, today: E.IS
       return notThen("You're getting help that day yourself.")
   }
   if (helpingOn(s, p.id, date).length > 0) return notThen(`${p.display_name} is helping a friend that day.`)
-  if (canHelp(s, p, date, today)) return null
+  // Help that is agreed on already is in the count.
+  const mine = rescueForTarget(s, p.id, date)
+  const noMore = mine?.accepted_at && mine.savior_1_id === s.meId ? null : (whyNoMoreSaves(s, p.id, date) ?? whyNoMoreHelping(s, date))
+  if (canHelp(s, p, date, today)) return noMore
   const status = findLogIn(s, p.id, date)?.status
   if (E.isWorkoutDone(status)) return notThen(`${p.display_name} already did this workout.`)
   if (status === 'SKIPPED') return notThen(`${p.display_name} is resting that day.`)
   if (status === 'SAVED') return notThen(`${p.display_name} already got help for that day.`)
   if (p.status === 'ELIMINATED') return `${p.display_name} is out of the game.`
   if (isBeforeStart(p, date)) return notThen(`${p.display_name} just joined and starts on ${E.formatShortDate(firstDayOf(p))}.`)
-  return notThen(`${p.display_name} already has two helpers that day.`)
+  return notThen(`Someone else is already helping ${p.display_name} that day.`)
 }
 
 export const isDoneBadge = (b: Badge) => b === 'CLEARED' || b === 'SPECIAL' || b === 'RESTING' || b === 'SAVED'
@@ -689,5 +788,5 @@ export const friendsOf = (s: Snapshot) => s.profiles.filter((p) => p.id !== s.me
 export const nameOf = (s: Snapshot, id: string | null | undefined, meLabel = 'You') => {
   if (!id) return '—'
   if (id === s.meId) return meLabel
-  return s.profiles.find((p) => p.id === id)?.display_name ?? 'Friend'
+  return personIn(s, id)?.display_name ?? 'A friend'
 }

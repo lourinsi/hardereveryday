@@ -6,7 +6,7 @@ import { WorkoutLogger } from './WorkoutLogger'
 
 /**
  * One person's day as the Today tab shows it: status banner, the mission + exercise logger (plan
- * mode before the day, finishing on the day, read-only after) and the rest-day card. A friend's day
+ * mode before the day, finishing on the day, Edit and Undo after) and the rest-day card. A friend's day
  * (`userId` not mine) renders the same cards strictly read-only, so their boxes can never be changed.
  * Whoever is out of the game can go on logging today's workout, for fun.
  */
@@ -17,9 +17,11 @@ export function DayPlanner({ date, userId }: { date: E.ISODate; userId?: string 
   const log = findLogIn(snapshot, person.id, date)
   // The tour lets them try it before Day 1 as well.
   const canFinish = isMe && (isLive(date) || (!!practice && canPlan(date) && date === E.clampToChallenge(today)))
-  const editable = canFinish || (isMe && canPlan(date))
   const pending = !log || log.status === 'PENDING'
-  const showLogger = pending || E.isWorkoutDone(log.status)
+  const finished = E.isWorkoutDone(log?.status)
+  // A finished workout can be changed or undone on any day. One from a time outside my groups only counts here, so it stays as it is.
+  const editable = finished ? isMe && log?.resolved_via !== 'elsewhere' : canFinish || (isMe && canPlan(date))
+  const showLogger = pending || finished
 
   return (
     <>

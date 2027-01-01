@@ -11,7 +11,7 @@ import { CommentText } from './DayComment'
 import { DemoSosButtons } from './DemoSosButtons'
 import { FriendsStrip } from './FriendsStrip'
 import { GroupSwitcher, NoGroupCard } from './GroupSwitcher'
-import { ReinstateButton, RescuesUsed, StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
+import { ReinstateButton, SavesUsed, StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
 import { RescueBoard, UpcomingHelp } from './RescueBoard'
 import { HelpFriendButton } from './RescueSheet'
 import { SaveDayButton } from './SaveDay'
@@ -55,7 +55,7 @@ function MemberRow({ p, date }: { p: Profile; date: E.ISODate }) {
         <MonthSkipsChip userId={p.id} date={date} />
         {p.id !== me.id && <ScheduledSkipsButton person={p} />}
         {/* PICTURE/VIDEO OFF: <VideoStreak person={p} /> */}
-        <RescuesUsed person={p} date={date} />
+        <SavesUsed person={p} date={date} />
         <button
           type="button"
           onClick={() => openPersonCalendar(p.id)}

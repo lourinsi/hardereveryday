@@ -2,7 +2,8 @@ import { Undo2 } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { isOwner, rescuesReceived } from '../lib/selectors'
+import { groupsWith, isOwner, savesIn } from '../lib/selectors'
+import { nameList } from '../lib/notifications'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { ChunkyButton, Pill, Sheet, type Tone } from './ui'
@@ -20,7 +21,7 @@ function statusOf(p: Profile, today: E.ISODate): { tone: Tone; label: string } {
   }
 }
 
-/** Where someone stands in the group on screen, plus Revived for good once the owner has brought them back. `brief` leaves out what isn't special. */
+/** Where someone stands, plus Revived for good once the owner has brought them back. `brief` leaves out what isn't special. */
 export function StatusPills({ person, brief = false }: { person: Profile; brief?: boolean }) {
   const { today } = useApp()
   const { tone, label } = statusOf(person, today)
@@ -54,18 +55,21 @@ const CHIP = 'inline-flex shrink-0 items-center gap-1 rounded-full border-2 px-2
 //   )
 // }
 
-/** 🛟 How many of someone's missed days friends have saved in the month of `date`. Nobody gets more than two. */
-export function RescuesUsed({ person, date }: { person: Profile; date: E.ISODate }) {
+/** 🛟 How often friends have done a day for someone in the month of `date`, and how often they did one for a friend. Each has its limit. */
+export function SavesUsed({ person, date }: { person: Profile; date: E.ISODate }) {
   const { snapshot } = useApp()
-  const used = rescuesReceived(snapshot, person.id, date)
+  const { received, given } = savesIn(snapshot, person.id, date)
   const month = E.MONTH_NAMES[E.parseISODate(date).monthIndex]
-  return (
-    <span
-      title={`Missed days friends saved in ${month}, over all groups`}
-      className={cx(CHIP, used >= E.MAX_RESCUES_PER_MONTH ? 'border-sos/50 bg-sos-wash text-sos-ink' : 'border-line bg-white text-ink-soft')}
-    >
-      🛟 <span className="tabular-nums">{used}/{E.MAX_RESCUES_PER_MONTH}</span> rescues
+  const chip = (icon: string, used: number, word: string, title: string) => (
+    <span title={title} className={cx(CHIP, used >= E.MAX_RESCUES_PER_MONTH ? 'border-sos/50 bg-sos-wash text-sos-ink' : 'border-line bg-white text-ink-soft')}>
+      {icon} <span className="tabular-nums">{used}/{E.MAX_RESCUES_PER_MONTH}</span> {word}
     </span>
+  )
+  return (
+    <>
+      {chip('🛟', received, 'saved', `Days a friend did for them in ${month}`)}
+      {chip('🤝', given, 'helped', `Days they did for a friend in ${month}`)}
+    </>
   )
 }
 
@@ -76,6 +80,7 @@ export function ReinstateButton({ person }: { person: Profile }) {
   if (!activeGroup || !E.isOut(person.status) || !isOwner(world, snapshot.groupId, me.id)) return null
   const isMe = person.id === me.id
   const name = person.display_name
+  const shared = groupsWith(world, person.id)
   const reinstate = () =>
     void run(
       () => backend.reinstateMember(snapshot.groupId, person.id).then(() => true),
@@ -93,9 +98,9 @@ export function ReinstateButton({ person }: { person: Profile }) {
             <li>🎟️ No fresh skips: {isMe ? 'you go' : 'they go'} on with what was left.</li>
             <li>⏳ This month&apos;s grace period counts as used, so the next missed day is a last chance.</li>
             <li>📜 Every missed day stays in the history.</li>
-            <li>
-              👥 It only counts in {activeGroup.emoji} {activeGroup.name}. Each group is its own game.
-            </li>
+            {shared.length > 1 && (
+              <li>👥 {isMe ? "You're" : "They're"} back in every group: {nameList(shared.map((g) => `${g.emoji} ${g.name}`))}.</li>
+            )}
           </ul>
           <div className="flex gap-2">
             <ChunkyButton tone="white" className="flex-1" onClick={() => setOpen(false)}>

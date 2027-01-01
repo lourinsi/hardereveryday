@@ -5,7 +5,7 @@ import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { BADGE_META, dayMeta } from './badgeMeta'
-import { RescuesUsed, StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
+import { SavesUsed, StatusPills } from './PlayerBadges' // PICTURE/VIDEO OFF: VideoStreak
 import { MonthSkipsStrip, PerfectMonthNote, ScheduledSkipsButton } from './SkipBadges' // PICTURE/VIDEO OFF: VideoMonthNote
 import { ChunkyButton, Pill, Sheet } from './ui'
 
@@ -37,7 +37,7 @@ export function FriendSheet({ profile, date, onClose }: { profile: Profile; date
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusPills person={profile} />
           {/* PICTURE/VIDEO OFF: <VideoStreak person={profile} /> */}
-          <RescuesUsed person={profile} date={date} />
+          <SavesUsed person={profile} date={date} />
         </div>
 
         <section aria-label="Skips" className="space-y-2 rounded-2xl bg-cream p-3 text-center">

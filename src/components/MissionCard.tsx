@@ -72,8 +72,8 @@ export function PathSwitcher({
         {specialBlocked ??
           note ??
           (info.isSpecialEvent
-            ? '…or rest with 1 skip below. Strength and cardio can be mixed. Your pick locks when you mark the day done.'
-            : 'This is how your calendar shows it. You can mix both either way. It locks when you mark the day done.')}
+            ? '…or rest with 1 skip below. Strength and cardio can be mixed.'
+            : 'This is how your calendar shows it. You can mix both either way.')}
       </p>
     </div>
   )

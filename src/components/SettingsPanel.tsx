@@ -25,7 +25,7 @@ function GroupAdmin() {
       <p className="text-sm font-semibold text-ink-soft">
         Bring back someone who is out (they get a permanent Revived badge), or eliminate someone by group vote.
         {!owner && " Only the group's owner can bring someone back."}
-        {` This only counts in ${activeGroup.emoji} ${activeGroup.name}.`}
+        {' Out or back in: it counts in all their groups.'}
       </p>
       {snapshot.profiles.map((p) => (
         <div key={p.id} className="flex items-center gap-2.5">
@@ -57,7 +57,7 @@ function GroupAdmin() {
 }
 
 export function SettingsPanel() {
-  const { backend, demo, today, live, notify, guest, world, groups, activeGroup } = useApp()
+  const { backend, demo, today, live, notify, guest, world, activeGroup } = useApp()
   const [importOpen, setImportOpen] = useState(false)
   const [guestRev, setGuestRev] = useState(0)
   const canImportGuest = useMemo(() => {
@@ -65,9 +65,9 @@ export function SettingsPanel() {
     if (backend.mode !== 'supabase') return false
     const db = guestBackend.peek()
     if (!db || !hasGuestProgress(db)) return false
-    const targets = groups.length > 0 ? groups.map((g) => g.id) : [activeGroup?.id ?? personalSpace(world)?.id ?? ''].filter(Boolean)
-    return targets.some((id) => planGuestImport(db, world, id).transferableCount > 0)
-  }, [backend.mode, groups, activeGroup, world, guestRev])
+    const target = activeGroup?.id ?? personalSpace(world)?.id
+    return !!target && planGuestImport(db, world, target).transferableCount > 0
+  }, [backend.mode, activeGroup, world, guestRev])
   const resetDemo = () => {
     if (!demo) return
     if (!window.confirm('Reset Demo Data? Your logs, groups, the 6 sample friends (Leo, Mark, Bea, Kiko, Dave, Sam) and every skip start fresh.')) return
@@ -114,7 +114,7 @@ export function SettingsPanel() {
           </Notice>
         ) : backend.mode === 'demo' ? (
           <Notice tone="violet" icon={<Smartphone className="size-5" />} title="Local Demo Mode">
-            Just a test: nothing is saved or sent to the database. Refreshing starts over with the same sample data, and closing the tab ends the demo. There are 2 sample groups — Barkada (Leo, Mark, Bea &amp; Kiko) and Gym Bros (Mark, Dave &amp; Sam) — and each is its own game. To
+            Just a test: nothing is saved or sent to the database. Refreshing starts over with the same sample data, and closing the tab ends the demo. There are 2 sample groups — Barkada (Leo, Mark, Bea &amp; Kiko) and Gym Bros (Mark, Dave &amp; Sam) — and your days, skips and workouts are the same in both. To
             play for real, sign out and use your own account.
           </Notice>
         ) : (

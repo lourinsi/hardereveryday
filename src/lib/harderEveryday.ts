@@ -53,7 +53,10 @@ export const BOSS_SKIP_COST = 3
 /** Reserved skips for doing a friend's workout, on the day itself or the day after they missed it. More for a Boss Day of theirs. */
 export const RESCUE_BONUS = 1
 export const BOSS_RESCUE_BONUS = 2
-/** A missed day can be saved by friends this many times a month, over all of someone's groups. Twin of he_max_rescues. */
+/**
+ * How often a month friends can do someone's day, and how often someone can do a friend's: on the day itself or the day after, in all groups
+ * together. Twin of he_max_rescues.
+ */
 export const MAX_RESCUES_PER_MONTH = 2
 /** Full challenge days after a missed one to sort it out: once a month, or whenever a skip covers the day meanwhile. */
 export const GRACE_DAYS = 3
@@ -67,7 +70,7 @@ export const PERFECT_MONTH_BONUS = 1
 // export const VIDEO_MONTH_BONUS = 1
 /** One point: a push-up, or 0.1 km. In units of 1/180, a squat (60), a second of plank (20) and a jump (9) are whole numbers too. */
 export const UNITS_PER_POINT = 180
-/** Friends' loads are stored in thirds of a point (loadFor), so that half of any day is a whole number of squats. */
+/** Friends' loads are stored in thirds of a point (loadFor), as a squat is. */
 const LOAD_PER_POINT = 3
 /** Instant of Jan 1, 2027 00:00 in Manila (= Dec 31, 2026 16:00 UTC). */
 export const LAUNCH_INSTANT_MS = Date.UTC(2027, 0, 1) - MANILA_OFFSET_MS
@@ -103,11 +106,10 @@ export type SkipBucket = 'EXPIRING' | 'BANKED'
 export type MemberStatus = 'ACTIVE' | 'GRACE' | 'LAST_CHANCE' | 'ELIMINATED'
 /**
  * How a day got settled. 'auto_skip': it closed unfinished and a free skip covers it, which comes back if they log it late
- * (lateUntil). 'missed_skip': a missed day that a skip has paid for since. 'elsewhere': worked out in another group while
- * they were away from this one.
+ * (lateUntil). 'missed_skip': a missed day that a skip has paid for since. 'elsewhere': worked out in "Just me" while they were
+ * in no group.
  */
 export type ResolvedVia = 'normal' | 'skip' | 'auto_skip' | 'missed_skip' | 'pulled_scheduled_skip' | 'rescue' | 'grace_self' | 'elsewhere'
-export type RescueMode = 'SOLO' | 'COOP'
 export type RescueStatus = 'OPEN' | 'COMPLETED' | 'CANCELLED'
 
 export type StrengthKey = 'pushups' | 'pullups' | 'squats'
@@ -389,7 +391,7 @@ export const isSpecialEventDay = (iso: ISODate) => (SPECIAL_EVENT_DAYS as readon
 
 /** A Boss Day costs BOSS_SKIP_COST; Days 100/200/300 (never month-end in 2027) and every other day cost 1. */
 export const skipCostOf = (iso: ISODate): 1 | typeof BOSS_SKIP_COST => (isSpecialEventDay(iso) ? 1 : isBossDay(iso) ? BOSS_SKIP_COST : 1)
-/** What doing a friend's workout of this day pays, in reserved skips: strictly this much in total, in a co-op too. Twin of he_rescue_bonus. */
+/** What doing a friend's workout of this day pays, in reserved skips: strictly this much. Twin of he_rescue_bonus. */
 export const rescueBonusOf = (iso: ISODate): number => (isBossDay(iso) ? BOSS_RESCUE_BONUS : RESCUE_BONUS)
 /** "+1 reserved skip", or "+2 reserved skips" for a Boss Day. */
 export const rescueRewardText = (iso: ISODate): string => `+${rescueBonusOf(iso)} reserved skip${rescueBonusOf(iso) === 1 ? '' : 's'}`
@@ -851,6 +853,30 @@ export function payForMissed(funds: MissedFunds, cancelled: readonly ISODate[]) 
   return { ...plan, short: plan.affordable ? 0 : plan.fromBanked - banked }
 }
 
+/**
+ * What it takes to undo a finished workout: nothing while its day isn't over, or if it is from before their first one, and else the skips
+ * a rest day would take. The reserved skips it earned (`earned`) go as well, so those have to be there still. Twin of undo_workout.
+ */
+export function undoCost(args: { date: ISODate; today: ISODate; firstDay: ISODate; funds: MissedFunds; reserved: number; earned: number }) {
+  const { date, today, earned } = args
+  const over = date < today && date >= args.firstDay
+  const pay = payForMissed(over ? args.funds : { ...args.funds, cost: 0 }, [])
+  const spare = over ? args.funds.reserved - pay.fromBanked : args.reserved
+  return {
+    /** Skips it takes, and of which kind. */
+    cost: pay.cost,
+    expiring: pay.fromExpiring,
+    reserved: pay.fromBanked,
+    /** How many of those they don't have: it can't be undone then. */
+    short: pay.short,
+    takenBack: earned,
+    /** The skips it earned are spent already: it can't be undone then either. */
+    spent: pay.short === 0 && spare < earned,
+    /** It can be logged late again, which brings those skips back. */
+    late: pay.cost > 0 && today < lateUntil(date),
+  }
+}
+
 /** One skip that pays for (part of) a missed day. */
 export interface OwedCredit {
   missed: ISODate
@@ -925,12 +951,6 @@ export const loadUnits = (load: number) => (load * UNITS_PER_POINT) / LOAD_PER_P
 /** "31 pts" / "3.1 km": a load in words, the way the helper's day is shown. */
 export const formatLoad = (type: DayType, load: number) => formatUnits(type, loadUnits(load))
 
-/** Co-op saviors split the load of the friend's day: [savior1, savior2]. */
-export function coopShares(load: number): [number, number] {
-  const half = Math.floor(load / 2)
-  return [load - half, half]
-}
-
 /** Units of a savior's REGULAR workout still free to carry someone: beyond their own 1× and other loads. */
 export function carryCapacity(mission: Mission, units: number, otherLoads: number): number {
   return units - finishNeed(mission, otherLoads)
@@ -943,7 +963,7 @@ export function finishNeed(mission: Mission, load: number): number {
 
 export const isWorkoutDone = (s: LogStatus | undefined | null) =>
   s === 'CLEARED' || s === 'SPECIAL_CLEARED'
-/** Worked out on the day itself, in this group's game. */
+/** Worked out on the day itself. */
 export const isDoneOnTime = (l: { status: LogStatus; resolved_via: ResolvedVia | null } | undefined) =>
   isWorkoutDone(l?.status) && (l?.resolved_via ?? 'normal') === 'normal'
 /** Worked out by themselves, on the day or logged late: what a perfect month is made of. */
@@ -975,6 +995,47 @@ export function videoStats(days: readonly { date: ISODate; posted: boolean }[], 
   const posted = days.filter((d) => d.posted)
   return { verified: posted.length, streak: posted.filter((d) => d.date > gap).length }
 }
+
+// ---------------------------------------------------------------------------
+// Who won
+// ---------------------------------------------------------------------------
+
+/** What someone's year came to. */
+export interface YearResult {
+  points: number
+  /** How many of their days were worked out, rested, done by a friend, or missed. */
+  workouts: number
+  rests: number
+  saved: number
+  missed: number
+}
+
+/**
+ * The points of a day someone worked out, on time or logged late: its number, and for a Special Event the day of the year. What they did on top of
+ * it adds nothing, and rests, missed days and days a friend did are worth nothing. So whoever rested least has the most.
+ */
+export const pointsFor = (iso: ISODate, mode: DayMode): number => missionFor(iso, 'STRENGTH', mode).target
+
+/** Someone's year, from all their days. Twin of challenge_results. */
+export function resultsOf(days: readonly { log_date: ISODate; mode: DayMode; status: LogStatus }[]): YearResult {
+  const count = (fits: (s: LogStatus) => boolean) => days.filter((d) => fits(d.status)).length
+  return {
+    points: days.reduce((n, d) => n + (isWorkoutDone(d.status) ? pointsFor(d.log_date, d.mode) : 0), 0),
+    workouts: count(isWorkoutDone),
+    rests: count((s) => s === 'SKIPPED'),
+    saved: count((s) => s === 'SAVED'),
+    missed: count((s) => s === 'MISSED'),
+  }
+}
+
+/** Places by points, best first. The same points share a place, and the next one is skipped: 1, 1, 3. */
+export function ranked<T extends { points: number }>(rows: readonly T[]): (T & { place: number })[] {
+  const sorted = [...rows].sort((a, b) => b.points - a.points)
+  return sorted.map((x) => ({ ...x, place: sorted.findIndex((y) => y.points === x.points) + 1 }))
+}
+
+/** The winners are known from Jan 1, 2028 on, and final once Dec 31 can't be logged late any more: 4:00 AM on this day. */
+export const RESULTS_FINAL = lateUntil(CHALLENGE_END)
 
 // ---------------------------------------------------------------------------
 // Calendar helpers

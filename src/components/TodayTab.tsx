@@ -11,6 +11,7 @@ import { UpcomingHelp } from './RescueBoard'
 import { InstallCard } from './InstallApp'
 import { HelpFriendButton } from './RescueSheet'
 import { ChunkyButton } from './ui'
+import { WinnersCard } from './WinnersCard'
 
 function LaunchHero() {
   const { me, demo, setTab } = useApp()
@@ -72,6 +73,7 @@ export function TodayTab() {
         </>
       )}
       {today < E.CHALLENGE_START && <LaunchHero />}
+      <WinnersCard />
       {/* Starts over after the tour, so nothing tried out stays on screen. */}
       <DayView key={`${snapshot.groupId}|${!!practice}`} dateStr={selectedDate} selectedUserId={me.id} liveBanner={false} />
       {!guest && (

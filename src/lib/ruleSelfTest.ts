@@ -222,7 +222,6 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('a push-up day carried on a run', E.finishNeed(may1Run, E.loadFor('2027-05-01')), E.workoutUnits(w({ distanceTenths: 82 })))
   eq('or half on a run, half as push-ups', E.finishNeed(may1Run, E.loadFor('2027-05-01')), E.workoutUnits(w({ distanceTenths: 41, pushups: 41 })))
   eq('a load in words', [E.formatLoad('STRENGTH', E.loadFor('2027-05-01')), E.formatLoad('CARDIO_CORE', E.loadFor('2027-05-01'))].join(), '41 pts,4.1 km')
-  eq('co-op halves of 41 push-ups', E.coopShares(E.loadFor('2027-05-01')).join('+'), '62+61')
   eq('room for a friend: none after 1×', E.carryCapacity(may1Run, may1Run.requiredUnits, 0), 0)
   eq('room for a friend: 1× more', E.carryCapacity(may1Run, may1Run.requiredUnits * 2, 0), E.loadUnits(E.loadFor('2027-05-01')))
   eq('room for a friend: used by another one', E.carryCapacity(may1Run, may1Run.requiredUnits * 2, E.loadFor('2027-05-01')), 0)
@@ -451,6 +450,39 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   eq('a day without one starts over', videos('11011', '2027-04-06'), '4/2')
   eq('the last closed day without one: 0', videos('110', '2027-04-04'), '2/0')
   eq('today can still get its video', videos('110', '2027-04-03'), '2/2')
+
+  // --- Undo: nothing while the day is open, the skips of a rest day after it -------
+  const undo = (date: E.ISODate, today: E.ISODate, { left = 4, reserved = 1, earned = 0, firstDay = E.CHALLENGE_START } = {}) => {
+    const funds = E.fundsForMissed({ missed: date, reserved, expiringLeft: left, scheduled: [] })
+    const x = E.undoCost({ date, today, firstDay, funds, reserved, earned })
+    return `${x.cost}: ${x.expiring}+${x.reserved}${x.short ? `, ${x.short} short` : ''}${x.takenBack ? `, -${x.takenBack}` : ''}${x.spent ? ', spent' : ''}${x.late ? ', late' : ''}`
+  }
+  eq('undo on the day itself', undo('2027-01-01', '2027-01-01'), '0: 0+0')
+  eq('undo on the day, without any skips', undo('2027-01-01', '2027-01-01', { left: 0, reserved: 0 }), '0: 0+0')
+  eq('undo Jan 1 on Jan 2: a skip, and it can be logged again', undo('2027-01-01', '2027-01-02'), '1: 1+0, late')
+  eq('undo Jan 1 on Jan 4, the last day for that', undo('2027-01-01', '2027-01-04'), '1: 1+0, late')
+  eq('undo Jan 1 on Jan 5: a skip for good', undo('2027-01-01', '2027-01-05'), '1: 1+0')
+  eq('undo with only a reserved skip', undo('2027-01-01', '2027-01-05', { left: 0 }), '1: 0+1')
+  eq('undo without a skip', undo('2027-01-01', '2027-01-05', { left: 0, reserved: 0 }), '1: 0+1, 1 short')
+  eq('undo a Boss Day', undo('2027-01-31', '2027-02-10', { left: 2, reserved: 3 }), '3: 2+1')
+  eq('undo a Boss Day, one short', undo('2027-01-31', '2027-02-10', { left: 1, reserved: 1 }), '3: 1+2, 1 short')
+  eq('undo from before they joined', undo('2027-03-01', '2027-03-10', { firstDay: '2027-03-05' }), '0: 0+0')
+  eq('undo a Special Event on the day', undo('2027-04-10', '2027-04-10', { reserved: 3, earned: 3 }), '0: 0+0, -3')
+  eq('undo a Special Event, its skips spent', undo('2027-04-10', '2027-04-10', { reserved: 2, earned: 3 }), '0: 0+0, -3, spent')
+  eq('undo it later: a skip, and the 3 go back', undo('2027-04-10', '2027-04-20', { reserved: 3, earned: 3 }), '1: 1+0, -3')
+  eq('undo it later, when the skip has to come from the 3', undo('2027-04-10', '2027-04-20', { left: 0, reserved: 3, earned: 3 }), '1: 0+1, -3, spent')
+
+  // --- The winners ------------------------------------------------------------------
+  const year = (status: (d: E.ISODate) => E.LogStatus, mode: (d: E.ISODate) => E.DayMode = () => 'REGULAR') =>
+    E.resultsOf(E.challengeDates().map((d) => ({ log_date: d, mode: mode(d), status: status(d) })))
+  const all = year(() => 'CLEARED')
+  eq('a year of workouts', [all.points, all.workouts, all.rests].join(), [E.yearTotals('STRENGTH').regular.pushups, 365, 0].join())
+  eq('with all 3 Special Events', year((d) => (E.isSpecialEventDay(d) ? 'SPECIAL_CLEARED' : 'CLEARED'), (d) => (E.isSpecialEventDay(d) ? 'SPECIAL_EVENT' : 'REGULAR')).points, E.yearTotals('STRENGTH').withSpecials.pushups)
+  const rested = year((d) => (d === '2027-01-05' ? 'SKIPPED' : d === '2027-01-06' ? 'SAVED' : d === '2027-01-07' ? 'MISSED' : 'CLEARED'))
+  eq('rests, saved and missed days give nothing', `${all.points - rested.points}: ${rested.workouts}+${rested.rests}+${rested.saved}+${rested.missed}`, '18: 362+1+1+1')
+  eq('a day still open gives nothing', E.resultsOf([{ log_date: '2027-12-31', mode: 'REGULAR', status: 'PENDING' }]).points, 0)
+  eq('places, ties included', E.ranked([5, 9, 9, 1].map((points) => ({ points }))).map((x) => `${x.place}:${x.points}`).join(), '1:9,1:9,3:5,4:1')
+  eq('the results are final on', E.RESULTS_FINAL, '2028-01-04')
 
   // --- Auto-balancer: every day × every checkbox combo × 1× / 2× (a Solo rescue load) ---
   for (const iso of E.challengeDates()) {

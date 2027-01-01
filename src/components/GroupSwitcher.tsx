@@ -1,7 +1,7 @@
 import { Check, ChevronDown, KeyRound, Plus, Settings2, UserPlus } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
-import { membersOf, myDayIn, type MyDay } from '../lib/selectors'
+import { membersOf, myDay, type MyDay } from '../lib/selectors'
 import { MAX_GROUPS } from '../lib/types'
 import { useApp, type GroupSheetView } from '../state/appContext'
 import { Mascot } from './Mascot'
@@ -16,9 +16,9 @@ const TODAY_LINE: Record<MyDay, string> = {
   OUT: "🍕 You're out",
 }
 
-/** Top of Today, Calendar and Friends: which group's game is on screen. Tap to switch, + to create or join another. */
+/** Top of Today, Calendar and Friends: which group's members are on screen. Tap to switch, + to create or join another. */
 export function GroupSwitcher() {
-  const { groups, activeGroup, setActiveGroup, openGroupSheet, world, today, isLive, guest } = useApp()
+  const { groups, activeGroup, setActiveGroup, openGroupSheet, world, snapshot, today, isLive, guest } = useApp()
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   if (guest) return null
@@ -67,7 +67,13 @@ export function GroupSwitcher() {
       )}
       {open && activeGroup && (
         <Popover anchor={anchor} onClose={() => setOpen(false)} label="Switch group">
-          <div className="max-h-60 space-y-1 overflow-y-auto">
+          {groups.length > 1 && (
+            <p className="px-3 pb-1.5 text-xs font-bold text-ink-soft">
+              {isLive(today) && <span className="block text-ink">{TODAY_LINE[myDay(snapshot, today)]}</span>}
+              Your workouts and skips are the same in every group.
+            </p>
+          )}
+          <div className="max-h-80 space-y-1 overflow-y-auto">
             {groups.map((g) => {
               const active = g.id === activeGroup.id
               return (
@@ -84,7 +90,6 @@ export function GroupSwitcher() {
                   <span aria-hidden="true">{g.emoji}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{g.name}</span>
-                    {isLive(today) && <span className="block truncate font-sans text-xs font-bold text-ink-soft">{TODAY_LINE[myDayIn(world, g.id, today)]}</span>}
                   </span>
                   <span className="shrink-0 text-xs text-ink-soft tabular-nums">👥 {count(g.id)}</span>
                   <Check className={cx('size-4 shrink-0 text-violet-600', !active && 'invisible')} strokeWidth={3} />
@@ -128,7 +133,7 @@ export function NoGroupCard() {
       ) : (
         <>
           <p className="mx-auto mt-1 max-w-sm text-sm font-bold text-ink-soft">
-            Start a group for your barkada or hop into one with an invite code. Until then you&apos;re playing solo: a group starts its own game, with fresh skips.
+            Start a group for your barkada or hop into one with an invite code. Until then you&apos;re playing solo: your first group starts a fresh game, with fresh skips.
           </p>
           <div className="mt-4 flex flex-col justify-center gap-2 min-[400px]:flex-row">
             <ChunkyButton tone="violet" onClick={() => openGroupSheet('create')}>

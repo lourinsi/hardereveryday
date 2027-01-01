@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { cx } from '../lib/cx'
 import { guestBackend } from '../lib/guestBackend'
 import { executeGuestImport, guestFingerprint, hasGuestProgress, planGuestImport } from '../lib/guestImport'
 import { personalSpace } from '../lib/selectors'
@@ -25,24 +24,15 @@ export function GuestImportSheet({
   onClose: () => void
   onSaved?: () => void
 }) {
-  const { world, me, groups, activeGroup, backend, run, busy, celebrate } = useApp()
+  const { world, me, activeGroup, backend, run, busy, celebrate } = useApp()
   const [guestDb] = useState(() => guestBackend.peek())
   const personal = personalSpace(world)
-  const defaultTarget = useMemo(() => {
-    const candidates =
-      groups.length > 0
-        ? [...new Set([activeGroup?.id, ...groups.map((g) => g.id)].filter((id): id is string => !!id))]
-        : [personal?.id].filter((id): id is string => !!id)
-    if (!guestDb) return candidates[0] ?? ''
-    return candidates.find((id) => planGuestImport(guestDb, world, id).transferableCount > 0) ?? candidates[0] ?? ''
-  }, [guestDb, activeGroup, groups, personal, world])
-  const [targetGroupId, setTargetGroupId] = useState(defaultTarget)
-  const effectiveGroupId = groups.some((g) => g.id === targetGroupId) || targetGroupId === personal?.id ? targetGroupId : defaultTarget
-  const targetGroup = groups.find((g) => g.id === effectiveGroupId) ?? null
+  // All my groups hold the same game, so saving into one is saving into each.
+  const target = activeGroup?.id ?? personal?.id ?? ''
 
   const plan = useMemo(
-    () => (guestDb && effectiveGroupId ? planGuestImport(guestDb, world, effectiveGroupId) : null),
-    [guestDb, world, effectiveGroupId],
+    () => (guestDb && target ? planGuestImport(guestDb, world, target) : null),
+    [guestDb, world, target],
   )
 
   if (!open || !guestDb || !plan) return null
@@ -83,42 +73,12 @@ export function GuestImportSheet({
         <div className="flex items-center gap-3">
           <Mascot mood="happy" className="size-16 shrink-0" />
           <p className="text-sm font-semibold text-ink-soft">
-            You logged workouts as a guest in this browser. Want to save your progress to{' '}
-            {targetGroup ? (
-              <b className="text-ink">
-                {targetGroup.emoji} {targetGroup.name}
-              </b>
-            ) : (
-              <b className="text-ink">this account</b>
-            )}
-            ?
+            You logged workouts as a guest in this browser. Want to save your progress to <b className="text-ink">this account</b>?
           </p>
         </div>
 
-        {groups.length > 1 && (
-          <div className="space-y-1.5">
-            <div className="text-xs font-extrabold text-ink-soft">Save into group</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {groups.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  aria-pressed={effectiveGroupId === g.id}
-                  onClick={() => setTargetGroupId(g.id)}
-                  className={cx(
-                    'truncate rounded-2xl border-2 px-3 py-2 font-display text-sm font-semibold',
-                    effectiveGroupId === g.id ? 'border-sky-pop bg-sky-wash text-ink' : 'border-line bg-white text-ink-soft',
-                  )}
-                >
-                  {g.emoji} {g.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         {plan.transferableCount === 0 ? (
-          <Notice tone="sky">Nothing new to save in {targetGroup ? `${targetGroup.emoji} ${targetGroup.name}` : 'this account'} — those days are already logged.</Notice>
+          <Notice tone="sky">Nothing new to save: this account already has those days.</Notice>
         ) : (
           <ul className="space-y-1.5">
             {shown.map((item) => (
@@ -146,7 +106,7 @@ export function GuestImportSheet({
 
         {plan.unimportablePastCount > 0 && (
           <Notice tone="amber">
-            {plan.unimportablePastCount} earlier guest {plan.unimportablePastCount === 1 ? 'day stays' : 'days stay'} in guest mode — only today, future plans and notes can be copied into a friend group.
+            {plan.unimportablePastCount} earlier guest {plan.unimportablePastCount === 1 ? 'day stays' : 'days stay'} in guest mode — only today, future plans and notes can be saved once you&apos;re in a group.
           </Notice>
         )}
 
@@ -168,7 +128,7 @@ export function GuestImportSheet({
  * Sits ahead of InvitePrompt so a saved workout comes along if the user then joins a group from an invite link.
  */
 export function GuestImportPrompt() {
-  const { backend, world, me, groups, activeGroup } = useApp()
+  const { backend, world, me, activeGroup } = useApp()
   const [done, setDone] = useState(false)
   const guestDb = useMemo(() => (backend.mode === 'supabase' && !done ? guestBackend.peek() : null), [backend.mode, done])
   const fingerprint = useMemo(() => (guestDb && hasGuestProgress(guestDb) ? guestFingerprint(guestDb) : null), [guestDb])
@@ -176,9 +136,9 @@ export function GuestImportPrompt() {
   const shouldPrompt = useMemo(() => {
     if (!guestDb || !fingerprint) return false
     if (readGuestImportDismissed(me.id) === fingerprint) return false
-    const targets = groups.length > 0 ? groups.map((g) => g.id) : [activeGroup?.id ?? personalSpace(world)?.id ?? ''].filter(Boolean)
-    return targets.some((id) => planGuestImport(guestDb, world, id).transferableCount > 0)
-  }, [guestDb, fingerprint, me.id, groups, activeGroup, world])
+    const target = activeGroup?.id ?? personalSpace(world)?.id
+    return !!target && planGuestImport(guestDb, world, target).transferableCount > 0
+  }, [guestDb, fingerprint, me.id, activeGroup, world])
 
   if (!shouldPrompt || !fingerprint) return <InvitePrompt />
 

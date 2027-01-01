@@ -13,7 +13,6 @@ import { DayPlanner } from './DayPlanner'
 import { GroupSwitcher } from './GroupSwitcher'
 import { DayBadges } from './Header'
 import { MissedDays } from './MissedDays'
-import { OtherGroupsCard } from './OtherGroupsCard'
 import { RescueBoard } from './RescueBoard'
 import { RescueSheet } from './RescueSheet'
 import { SaveDayButton } from './SaveDay'
@@ -38,7 +37,7 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
   /** Nothing was due from them that day, unless they worked out anyway. */
   const before = isBeforeStart(person, date) && !E.isSettledStatus(log?.status)
   const start = E.formatWeekdayDate(firstDayOf(person))
-  const status = before ? `Their first day in this group is ${start}.` : statusLine(log, isLive(date))
+  const status = before ? `Their first day is ${start}.` : statusLine(log, isLive(date))
   if (person.id !== me.id) {
     const meta = BADGE_META[badgeFor(snapshot, person, date, today)]
     return (
@@ -74,7 +73,9 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
           ? "It isn't lost yet, see below."
           : lateDays(snapshot, me.id, today).includes(date)
             ? 'You can still log it, see below.'
-            : 'Read-only.'}{' '}
+            : E.isWorkoutDone(log?.status)
+              ? 'You can still change what you did, or undo it.'
+              : 'Read-only.'}{' '}
         {status}
       </Notice>
     )
@@ -162,7 +163,6 @@ export function DayView({
       {sortOut && <MissedDays />}
       {/* An offer that waits for my answer comes before the day itself. */}
       {toAnswer && help}
-      {isMe && <OtherGroupsCard date={dateStr} />}
       <DayPlanner date={dateStr} userId={person.id} />
       <DayComment key={snapshot.groupId + person.id + dateStr} date={dateStr} person={person} />
       {!toAnswer && help}

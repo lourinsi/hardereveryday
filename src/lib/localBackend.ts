@@ -28,12 +28,14 @@ export abstract class LocalBackend {
 
   logWorkout(input: LogWorkoutInput): Promise<ActionResult> {
     return this.mutate((db) => {
-      this.assertPlanDate(input.date)
-      if (input.date > this.getToday() && !E.isOpenDay(input.date, this.now()) && (input.markFinished || input.videoPosted !== undefined)) {
-        throw new BackendError('Future days can only have workout progress planned')
-      }
+      // A finished day can be changed at any time.
+      if (!E.isWorkoutDone(R.findLog(db, input.groupId, this.meId, input.date)?.status)) this.assertPlanDate(input.date)
       return R.logWorkout(db, this.meId, input)
     })
+  }
+
+  undoWorkout(groupId: string, date: E.ISODate) {
+    return this.mutate((db) => R.undoWorkout(db, groupId, this.meId, date))
   }
 
   spendSkip(groupId: string, date: E.ISODate) {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { GuestBackend } from '../src/lib/guestBackend.ts'
 import { executeGuestImport, guestFingerprint, hasGuestProgress, planGuestImport } from '../src/lib/guestImport.ts'
-import { myGroups, newLog, newPlayer, personalSpace, scopeToGroup } from '../src/lib/selectors.ts'
+import { myGroups, newLog, newPlayer, personalSpace, scopeToGroup, winnersOf } from '../src/lib/selectors.ts'
 import { BackendError, OfflineError, type Backend, type GuestHistoryEntry, type LogWorkoutInput, type World } from '../src/lib/types.ts'
 
 const today = '2027-04-10'
@@ -165,17 +165,32 @@ function emptyAccountWorld(groupId = 'acct-solo', personal = true, date = today)
     accounts: [
       { id: meId, display_name: 'Leo', avatar_emoji: '🦁', avatar_color: '#FFE27A', role: 'member', day_plan: 'STRENGTH', email_sections: ['TODO', 'SOON', 'NEWS'], created_at: at },
     ],
-    wallets: [{ group_id: groupId, user_id: meId, year_month: date.slice(0, 7), expiring_skips_left: 4, banked_granted: true, grace_used: false, rescues_received: 0, created_at: at }],
+    wallets: [{ group_id: groupId, user_id: meId, year_month: date.slice(0, 7), expiring_skips_left: 4, banked_granted: true, grace_used: false, rescues_received: 0, rescues_given: 0, created_at: at }],
     logs: [],
     rescues: [],
     transactions: [],
     notifications: [],
     videos: [],
+    results: null,
     pushKey: null,
     emails: null,
     months: null,
   }
 }
+
+test('the winners of a group go by what was done there, not by "Just me"', () => {
+  const world = emptyAccountWorld('barkada', false)
+  const year = { workouts: 1, rests: 0, saved: 0, missed: 0 }
+  world.results = [
+    { group_id: 'acct-solo', user_id: 'acct-1', points: 1, ...year },
+    { group_id: 'barkada', user_id: 'acct-1', points: 365, ...year },
+  ]
+  const list = winnersOf(scopeToGroup(world, 'barkada'), world.results)
+  assert.deepEqual(list.winners.map((p) => [p.place, p.points]), [[1, 365]])
+  world.players = world.players.map((p) => ({ ...p, status: 'ELIMINATED' as const }))
+  const out = winnersOf(scopeToGroup({ ...world }, 'barkada'), world.results)
+  assert.deepEqual([out.winners.length, out.out.map((p) => p.points)], [0, [365]])
+})
 
 test('peek does not write storage, ignores auto-skips, and clear removes guest progress', async () => {
   const guest = open()

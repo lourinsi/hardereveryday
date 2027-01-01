@@ -1,4 +1,4 @@
-import { BellRing, FlaskConical, Moon, RotateCcw, Sunrise } from 'lucide-react'
+import { BellRing, FlaskConical, Moon, RotateCcw, Sunrise, Trophy } from 'lucide-react'
 import { useState } from 'react'
 import type { DemoBackend } from '../lib/demoBackend'
 import * as E from '../lib/harderEveryday'
@@ -16,6 +16,8 @@ function presetTone(iso: E.ISODate, type: E.DayType, active: boolean) {
   if (info.isBoss) return 'border-amber-pop/60 bg-amber-wash text-ink'
   return type === 'STRENGTH' ? 'border-sky-pop/40 bg-white text-ink' : 'border-mint-pop/50 bg-white text-ink'
 }
+
+const AFTER_THE_END = E.addDays(E.CHALLENGE_END, 1)
 
 const CLOCK = new Intl.DateTimeFormat('en-US', { timeZone: E.TIMEZONE, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
@@ -117,9 +119,14 @@ function PreviewDateSwitcher({ demo, onDone }: { demo: DemoBackend; onDone: () =
         />
       </label>
 
-      <ChunkyButton tone="white" size="sm" onClick={() => jump(null)} disabled={!moved}>
-        Use real date (Asia/Manila)
-      </ChunkyButton>
+      <div className="flex flex-wrap gap-2">
+        <ChunkyButton tone="white" size="sm" onClick={() => jump(AFTER_THE_END)} disabled={today === AFTER_THE_END}>
+          <Trophy className="size-4" /> Jan 1, 2028: the winners
+        </ChunkyButton>
+        <ChunkyButton tone="white" size="sm" onClick={() => jump(null)} disabled={!moved}>
+          Use real date (Asia/Manila)
+        </ChunkyButton>
+      </div>
 
       <div className="space-y-2 rounded-2xl border-2 border-dashed border-violet-300 bg-violet-50 p-3">
         <div className="font-display font-semibold text-violet-800">Demo test controls</div>
@@ -150,7 +157,7 @@ function PreviewDateSwitcher({ demo, onDone }: { demo: DemoBackend; onDone: () =
             size="sm"
             tone="white"
             disabled={busy || !E.isInChallenge(today)}
-            onClick={() => void run(() => demo.drainMySkips(snapshot.groupId), `Your free ${activeGroup?.name ?? ''} skips are gone 😬`.replace('  ', ' '))}
+            onClick={() => void run(() => demo.drainMySkips(), 'Your free skips are gone 😬')}
           >
             Drain my free skips
           </ChunkyButton>
