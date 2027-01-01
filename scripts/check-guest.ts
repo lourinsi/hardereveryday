@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { GuestBackend } from '../src/lib/guestBackend.ts'
 import { executeGuestImport, guestFingerprint, hasGuestProgress, planGuestImport } from '../src/lib/guestImport.ts'
-import { myGroups, newLog, newPlayer, personalSpace, scopeToGroup } from '../src/lib/selectors.ts'
+import { groupDays, isOutIn, myGroups, newLog, newPlayer, personIn, personalSpace, scopeToGroup, scopeToMates, winnersOf } from '../src/lib/selectors.ts'
 import { BackendError, OfflineError, type Backend, type GuestHistoryEntry, type LogWorkoutInput, type World } from '../src/lib/types.ts'
 
 const today = '2027-04-10'
@@ -100,6 +100,20 @@ test('drafts, completed workouts, comments and profile changes survive refresh a
   assert.equal(planned.day_type, 'CARDIO_CORE')
 })
 
+test('a save from before each group had its own in or out still opens', async () => {
+  const input = await workout(open())
+  await open().logWorkout(input)
+  const [key, raw] = [...stored.entries()][0]
+  const old = JSON.parse(raw)
+  delete old.standings
+  delete old.players[0].counts_from
+  stored.set(key, JSON.stringify(old))
+  const world = await open().load()
+  assert.equal(world.guestTemporary, false)
+  assert.equal(world.logs[0].pushups, 5)
+  assert.equal(world.players[0].counts_from, today)
+})
+
 test('midnight opens tomorrow and the 4 AM cutoff closes today only once', async () => {
   const tab = open()
   const input = await workout(tab)
@@ -165,17 +179,50 @@ function emptyAccountWorld(groupId = 'acct-solo', personal = true, date = today)
     accounts: [
       { id: meId, display_name: 'Leo', avatar_emoji: '🦁', avatar_color: '#FFE27A', role: 'member', day_plan: 'STRENGTH', email_sections: ['TODO', 'SOON', 'NEWS'], created_at: at },
     ],
-    wallets: [{ group_id: groupId, user_id: meId, year_month: date.slice(0, 7), expiring_skips_left: 4, banked_granted: true, grace_used: false, rescues_received: 0, created_at: at }],
+    wallets: [{ group_id: groupId, user_id: meId, year_month: date.slice(0, 7), expiring_skips_left: 4, banked_granted: true, grace_used: false, rescues_received: 0, rescues_given: 0, created_at: at }],
     logs: [],
     rescues: [],
     transactions: [],
     notifications: [],
     videos: [],
+    results: null,
     pushKey: null,
     emails: null,
     months: null,
   }
 }
+
+test('the winners of a group go by what was done there, not by "Just me"', () => {
+  const world = emptyAccountWorld('barkada', false)
+  const year = { workouts: 1, rests: 0, saved: 0, missed: 0 }
+  world.results = [
+    { group_id: 'acct-solo', user_id: 'acct-1', points: 1, ...year },
+    { group_id: 'barkada', user_id: 'acct-1', points: 365, ...year },
+  ]
+  const list = winnersOf(scopeToGroup(world, 'barkada'), world.results)
+  assert.deepEqual(list.winners.map((p) => [p.place, p.points]), [[1, 365]])
+  world.players = world.players.map((p) => ({ ...p, status: 'ELIMINATED' as const }))
+  const out = winnersOf(scopeToGroup({ ...world }, 'barkada'), world.results)
+  assert.deepEqual([out.winners.length, out.out.map((p) => p.points)], [0, [365]])
+})
+
+test('saved in one group and out of the other: each group shows its own, and the game goes on', () => {
+  const world = emptyAccountWorld('barkada', false)
+  const at = `${today}T00:00:00+08:00`
+  world.groups.push({ id: 'gym', name: 'Gym Bros', emoji: '💪', invite_code: 'GYMBUDS7', created_by: 'acct-1', created_at: at, personal_of: null })
+  world.groupMembers.push({ group_id: 'gym', user_id: 'acct-1', role: 'owner', joined_at: at })
+  world.players.push({ ...newPlayer('gym', 'acct-1', at), status: 'ELIMINATED' })
+  world.logs.push(
+    { ...newLog('barkada', 'acct-1', today, 'STRENGTH'), status: 'SAVED' },
+    { ...newLog('gym', 'acct-1', today, 'STRENGTH'), status: 'MISSED' },
+  )
+  const s = scopeToMates(world)!
+  assert.deepEqual([isOutIn(s, 'barkada', 'acct-1'), isOutIn(s, 'gym', 'acct-1')], [false, true])
+  assert.equal(personIn(s, 'acct-1')!.status, 'ACTIVE')
+  assert.deepEqual(groupDays(s, 'acct-1', today).map((x) => [x.group.id, x.state]).filter(([, state]) => state === 'OUT'), [['gym', 'OUT']])
+  assert.equal(scopeToGroup(world, 'gym').profiles[0].status, 'ELIMINATED')
+  assert.equal(scopeToGroup(world, 'barkada').profiles[0].status, 'ACTIVE')
+})
 
 test('peek does not write storage, ignores auto-skips, and clear removes guest progress', async () => {
   const guest = open()

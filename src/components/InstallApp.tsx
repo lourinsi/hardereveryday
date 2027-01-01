@@ -30,11 +30,11 @@ function HowToInstall() {
     case 'INSTALLED':
       return <p className="text-sm font-semibold text-ink-soft">You’re using it right now. ✅</p>
     case 'ADDED':
-      return <p className="text-sm font-semibold text-ink-soft">Done! ✅ Open Harder Everyday from your Home Screen from now on.</p>
+      return <p className="text-sm font-semibold text-ink-soft">Done! ✅ Open it from your Home Screen.</p>
     case 'IN_APP':
       return (
         <p className="text-sm font-semibold text-ink-soft">
-          This browser is part of another app and can’t install anything. <OpenInBrowser />
+          This browser can’t install apps. <OpenInBrowser />
         </p>
       )
     case 'PROMPT':
@@ -68,7 +68,7 @@ function HowToInstall() {
         </Steps>
       )
     case 'UNAVAILABLE':
-      return <p className="text-sm font-semibold text-ink-soft">Open this site on your phone, in Chrome on Android or Safari on an iPhone, and the steps are here.</p>
+      return <p className="text-sm font-semibold text-ink-soft">Open this page on your phone: Chrome on Android, Safari on an iPhone.</p>
   }
 }
 
@@ -86,7 +86,7 @@ export function InstallCard() {
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="font-display text-lg leading-tight font-semibold">Get it on your phone</h2>
-          <p className="text-sm font-semibold text-ink-soft">Its own icon, the full screen, and reminders if you want them.</p>
+          <p className="text-sm font-semibold text-ink-soft">Its own icon, full screen, reminders.</p>
         </div>
         <button
           type="button"

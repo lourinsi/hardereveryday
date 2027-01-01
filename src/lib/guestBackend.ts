@@ -1,7 +1,7 @@
 import * as E from './harderEveryday.ts'
 import * as R from './demoRules.ts'
 import { LocalBackend } from './localBackend.ts'
-import { newPlayer } from './selectors.ts'
+import { firstDayOf, newPlayer } from './selectors.ts'
 import { BackendError, NOTIFICATION_ROWS, type Backend, type DailyLog, type World } from './types.ts'
 
 // One solo challenge, at most 365 daily logs. Keep the logs, skips and ledger in one atomic write.
@@ -31,6 +31,7 @@ function start(now: number): R.DemoDB {
     logs: [],
     rescues: [],
     transactions: [],
+    standings: [],
     notifications: [],
     openedOn: E.getEffectiveToday(now),
     simulatedThrough: null,
@@ -59,6 +60,8 @@ function restore(raw: string): R.DemoDB {
   const db: R.DemoDB = JSON.parse(raw)
   const [account] = db.accounts
   const [player] = db.players
+  // A save from before each group had its own in or out. "Just me" has neither.
+  db.standings ??= []
   if (
     !Number.isFinite(db.now) || !Number.isFinite(new Date(db.now).getTime()) ||
     db.accounts.length !== 1 || account.id !== ME || typeof account.display_name !== 'string' ||
@@ -72,6 +75,7 @@ function restore(raw: string): R.DemoDB {
   ) {
     throw new BackendError('Unreadable guest history')
   }
+  player.counts_from ??= firstDayOf(player)
   return db
 }
 
@@ -184,6 +188,7 @@ export class GuestBackend extends LocalBackend implements Backend {
       pushKey: null,
       emails: null,
       months: null,
+      results: null,
     }
   }
 
@@ -204,16 +209,13 @@ export class GuestBackend extends LocalBackend implements Backend {
   }
 
   // Guest data never goes through the account client, even if called outside the normal UI.
-  copyWorkout = accountOnly
   askToSave = accountOnly
   requestRescue = accountOnly
   offerHelp = accountOnly
   answerHelp = accountOnly
   cancelRescue = accountOnly
   completeRescueSolo = accountOnly
-  completeRescueCoop = accountOnly
   rescueMissedDay = accountOnly
-  awardCoopSkip = accountOnly
   confirmThankYou = accountOnly
   savePushSubscription = accountOnly
   removePushSubscription = accountOnly

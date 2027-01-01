@@ -25,7 +25,7 @@ export function dayMeta(log: DailyLog | undefined, live = false): { icon: string
   switch (log?.status) {
     case 'CLEARED':
       if (log.resolved_via === 'grace_self') return { icon: '✅', words: 'cleared, logged late' }
-      if (log.resolved_via === 'elsewhere') return { icon: '✅', words: 'worked out in another group' }
+      if (log.resolved_via === 'elsewhere') return { icon: '✅', words: 'worked out on their own' }
       return { icon: '✅', words: 'cleared' }
     case 'SPECIAL_CLEARED':
       return { icon: '🌟', words: 'Special Event cleared (+3)' }

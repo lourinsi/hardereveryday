@@ -23,9 +23,8 @@ function GroupAdmin() {
     <section className="card space-y-3 p-4">
       <SectionTitle icon={<ShieldCheck className="size-5" />}>Group admin</SectionTitle>
       <p className="text-sm font-semibold text-ink-soft">
-        Bring back someone who is out (they get a permanent Revived badge), or eliminate someone by group vote.
-        {!owner && " Only the group's owner can bring someone back."}
-        {` This only counts in ${activeGroup.emoji} ${activeGroup.name}.`}
+        Vote someone out, or bring them back. In {activeGroup.name} only.
+        {!owner && ' Only its owner can bring someone back.'}
       </p>
       {snapshot.profiles.map((p) => (
         <div key={p.id} className="flex items-center gap-2.5">
@@ -57,7 +56,7 @@ function GroupAdmin() {
 }
 
 export function SettingsPanel() {
-  const { backend, demo, today, live, notify, guest, world, groups, activeGroup } = useApp()
+  const { backend, demo, today, live, notify, guest, world, activeGroup } = useApp()
   const [importOpen, setImportOpen] = useState(false)
   const [guestRev, setGuestRev] = useState(0)
   const canImportGuest = useMemo(() => {
@@ -65,9 +64,9 @@ export function SettingsPanel() {
     if (backend.mode !== 'supabase') return false
     const db = guestBackend.peek()
     if (!db || !hasGuestProgress(db)) return false
-    const targets = groups.length > 0 ? groups.map((g) => g.id) : [activeGroup?.id ?? personalSpace(world)?.id ?? ''].filter(Boolean)
-    return targets.some((id) => planGuestImport(db, world, id).transferableCount > 0)
-  }, [backend.mode, groups, activeGroup, world, guestRev])
+    const target = activeGroup?.id ?? personalSpace(world)?.id
+    return !!target && planGuestImport(db, world, target).transferableCount > 0
+  }, [backend.mode, activeGroup, world, guestRev])
   const resetDemo = () => {
     if (!demo) return
     if (!window.confirm('Reset Demo Data? Your logs, groups, the 6 sample friends (Leo, Mark, Bea, Kiko, Dave, Sam) and every skip start fresh.')) return
@@ -109,18 +108,17 @@ export function SettingsPanel() {
         {guest ? (
           <Notice tone={guest.temporary ? 'sos' : 'sky'} icon={<Smartphone className="size-5" />} title="Guest mode">
             {guest.temporary
-              ? 'This browser can’t save changes. Export a backup before signing in, refreshing or closing this page.'
-              : 'Anyone using this browser can see your guest workouts. They stay separate from your account. Clearing site data removes them.'}
+              ? 'This browser can’t save. Export a backup before you close or refresh this page.'
+              : 'Saved in this browser only, and gone if you clear its data. Sign up to keep your workouts.'}
           </Notice>
         ) : backend.mode === 'demo' ? (
           <Notice tone="violet" icon={<Smartphone className="size-5" />} title="Local Demo Mode">
-            Just a test: nothing is saved or sent to the database. Refreshing starts over with the same sample data, and closing the tab ends the demo. There are 2 sample groups — Barkada (Leo, Mark, Bea &amp; Kiko) and Gym Bros (Mark, Dave &amp; Sam) — and each is its own game. To
-            play for real, sign out and use your own account.
+            Just a test: nothing is saved, and a refresh starts it over. To play for real, sign out and use your own account.
           </Notice>
         ) : (
-          <Notice tone="sky" icon={<Cloud className="size-5" />} title="Live · Supabase">
-            Synced with {new URL(supabaseConfig.url).host} ({supabaseConfig.source === 'env' ? '.env.local' : 'keys saved on this device'}).{' '}
-            {live ? 'Changes from your friends show up right away.' : 'No live connection right now, so it checks for changes every minute.'}
+          <Notice tone="sky" icon={<Cloud className="size-5" />} title="Saved online">
+            {live ? 'Your friends’ changes show up right away.' : 'No live connection right now: it checks every minute.'}
+            {supabaseConfig.source === 'device' && ` Connected to ${new URL(supabaseConfig.url).host} with the keys saved on this device.`}
           </Notice>
         )}
         <div className="flex flex-wrap gap-2">

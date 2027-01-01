@@ -189,6 +189,57 @@ export function Hint({ text, children, className }: { text: string; children: Re
   )
 }
 
+/** A number in a tile, and under it what it is. `tone` stands out. */
+export function Stat({ icon, value, label, tone, title }: { icon: string; value: ReactNode; label: string; tone?: 'amber' | 'sky' | 'sos'; title?: string }) {
+  return (
+    <span title={title} className={cx('flex min-w-0 flex-col items-center justify-center rounded-2xl border-2 px-1 py-2 text-center', tone ? SOFT_TONES[tone] : 'border-transparent bg-cream text-ink')}>
+      <span className="font-display text-xl leading-tight font-semibold whitespace-nowrap tabular-nums">
+        <span aria-hidden="true">{icon}</span> {value}
+      </span>
+      <span className="text-[11px] leading-tight font-extrabold opacity-75">{label}</span>
+    </span>
+  )
+}
+
+/** A few choices in one pill, the chosen one filled in. */
+export function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  disabled,
+  className,
+}: {
+  label: string
+  value: T | null
+  options: readonly { id: T; label: ReactNode }[]
+  onChange: (id: T) => void
+  disabled?: boolean
+  className?: string
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className={cx('flex gap-1 rounded-full bg-white/70 p-1 shadow-[inset_0_2px_3px_rgba(43,35,64,0.1)]', className)}>
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={value === o.id}
+          disabled={disabled}
+          onClick={() => onChange(o.id)}
+          className={cx(
+            'min-h-10 flex-1 rounded-full px-3 font-display text-[15px] font-semibold whitespace-nowrap transition-colors',
+            value === o.id ? 'bg-gradient-to-b from-sky-pop to-blue-500 text-white shadow-[0_3px_0_0_#1d4ed8]' : 'text-ink-soft enabled:hover:text-ink',
+            disabled && value !== o.id && 'opacity-50',
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function Checkbox({ checked, onChange, label, disabled }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button

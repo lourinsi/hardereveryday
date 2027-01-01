@@ -6,7 +6,7 @@ import type { DemoBackend } from '../lib/demoBackend'
 import * as E from '../lib/harderEveryday'
 import { capital } from '../lib/notifications'
 import { practiceBackend, withPractice, type Practice } from '../lib/practice'
-import { membersOf, myGroups, personalSpace, scopeToGroup, withDayEdits, workoutPatch, type DayPatch } from '../lib/selectors'
+import { membersOf, myGroups, personalSpace, personIn, scopeToGroup, withDayEdits, workoutPatch, type DayPatch } from '../lib/selectors'
 import { OfflineError, type Backend, type DailyLog, type World } from '../lib/types'
 import {
   AppContext,
@@ -16,6 +16,7 @@ import {
   type AuthMode,
   type GroupSheetView,
   type TabId,
+  type ToastAction,
   type ToastMsg,
   type ToastTone,
 } from './appContext'
@@ -29,7 +30,7 @@ let dayEditSeq = 0
 /** A change to a day shown before the server has it. Dropped once load number `settledBy` (or later) arrives. */
 interface DayEdit {
   id: number
-  /** The kind of change, on one day in one group. A newer edit takes its place. */
+  /** The kind of change, on one day. A newer edit takes its place. */
   key: string
   groupId: string
   date: E.ISODate
@@ -120,8 +121,7 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
   const groups = useMemo(() => (edited ? myGroups(edited) : []), [edited])
   const activeGroup = groups.find((g) => g.id === groupPref) ?? groups[0] ?? null
   const activeGroupId = activeGroup?.id ?? null
-  const otherGroups = useMemo(() => groups.filter((g) => g.id !== activeGroupId), [groups, activeGroupId])
-  /** The game on screen: a group's, or my "Just me" space while I'm in none. */
+  /** Where my game is kept: the group on screen, as all of them hold the same one, or my "Just me" space while I'm in none. */
   const spaceId = activeGroupId ?? (edited && personalSpace(edited)?.id) ?? null
   const world = useMemo(() => (edited && practice && spaceId ? withPractice(edited, spaceId, practice) : edited), [edited, practice, spaceId])
   const snapshot = useMemo(() => (world && spaceId ? scopeToGroup(world, spaceId) : null), [world, spaceId])
@@ -135,17 +135,17 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
     [practising, backend, snapshot, practise],
   )
   const savingSkips = useMemo(
-    () => new Set(dayEdits.filter((x) => 'skip_planned' in x.patch && x.settledBy === undefined && x.groupId === spaceId).map((x) => x.date)),
-    [dayEdits, spaceId],
+    () => new Set(dayEdits.filter((x) => 'skip_planned' in x.patch && x.settledBy === undefined).map((x) => x.date)),
+    [dayEdits],
   )
   const unsavedWorkouts = useMemo(
     () =>
       new Map(
         dayEdits
-          .filter((x) => 'pushups' in x.patch && x.settledBy === undefined && x.groupId === spaceId)
+          .filter((x) => 'pushups' in x.patch && x.settledBy === undefined)
           .map((x) => [x.date, x.offline ? 'OFFLINE' : 'SAVING'] as const),
       ),
-    [dayEdits, spaceId],
+    [dayEdits],
   )
   useEffect(() => {
     if (activeGroupId && remote) storeGroup(activeGroupId)
@@ -356,10 +356,11 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
     [showHash],
   )
 
-  const notify = useCallback((text: string, tone: ToastTone = 'info') => {
+  const notify = useCallback((text: string, tone: ToastTone = 'info', action?: ToastAction) => {
     const id = ++toastSeq
-    setToasts((list) => [...list.slice(-2), { id, text, tone }])
-    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), tone === 'error' ? 5000 : 3200)
+    // One with a button is about the last tap: it takes the place of the one before.
+    setToasts((list) => [...list.filter((t) => !action || !t.action).slice(-2), { id, text, tone, action }])
+    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), action ? 6000 : tone === 'error' ? 5000 : 3200)
   }, [])
 
   // A storage failure can happen on the last tap, with the guest status scrolled out of view.
@@ -407,8 +408,7 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
 
   /** Send a change to the server after any earlier ones to that day, unless a newer one of its kind has replaced it by then. */
   const sendEdit = useCallback(
-    ({ id, key, groupId, date, what, save, keep, offline }: DayEdit, pause?: Promise<void>) => {
-      const day = `${groupId}|${date}`
+    ({ id, key, date: day, what, save, keep, offline }: DayEdit, pause?: Promise<void>) => {
       const state = requests.current
       const write: Promise<void> = Promise.all([dayQueues.get(day), pause])
         .then(async () => {
@@ -422,8 +422,9 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
             setDayEdits((list) => (kept ? list.map((x) => (x.id === id ? { ...x, offline: true } : x)) : list.filter((x) => x.id !== id)))
             // A newer change of this kind is already on its way: its result is the one that counts.
             if (dayWrites.get(key) !== write || (kept && offline)) return
-            const why = kept ? "no connection. It stays here and saves once you're back online" : err instanceof Error ? err.message : String(err)
-            notify(`Couldn't save ${what} for ${E.formatShortDate(date)}: ${why}`, 'error')
+            const problem = err instanceof Error ? err.message : String(err)
+            const why = kept ? `${problem}. It stays here and saves by itself once that works again` : problem
+            notify(`Couldn't save ${what} for ${E.formatShortDate(day)}: ${why}`, 'error')
           }
         })
         .then(() => {
@@ -444,7 +445,7 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
       const groupId = spaceId
       if (!groupId) return
       if (practising) return practise(date, patch)
-      const key = [groupId, date, kind].join('|')
+      const key = `${date}|${kind}`
       const edit: DayEdit = { id: ++dayEditSeq, key, groupId, date, patch, what, save: () => save(groupId), keep: typing }
       setDayEdits((list) => [...list.filter((x) => x.key !== key), edit])
       // Guest saves need no network debounce. A refresh right after a tap should keep it.
@@ -492,7 +493,7 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
     [backend, editDay],
   )
 
-  const me = snapshot?.profiles.find((p) => p.id === snapshot.meId) ?? null
+  const me = (snapshot && personIn(snapshot, snapshot.meId)) ?? null
 
   // Calendar grid state lives in the URL, so Back from a Date View (or a reload) restores it.
   const calendarMonth = route.month ?? E.parseISODate(dateView ?? selectedDate).monthIndex
@@ -602,7 +603,6 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
             world,
             groups,
             activeGroup,
-            otherGroups,
             setActiveGroup,
             groupSheet,
             openGroupSheet,
@@ -652,7 +652,6 @@ export function AppProvider({ backend, demo, openAuth, children }: ProviderProps
       world,
       groups,
       activeGroup,
-      otherGroups,
       setActiveGroup,
       groupSheet,
       tourAgain,

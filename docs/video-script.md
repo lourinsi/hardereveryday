@@ -87,7 +87,7 @@
 
 ## Left out on purpose
 
-Too technical for a first look, and all of it is in the Rules tab: when a day closes, logging a day late, which skips get used first, Event Days, the full list of exercise conversions, perfect months, playing in two groups and joining late.
+Too technical for a first look, and all of it is in the Rules tab: when a day closes, logging a day late, which skips get used first, Event Days, the full list of exercise conversions, perfect months, playing in more than one group and joining late.
 
 Sending a picture/video to the group chat is optional, so the video doesn't mention it, nor its streak and its bonus skip. Nothing is hidden for that: the app is only scrolled so that the switch and the Calendar tip about it aren't in the picture.
 

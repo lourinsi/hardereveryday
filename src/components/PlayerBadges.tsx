@@ -1,11 +1,11 @@
 import { Undo2 } from 'lucide-react'
 import { useState } from 'react'
-import { cx } from '../lib/cx'
+// PICTURE/VIDEO OFF: import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { isOwner, rescuesReceived } from '../lib/selectors'
+import { groupsWith, isOwner, savesIn } from '../lib/selectors'
 import type { Profile } from '../lib/types'
 import { useApp } from '../state/appContext'
-import { ChunkyButton, Pill, Sheet, type Tone } from './ui'
+import { ChunkyButton, Pill, Sheet, Stat, type Tone } from './ui'
 
 function statusOf(p: Profile, today: E.ISODate): { tone: Tone; label: string } {
   switch (p.status) {
@@ -20,7 +20,7 @@ function statusOf(p: Profile, today: E.ISODate): { tone: Tone; label: string } {
   }
 }
 
-/** Where someone stands in the group on screen, plus Revived for good once the owner has brought them back. `brief` leaves out what isn't special. */
+/** Where someone stands, plus Revived for good once the owner has brought them back. `brief` leaves out what isn't special. */
 export function StatusPills({ person, brief = false }: { person: Profile; brief?: boolean }) {
   const { today } = useApp()
   const { tone, label } = statusOf(person, today)
@@ -32,9 +32,9 @@ export function StatusPills({ person, brief = false }: { person: Profile; brief?
   )
 }
 
-const CHIP = 'inline-flex shrink-0 items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap'
-
 // PICTURE/VIDEO OFF
+// const CHIP = 'inline-flex shrink-0 items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-xs font-extrabold whitespace-nowrap'
+//
 // /** 📹 Verified group chat pictures/videos in a row. A settled day without one starts it over. `mini` is only the number. */
 // export function VideoStreak({ person, mini = false, className }: { person: Profile; mini?: boolean; className?: string }) {
 //   const { activeGroup } = useApp()
@@ -54,18 +54,19 @@ const CHIP = 'inline-flex shrink-0 items-center gap-1 rounded-full border-2 px-2
 //   )
 // }
 
-/** 🛟 How many of someone's missed days friends have saved in the month of `date`. Nobody gets more than two. */
-export function RescuesUsed({ person, date }: { person: Profile; date: E.ISODate }) {
+/** 🛟 How often friends have done a day for someone in the month of `date`, and how often they did one for a friend. Each has its limit. Two tiles. */
+export function SavesUsed({ person, date }: { person: Profile; date: E.ISODate }) {
   const { snapshot } = useApp()
-  const used = rescuesReceived(snapshot, person.id, date)
+  const { received, given } = savesIn(snapshot, person.id, date)
   const month = E.MONTH_NAMES[E.parseISODate(date).monthIndex]
+  const tile = (icon: string, used: number, label: string, title: string) => (
+    <Stat icon={icon} value={`${used}/${E.MAX_RESCUES_PER_MONTH}`} label={label} tone={used >= E.MAX_RESCUES_PER_MONTH ? 'sos' : undefined} title={title} />
+  )
   return (
-    <span
-      title={`Missed days friends saved in ${month}, over all groups`}
-      className={cx(CHIP, used >= E.MAX_RESCUES_PER_MONTH ? 'border-sos/50 bg-sos-wash text-sos-ink' : 'border-line bg-white text-ink-soft')}
-    >
-      🛟 <span className="tabular-nums">{used}/{E.MAX_RESCUES_PER_MONTH}</span> rescues
-    </span>
+    <>
+      {tile('🛟', received, 'saved', `Days a friend did for them in ${month}`)}
+      {tile('🤝', given, 'helped', `Days they did for a friend in ${month}`)}
+    </>
   )
 }
 
@@ -84,18 +85,16 @@ export function ReinstateButton({ person }: { person: Profile }) {
   return (
     <>
       <ChunkyButton tone="mint" size="sm" onClick={() => setOpen(true)}>
-        <Undo2 className="size-4" strokeWidth={3} /> Reinstate
+        <Undo2 className="size-4 max-[349px]:hidden" strokeWidth={3} /> Reinstate
       </ChunkyButton>
       <Sheet open={open} onClose={() => setOpen(false)} title={`💪 Bring ${isMe ? 'yourself' : name} back?`}>
         <div className="space-y-4">
           <ul className="space-y-2 text-sm font-bold">
-            <li>💪 {isMe ? 'You get' : `${name} gets`} a permanent Revived badge, and moves from Undefeated to Revived in the friends list.</li>
-            <li>🎟️ No fresh skips: {isMe ? 'you go' : 'they go'} on with what was left.</li>
-            <li>⏳ This month&apos;s grace period counts as used, so the next missed day is a last chance.</li>
-            <li>📜 Every missed day stays in the history.</li>
-            <li>
-              👥 It only counts in {activeGroup.emoji} {activeGroup.name}. Each group is its own game.
-            </li>
+            <li>💪 Listed as Revived from now on</li>
+            <li>🎟️ No new skips, only what was left</li>
+            <li>⏳ This month’s grace is used up: the next miss is a last chance</li>
+            <li>📜 Missed days stay in the history</li>
+            {groupsWith(world, person.id).length > 1 && <li>👥 Only in {activeGroup.name}</li>}
           </ul>
           <div className="flex gap-2">
             <ChunkyButton tone="white" className="flex-1" onClick={() => setOpen(false)}>

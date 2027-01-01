@@ -5,16 +5,16 @@ import type {
   ISODate,
   LogStatus,
   MemberStatus,
-  RescueMode,
   RescueStatus,
   ResolvedVia,
   SkipBucket,
   VideoStats,
   WorkoutValues,
+  YearResult,
 } from './harderEveryday.ts'
 
 /** How many friend groups one person can be in. Twin of he_max_groups() in supabase/schema.sql. */
-export const MAX_GROUPS = 2
+export const MAX_GROUPS = 5
 
 /** Longest comment on a day. Twin of set_day_comment in supabase/schema.sql. */
 export const COMMENT_MAX = 2000
@@ -43,11 +43,18 @@ export interface Account {
   created_at: string
 }
 
-/** One person's game in one group. Kept when they leave: joining again goes on where they left, days in between included. */
+/**
+ * One person's game, as one of their groups shows it. There is only one: their workouts, rests and skips are the same in all their groups
+ * (he_mirror in supabase/schema.sql), and they bring it along to the next group they join. What each group has for itself is whether they are in
+ * or out, since only friends from a group can save a day there. "Just me" is a game of its own.
+ */
 export interface GroupPlayer {
   group_id: string
   user_id: string
+  /** In this group. */
   status: MemberStatus
+  /** Days from this one on can put them out of this group: when they joined it, or were brought back. */
+  counts_from: ISODate
   /** While there are missed days to sort out: the day after the first one. */
   grace_start_date: ISODate | null
   /** The day whose 4:00 AM is the cutoff for them. */
@@ -63,8 +70,10 @@ export interface GroupPlayer {
   banked_skips: number
   /** Every day up to this one is closed for them. */
   settled_through: ISODate
-  /** When they first joined. */
+  /** When they first joined a group. */
   joined_at: string
+  /** When they left this group, if they are not in it now. */
+  left_at?: string | null
 }
 
 /** Verified group chat videos of one person in one group, up to today. */
@@ -73,7 +82,7 @@ export interface PlayerVideos extends VideoStats {
   user_id: string
 }
 
-/** A person as the group on screen sees them: their account plus their game in that group. */
+/** A person and their game. */
 export type Profile = Account & Omit<GroupPlayer, 'group_id' | 'user_id'> & { videos: VideoStats }
 
 export interface MonthlyWallet {
@@ -84,8 +93,9 @@ export interface MonthlyWallet {
   banked_granted: boolean
   /** One grace period a month. */
   grace_used: boolean
-  /** Missed days friends saved this month, over all their groups. */
+  /** How often friends did their day this month in this group, and how often they did a friend's in all. Help that is only planned isn't in here (savesIn). */
   rescues_received: number
+  rescues_given: number
   created_at: string
 }
 
@@ -129,7 +139,7 @@ export interface DailyLog {
   updated_at: string
 }
 
-/** A friend group. Each one is its own game: its own workouts, skips, rescues and eliminations. */
+/** A friend group: people who see each other's game. */
 export interface Group {
   id: string
   name: string
@@ -150,18 +160,17 @@ export interface GroupMember {
 
 export interface RescueRequest {
   id: string
-  /** The group the request was made in. It only settles the day there. */
+  /** A group the two share. */
   group_id: string
+  /** The groups it counts in: those the two are both in. Once it is COMPLETED, those are where the day is saved. Without a helper yet: where one is needed. */
+  group_ids: string[]
   request_date: ISODate
   target_user_id: string
-  mode: RescueMode
   status: RescueStatus
+  /** The helper. There is one at most: the savior_2 columns are from when two could share it. */
   savior_1_id: string | null
-  /** Their part of the load, in thirds of a point (E.loadUnits). */
+  /** The load they do for it, in thirds of a point (E.loadUnits). */
   savior_1_share_units: number
-  savior_2_id: string | null
-  savior_2_share_units: number
-  skip_recipient_id: string | null
   fb_story_posted: boolean
   ig_story_posted: boolean
   created_at: string
@@ -184,7 +193,6 @@ export type NotificationKind =
   | 'HELP_LEFT'
   | 'HELP_CANCELLED'
   | 'HELP_DONE'
-  | 'HELP_COUNTED'
   | 'HELP_EXPIRED'
   | 'HELP_FAILED'
   | 'HELP_SKIP'
@@ -215,6 +223,8 @@ export interface NotificationDetail {
   deadline?: ISODate
   /** Whoever left the group, or for REMOVED the group itself: neither can be looked up any more. */
   name?: string
+  /** The groups it is about, of those the person told is in. Without it: all that the two share. */
+  groups?: string[]
 }
 
 /** Something that happened, for one person's bell. */
@@ -247,6 +257,12 @@ export interface SkipTransaction {
   created_at: string
 }
 
+/** What someone's year came to, in one of my groups. Twin of challenge_results in supabase/schema.sql. */
+export interface PlayerResult extends YearResult {
+  group_id: string
+  user_id: string
+}
+
 /** Everything loaded so far, across all my groups. */
 export interface World {
   meId: string
@@ -273,15 +289,26 @@ export interface World {
   emails: { from: string; to: string } | null
   /** Months ("2027-06") whose logs and rescues are loaded; null = the whole year. */
   months: readonly string[] | null
+  /** What everyone's year came to, once it is over. Null before that. */
+  results: PlayerResult[] | null
 }
 
-/** One group's game: what the screen shows. */
+/** What the screen shows: one group's people, and the game of everyone I know. */
 export interface Snapshot {
   meId: string
   /** The group on screen, or my "Just me" space. */
   groupId: string
-  /** That group's members, me first. */
+  /** That group's members, me first, in or out of that group. */
   profiles: Profile[]
+  /** Everyone I share a group with, me first: a friend can get help from someone in another group. The rows below are theirs, once each (`scope`). */
+  mates: Profile[]
+  /**
+   * The groups someone is shown by. Friends in the group on screen: that one. Me: all of mine, so that a day one of them still waits for isn't done, and
+   * I'm only out once I'm out of all.
+   */
+  scope: ReadonlyMap<string, readonly string[]>
+  /** Where the rows of each group are. */
+  world: World
   wallets: MonthlyWallet[]
   logs: DailyLog[]
   rescues: RescueRequest[]
@@ -290,9 +317,8 @@ export interface Snapshot {
 }
 
 export interface LogWorkoutInput {
+  /** Any of my groups: it counts in all of them. */
   groupId: string
-  /** Once finished, count it in these other groups of mine too. */
-  alsoGroupIds?: string[]
   date: ISODate
   /** Strength or cardio, for the Regular workout. */
   type: DayType
@@ -309,8 +335,14 @@ export interface ActionResult {
   /** Reserved skips granted by a Special Event (+3). */
   specialBonus?: number
   message?: string
-  /** The other groups this workout was also counted in. */
-  also?: string[]
+}
+
+/** What undoing a workout took. */
+export interface UndoResult {
+  expiring: number
+  reserved: number
+  /** Reserved skips it had earned. */
+  takenBack: number
 }
 
 export type ProfilePatch = Partial<Pick<Account, 'display_name' | 'avatar_emoji' | 'avatar_color'>>
@@ -335,7 +367,10 @@ export interface GuestHistoryEntry {
   comment: string | null
 }
 
-/** Everything the UI can ask of a data source. Guests can only use the solo game. */
+/**
+ * Everything the UI can ask of a data source. Guests can only use the solo game. Where it takes a group for something about my own days, any of mine will
+ * do: they all show the same game.
+ */
 export interface Backend {
   readonly mode: 'guest' | 'demo' | 'supabase'
   /** Loads at least these months ("2027-06") of logs and rescues, plus anything new since the last call. Video streaks count up to `today`. */
@@ -346,9 +381,10 @@ export interface Backend {
   subscribe(onChange: () => void, onLive: (live: boolean) => void): () => void
   /** Close every challenge day that is over, and add this month's skips (idempotent). */
   closeOverdueDays(): Promise<void>
+  /** Save my progress on a day, finish it, or change what I did on a finished one (at any time). */
   logWorkout(input: LogWorkoutInput): Promise<ActionResult>
-  /** Count a workout I finished in one group in another one too. */
-  copyWorkout(date: ISODate, fromGroupId: string, toGroupId: string): Promise<void>
+  /** Take back FINISHED, at any time. A day that is over takes the skips of a rest day then (E.undoCost). */
+  undoWorkout(groupId: string, date: ISODate): Promise<UndoResult>
   spendSkip(groupId: string, date: ISODate): Promise<ActionResult>
   setSkipPlanned(groupId: string, date: ISODate, planned: boolean): Promise<void>
   /** Make one of my days, today or later, strength or cardio. Back to the Regular workout if it was on the Special Event. */
@@ -366,25 +402,24 @@ export interface Backend {
   keepAutoSkip(groupId: string, date: ISODate): Promise<void>
   /** Pay for a missed day with my skips, before its cutoff. These scheduled rest days are cancelled for it. */
   payMissedDay(groupId: string, date: ISODate, cancel: readonly ISODate[]): Promise<void>
-  /** Ask my group to save the day I missed yesterday. */
+  /** Ask my friends to save the day I missed yesterday. */
   askToSave(groupId: string, date: ISODate): Promise<void>
   /** My comment on any day; empty removes it. */
   setDayComment(groupId: string, date: ISODate, text: string): Promise<void>
   /** Import past solo guest logs (< today) into "Just me" without overwriting existing days. */
   importGuestHistory(entries: readonly GuestHistoryEntry[]): Promise<{ imported: number; skipped: number }>
-  /** Ask my group for help with my own day, today or later. */
+  /** Ask my friends for help with my own day, today or later. */
   requestRescue(date: ISODate, groupId: string): Promise<string>
-  /** Offer to do a friend's workout on a day I pick, or join in on it. Until `accepted_at` is set they still have to say yes. */
-  offerHelp(targetUserId: string, date: ISODate, groupId: string, mode: RescueMode): Promise<RescueRequest>
+  /** Offer to do a friend's workout on a day I pick. Until `accepted_at` is set they still have to say yes. */
+  offerHelp(targetUserId: string, date: ISODate, groupId: string): Promise<RescueRequest>
   /** My yes or no to an offer. I can change it either way until the workout is done or the day is over. */
   answerHelp(requestId: string, accept: boolean): Promise<void>
   /** Say no to the help I'm getting after all, or step out of helping. */
   cancelRescue(requestId: string): Promise<void>
+  /** The helper did it, on top of their own workout. */
   completeRescueSolo(requestId: string): Promise<ActionResult>
-  completeRescueCoop(requestId: string): Promise<ActionResult>
-  /** I did a friend's missed day (SOLO), or half of it (COOP), on top of my own workout of today: the day after it. */
-  rescueMissedDay(groupId: string, targetUserId: string, date: ISODate, mode: RescueMode): Promise<RescueRequest>
-  awardCoopSkip(requestId: string, recipientId: string): Promise<void>
+  /** I did a friend's missed day, on top of my own workout of today: the day after it. */
+  rescueMissedDay(groupId: string, targetUserId: string, date: ISODate): Promise<RescueRequest>
   confirmThankYou(requestId: string, fb: boolean, ig: boolean): Promise<void>
   /** I have seen my bell, up to and including this notification. */
   markNotificationsRead(upToId: number): Promise<void>
@@ -394,9 +429,9 @@ export interface Backend {
   /** Which sections of my bell I also get by email. None turns emails off. */
   setEmailSections(sections: readonly BellSection[]): Promise<void>
   updateProfile(patch: ProfilePatch): Promise<void>
-  /** By group vote. Group owner (or an app admin in the group) only. */
+  /** By group vote: out of this group. Group owner (or an app admin in the group) only. */
   eliminateMember(groupId: string, userId: string): Promise<void>
-  /** Bring someone back who is out, with the Revived badge. Group owner only. */
+  /** Bring someone back who is out of this group (or myself), with the Revived badge. Group owner only. */
   reinstateMember(groupId: string, userId: string): Promise<void>
   createGroup(name: string, emoji: string): Promise<Group>
   /** Fine to call for a group you're already in. */

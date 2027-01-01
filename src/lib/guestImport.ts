@@ -324,7 +324,7 @@ export function planGuestImport(db: DemoDB, world: World, targetGroupId: string,
   }
 
   if (dayPlan && preview.length > 0) {
-    preview.push({ key: 'plan:alternate', icon: '🔁', label: 'Workout plan', detail: 'Every other day' })
+    preview.push({ key: 'plan:alternate', icon: '🔁', label: 'Workout plan', detail: 'Push-ups, then a run' })
   }
 
   const transferableCount =

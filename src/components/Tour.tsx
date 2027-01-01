@@ -2,17 +2,19 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { createPortal } from 'react-dom'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
+import { pendingInvite } from '../lib/invite'
 import { UNFINISHED, UNTOUCHED } from '../lib/practice'
-import { findLogIn, hasFullLoad, isBeforeStart } from '../lib/selectors'
+import { findLogIn, hasFullLoad, isBeforeStart, missionIn, workoutPatch } from '../lib/selectors'
+import { isSupabaseConfigured } from '../lib/supabase'
 import type { DailyLog } from '../lib/types'
-import { readToured, storeToured, useApp, type TabId } from '../state/appContext'
+import { readToured, storeToured, useApp, type AuthMode, type TabId } from '../state/appContext'
 import { useOverlay } from '../state/overlays'
 import { Mascot } from './Mascot'
 import { ChunkyButton } from './ui'
 import { WelcomeSheet } from './WelcomeSheet'
 
 interface Step {
-  /** The tab it is about, with its button lit up as well. The opening has none: it covers whatever page they came in on. */
+  /** The tab it is about, with its button lit up as well (but for `account`). The opening has none: it covers whatever page they came in on. */
   tab?: TabId
   /** What to light up on that page: the `data-tour` names. One that isn't there right now is left dark. */
   show?: string[]
@@ -20,15 +22,26 @@ interface Step {
   tap?: string[]
   /** How the day looks when the step begins: with what they ticked so far, with a workout ready to finish, or with nothing on it. */
   day?: 'SO_FAR' | 'READY' | 'EMPTY'
+  /** It has buttons to sign up and to sign in. */
+  account?: boolean
   title: string
   text: ReactNode
 }
 
-/** Keep it at 10 or fewer. The details are in the Rules tab. */
-const stepsFor = (inGroup: boolean, canRest: boolean): Step[] => [
+/** What the steps go by. `signUp`: they have no account yet, and can make one. */
+interface Visitor {
+  inGroup: boolean
+  canRest: boolean
+  signUp: boolean
+  /** They came in with a friend's invite. */
+  invited: boolean
+}
+
+/** Keep it at 10 or fewer, and each of them short. The details are in the Rules tab. */
+const stepsFor = ({ inGroup, canRest, signUp, invited }: Visitor): Step[] => [
   {
     title: '👋 Welcome to Harder Everyday!',
-    text: 'One workout a day, a little harder every day. First time here? Let me show you around, it’s quick.',
+    text: 'One workout a day, a little harder every day.',
   },
   {
     tab: 'today',
@@ -38,8 +51,7 @@ const stepsFor = (inGroup: boolean, canRest: boolean): Step[] => [
     title: '🏆 This is your number',
     text: (
       <>
-        Most days it’s one push-up more than the day before. The last day of each month is a <b>🔒 Boss Day</b>. December’s is {E.dayNumber(E.CHALLENGE_END)}! Rather run or
-        walk? Tap <b>Cardio</b>.
+        It grows a little every day. Rather run? Tap <b>🏃 Cardio</b>.
       </>
     ),
   },
@@ -48,8 +60,8 @@ const stepsFor = (inGroup: boolean, canRest: boolean): Step[] => [
     show: ['workout'],
     tap: ['workout'],
     day: 'SO_FAR',
-    title: '👉 Tick your workout',
-    text: 'Push-ups, squats, a run: you pick. Tick more than one and the number is split between them. Change one with − and +, and the rest follows.',
+    title: '👉 Pick your workout',
+    text: 'One is already picked. Tap another to mix, and the number is split for you.',
   },
   {
     tab: 'today',
@@ -59,40 +71,32 @@ const stepsFor = (inGroup: boolean, canRest: boolean): Step[] => [
     title: '🎉 Done? Tap FINISHED',
     text: (
       <>
-        Your day <b>only counts once you tap it</b>, by {E.CUTOFF} the next morning.
+        Your day <b>only counts once you tap it</b>.
       </>
     ),
   },
   {
     tab: 'today',
-    show: ['skips', 'month-skips'],
+    // Without a day to rest on, the skips they have.
+    ...(canRest ? { show: ['rest'], tap: ['rest-tap'] } : { show: ['skips', 'month-skips'] }),
     day: 'EMPTY',
-    title: '😴 Need a rest? Use a skip',
+    title: '😴 Tired? Use a skip',
     text: (
       <>
-        Each month brings <b>{E.EXPIRING_SKIPS_PER_MONTH} ⏳ expiring</b> skips and <b>{E.BANKED_SKIPS_PER_MONTH} 🪙 reserved</b> one you can save up. A rest day costs 1, a Boss
-        Day {E.BOSS_SKIP_COST}.
+        You get <b>{E.EXPIRING_SKIPS_PER_MONTH} ⏳</b> every month, plus <b>{E.BANKED_SKIPS_PER_MONTH} 🪙</b> you can save up.
       </>
     ),
   },
-  ...(canRest
-    ? [
-        {
-          tab: 'today',
-          show: ['rest'],
-          tap: ['rest-tap'],
-          day: 'EMPTY',
-          title: '🛋️ Take the day off',
-          text: 'Resting is one tap, right under your workout. Your expiring skips are used first, so the reserved ones last.',
-        } satisfies Step,
-      ]
-    : []),
   {
     tab: 'calendar',
     show: ['calendar'],
     tap: ['calendar'],
-    title: '📅 See what’s coming',
-    text: 'Tap any coming day to plan its workout or schedule a skip.',
+    title: '📅 Plan ahead',
+    text: (
+      <>
+        <b>Tap</b> a day to open it, <b>double-tap</b> to skip it, <b>hold</b> it for more.
+      </>
+    ),
   },
   {
     tab: 'friends',
@@ -101,18 +105,29 @@ const stepsFor = (inGroup: boolean, canRest: boolean): Step[] => [
     title: inGroup ? '🤝 See who’s done' : '🤝 Better with friends',
     text: inGroup ? (
       <>
-        A friend can’t work out? Do their workout on top of yours: you save their day and earn <b>+{E.RESCUE_BONUS} 🪙 reserved skip</b>, or +{E.BOSS_RESCUE_BONUS} for a Boss Day.
+        Do a friend’s workout on top of yours: you save their day and earn <b>+{E.RESCUE_BONUS} 🪙</b>.
       </>
     ) : (
-      'Create a group, or join one with an invite code. Then you see who’s done, and can save each other’s days.'
+      'See who’s done, and save each other’s days.'
     ),
   },
   {
     tab: 'rules',
     show: ['replay'],
-    title: '📜 Forgot something?',
-    text: 'All the rules and your settings are here, and so is this tour. That’s it, you’re ready!',
+    title: '📜 Every rule is here',
+    text: 'With your settings, and this tour.',
   },
+  ...(signUp
+    ? [
+        {
+          tab: 'today',
+          show: ['account'],
+          account: true,
+          title: invited ? '💌 Join your friends' : '💾 Save your progress',
+          text: invited ? 'Sign up to join their group. It saves your workouts too.' : 'Sign up, and your workouts are safe on any phone.',
+        } satisfies Step,
+      ]
+    : []),
 ]
 
 /** The calendar's step, once they have opened a day there. */
@@ -120,7 +135,7 @@ const DAY_OPEN: Pick<Step, 'show' | 'tap' | 'title' | 'text'> = {
   show: ['workout', 'rest'],
   tap: ['workout', 'rest-tap'],
   title: '📅 Plan this day',
-  text: 'Tick a workout, or scroll down to schedule a skip. Then go back to see it on the calendar.',
+  text: 'Pick a workout, or take a rest.',
 }
 
 interface Box {
@@ -167,7 +182,7 @@ function unlock(part: Element | null) {
  * underneath can be tapped, and nothing that is tried out is saved (see practice.ts).
  */
 function TourOverlay({ onDone }: { onDone: () => void }) {
-  const { snapshot, me, activeGroup, tab, setTab, today, setSelectedDate, canPlan, practice, setPractice, dateView, closeDateView } = useApp()
+  const { snapshot, me, guest, activeGroup, tab, setTab, today, setSelectedDate, canPlan, practice, setPractice, dateView, closeDateView } = useApp()
   const [index, setIndex] = useState(0)
   const [boxes, setBoxes] = useState<Box[]>([])
   const card = useRef<HTMLDivElement>(null)
@@ -175,7 +190,8 @@ function TourOverlay({ onDone }: { onDone: () => void }) {
   /** There is something to try out in this step. Stays on once seen: using it can take it off the page. */
   const [hint, setHint] = useState(false)
   const day = E.clampToChallenge(today)
-  const steps = stepsFor(!!activeGroup, canPlan(day) && !isBeforeStart(me, day))
+  const [invited] = useState(() => !!pendingInvite())
+  const steps = stepsFor({ inGroup: !!activeGroup, canRest: canPlan(day) && !isBeforeStart(me, day), signUp: !!guest && isSupabaseConfigured, invited })
   /** They opened a day in the calendar's step. */
   const dayOpen = steps[index].tab === 'calendar' && tab === 'calendar' && !!dateView
   const step: Step = dayOpen ? { ...steps[index], ...DAY_OPEN } : steps[index]
@@ -186,8 +202,9 @@ function TourOverlay({ onDone }: { onDone: () => void }) {
     const soFar = { ...UNTOUCHED, ...practice?.[day], ...UNFINISHED }
     if (kind === 'EMPTY') return UNTOUCHED
     if (kind === 'SO_FAR' || (practice?.[day] && hasFullLoad(findLogIn(snapshot, me.id, day)))) return soFar
-    // FINISHED only works with a whole workout.
-    return { ...UNTOUCHED, pushups: E.missionFor(day, 'STRENGTH').target }
+    // FINISHED only works with a whole workout: the one that is picked by default, also if they have just taken that away.
+    const mission = missionIn(snapshot, me.id, day)
+    return { ...soFar, ...workoutPatch(mission, E.autoFill(mission.exercises, [mission.exercises[0].key], mission.requiredUnits)) }
   }
   const goTo = (i: number) => {
     const { tab: next, day: kind } = steps[i]
@@ -206,6 +223,10 @@ function TourOverlay({ onDone }: { onDone: () => void }) {
       setTab('today', 'replace')
     }
     onDone()
+  }
+  const openAuth = (mode: AuthMode) => {
+    close()
+    guest?.openAuth(mode)
   }
   useOverlay(true, close)
 
@@ -238,7 +259,7 @@ function TourOverlay({ onDone }: { onDone: () => void }) {
   }, [index, dayOpen])
 
   // Follows what is lit up from frame to frame: the page can still be loading, scrolling or changing size.
-  const targets = [...(step.show ?? []), step.tab && `nav-${step.tab}`].filter(Boolean).join(' ')
+  const targets = [...(step.show ?? []), step.tab && !step.account && `nav-${step.tab}`].filter(Boolean).join(' ')
   const taps = (step.tap ?? []).map((name) => `[data-tour="${name}"]`).join()
   useLayoutEffect(() => {
     const names = targets ? targets.split(' ') : []
@@ -344,6 +365,16 @@ function TourOverlay({ onDone }: { onDone: () => void }) {
               {hint && <p className="mt-1 text-[13px] font-extrabold text-mint-deep">👆 Try it! Nothing is saved.</p>}
             </div>
           </div>
+          {step.account && (
+            <div className="mt-3 flex gap-2">
+              <ChunkyButton tone="white" className="flex-1" aria-haspopup="dialog" onClick={() => openAuth('signin')}>
+                Sign in
+              </ChunkyButton>
+              <ChunkyButton tone="coral" className="flex-1" aria-haspopup="dialog" onClick={() => openAuth('signup')}>
+                Sign up
+              </ChunkyButton>
+            </div>
+          )}
           {step.tab ? (
             <div className="mt-3 flex items-center gap-2">
               <span className="flex flex-1 gap-0.5 min-[350px]:gap-1" role="img" aria-label={`Step ${index + 1} of ${steps.length}`}>
@@ -354,8 +385,8 @@ function TourOverlay({ onDone }: { onDone: () => void }) {
               <ChunkyButton tone="white" size="sm" className="whitespace-nowrap" onClick={() => (dayOpen ? closeDateView() : goTo(index - 1))}>
                 {dayOpen ? '← Calendar' : 'Back'}
               </ChunkyButton>
-              <ChunkyButton tone="coral" size="sm" className="min-w-20 whitespace-nowrap" onClick={() => (last ? close() : goTo(index + 1))}>
-                {last ? 'Let’s go! 💪' : 'Next'}
+              <ChunkyButton tone={step.account ? 'white' : 'coral'} size="sm" className="min-w-20 whitespace-nowrap" onClick={() => (last ? close() : goTo(index + 1))}>
+                {step.account ? 'Later' : last ? 'Let’s go! 💪' : 'Next'}
               </ChunkyButton>
             </div>
           ) : (
@@ -365,7 +396,7 @@ function TourOverlay({ onDone }: { onDone: () => void }) {
           )}
           {!last && (
             <button type="button" onClick={close} className="mt-2 w-full py-1.5 text-center text-sm font-extrabold text-ink-soft underline underline-offset-2">
-              I know what I’m doing
+              Skip
             </button>
           )}
         </div>
@@ -375,7 +406,7 @@ function TourOverlay({ onDone }: { onDone: () => void }) {
   )
 }
 
-/** The first time someone is in the app on this device: the tour, then the word about emails. The Rules tab can start the tour again. */
+/** The first time the app is opened on this device, signed in or not: the tour, then the word about emails. The Rules tab can start the tour again. */
 export function FirstVisit() {
   const { me, demo, tourAgain, setTourAgain } = useApp()
   const [toured, setToured] = useState(() => readToured(me.id, !!demo))

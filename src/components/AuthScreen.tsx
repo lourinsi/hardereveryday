@@ -8,12 +8,14 @@ import { useApp, type AuthMode } from '../state/appContext'
 import { InAppBrowserNotice } from './InstallApp'
 import { Mascot } from './Mascot'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
-import { ChunkyButton, Notice, Sheet } from './ui'
+import { ChunkyButton, Notice, Segmented, Sheet } from './ui'
 
 const FIELD = 'w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold'
 
 /** "Failed to fetch" helps nobody. */
 const problemOf = (error: AuthError) => (isAuthRetryableFetchError(error) ? "Can't reach the server. Are you online?" : error.message)
+/** Most problems are returned, but some are thrown. */
+const thrown = (err: unknown) => `That didn't work: ${err instanceof Error ? err.message : String(err)}`
 
 function Page({ children }: { children: ReactNode }) {
   return (
@@ -39,10 +41,15 @@ export function NewPasswordScreen({ client, onDone }: { client: SupabaseClient; 
   const [problem, setProblem] = useState<string | null>(null)
   const save = async () => {
     setBusy(true)
-    const { error } = await client.auth.updateUser({ password })
-    setBusy(false)
-    if (error) setProblem(problemOf(error))
-    else onDone()
+    try {
+      const { error } = await client.auth.updateUser({ password })
+      if (error) setProblem(problemOf(error))
+      else onDone()
+    } catch (err) {
+      setProblem(thrown(err))
+    } finally {
+      setBusy(false)
+    }
   }
   return (
     <Page>
@@ -79,8 +86,7 @@ export function NewPasswordScreen({ client, onDone }: { client: SupabaseClient; 
   )
 }
 
-const SUBMIT = { signin: 'Sign in', signup: 'Create account', forgot: 'Send me a link' }
-const TITLE = { signin: 'Sign in', signup: 'Sign up', forgot: 'Reset password' }
+const SUBMIT = { signin: 'Sign in', signup: 'Sign up', forgot: 'Send me a link' }
 
 /** Leave the current workout mounted while someone signs in or checks out account options. */
 export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseClient | null; initialMode: AuthMode; onClose: () => void }) {
@@ -88,7 +94,7 @@ export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseCl
   const guestPlan = world.accounts[0]?.day_plan ?? 'STRENGTH'
   const hasGuestLogs = !!guest && world.logs.some((l) => isMeaningfulGuestLog(l, guestPlan))
   const [mode, setMode] = useState<keyof typeof SUBMIT>(client ? initialMode : 'signin')
-  const [email, setEmail] = useState('')
+  const [typed, setTyped] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -108,12 +114,19 @@ export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseCl
   const google = async () => {
     if (!client) return
     setBusy(true)
-    const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } })
-    if (error) setMsg({ tone: 'sos', text: problemOf(error) })
-    setBusy(false)
+    try {
+      const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } })
+      if (error) setMsg({ tone: 'sos', text: problemOf(error) })
+    } catch (err) {
+      setMsg({ tone: 'sos', text: thrown(err) })
+    } finally {
+      setBusy(false)
+    }
   }
 
   const submit = async () => {
+    // Phone keyboards like to add a space after a suggestion.
+    const email = typed.trim()
     setMsg(null)
     if (mode === 'signin') {
       if (signInDemo(email, password)) return setBusy(true)
@@ -122,42 +135,61 @@ export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseCl
     }
     if (!client) return setMsg({ tone: 'sos', text: 'Accounts need a Supabase project. Only the demo login works for now.' })
     setBusy(true)
-    if (mode === 'forgot') {
-      const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
-      const sent = `If ${email} has an account here, a link is on its way. Open it on this device to pick a new password.`
-      setMsg(error ? { tone: 'sos', text: problemOf(error) } : { tone: 'mint', text: sent })
-      return setBusy(false)
+    try {
+      if (mode === 'forgot') {
+        const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
+        const sent = `If ${email} has an account here, a link is on its way. Open it on this device to pick a new password.`
+        return setMsg(error ? { tone: 'sos', text: problemOf(error) } : { tone: 'mint', text: sent })
+      }
+      const res =
+        mode === 'signin'
+          ? await client.auth.signInWithPassword({ email, password })
+          : await client.auth.signUp({ email, password, options: { data: { display_name: name.trim() || email.split('@')[0] }, emailRedirectTo: window.location.origin } })
+      if (res.error) setMsg({ tone: 'sos', text: problemOf(res.error) })
+      // Who has an account already gets the same answer, but no email.
+      else if (mode === 'signup' && !res.data.session) setMsg({ tone: 'mint', text: 'Check your email to confirm, then sign in. No email? You may have an account already: try signing in.' })
+    } catch (err) {
+      setMsg({ tone: 'sos', text: thrown(err) })
+    } finally {
+      setBusy(false)
     }
-    const res =
-      mode === 'signin'
-        ? await client.auth.signInWithPassword({ email, password })
-        : await client.auth.signUp({ email, password, options: { data: { display_name: name.trim() || email.split('@')[0] }, emailRedirectTo: window.location.origin } })
-    if (res.error) setMsg({ tone: 'sos', text: problemOf(res.error) })
-    else if (mode === 'signup' && !res.data.session) setMsg({ tone: 'mint', text: 'Check your email to confirm, then sign in.' })
-    setBusy(false)
   }
 
+  const show = (to: typeof mode) => {
+    setMsg(null)
+    setMode(to)
+  }
   const link = (to: typeof mode, label: string) => (
     <button
       type="button"
       disabled={busy}
       className="w-full py-1 text-sm font-extrabold text-sky-ink"
-      onClick={() => {
-        setMsg(null)
-        setMode(to)
-      }}
+      onClick={() => show(to)}
     >
       {label}
     </button>
   )
 
   return (
-    <Sheet open onClose={onClose} title={TITLE[mode]} className="max-w-md!">
+    <Sheet open onClose={onClose} title={mode === 'forgot' ? 'Reset password' : '💾 Save your progress'} className="max-w-md!">
       <div className="space-y-3">
+        {client && mode !== 'forgot' && (
+          <Segmented
+            label="Sign in or sign up"
+            value={mode}
+            options={[
+              { id: 'signin', label: SUBMIT.signin },
+              { id: 'signup', label: SUBMIT.signup },
+            ]}
+            onChange={show}
+            disabled={busy}
+            className="bg-cream-deep"
+          />
+        )}
         <InAppBrowserNotice />
         {invite && (
-          <Notice tone="violet" icon={<span className="text-2xl">💌</span>} title="You're invited to a group!">
-            Sign in or create an account and you can join with code <b className="inline-block w-max max-w-full wrap-anywhere">{formatInviteCode(invite)}</b>.
+          <Notice tone="violet" icon={<span className="text-2xl">💌</span>} title="You're invited!">
+            After this you can join <b className="inline-block w-max max-w-full wrap-anywhere">{formatInviteCode(invite)}</b>.
           </Notice>
         )}
         {!client && (
@@ -166,20 +198,16 @@ export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseCl
           </Notice>
         )}
         {guest?.temporary ? (
-          <Notice tone="sos">
+          <Notice tone="sos" title="This browser can’t save">
             {hasGuestLogs
-              ? 'This browser can’t save guest changes on reload. Sign in with email here to save your progress to an account, or export a backup under Rules before using Google or reloading.'
-              : 'This browser can’t save guest changes. Sign in to sync your workouts to an account.'}
+              ? 'Use your email here, and your workouts come along. Google reloads the page, so export a backup first (Rules).'
+              : 'With an account your workouts are kept.'}
           </Notice>
         ) : (
-          <p className="text-sm font-semibold text-ink-soft">
-            {hasGuestLogs
-              ? 'You have guest workouts in this browser. After signing in, you’ll be asked if you want to save your progress to your account.'
-              : 'Sign in to sync across devices and play with friends.'}
-          </p>
+          hasGuestLogs && mode !== 'forgot' && <p className="text-center text-sm font-bold text-ink-soft">💪 The workouts you did here can come along.</p>
         )}
         {mode === 'forgot' ? (
-          <p className="text-sm font-bold text-ink-soft">Enter the email address you signed up with, and you get a link to pick a new password.</p>
+          <p className="text-sm font-bold text-ink-soft">We’ll email you a link to pick a new one.</p>
         ) : (
           client && (
             <>
@@ -205,7 +233,7 @@ export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseCl
             void submit()
           }}
         >
-          {mode === 'signup' && <input aria-label="Display name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Display name (e.g. Leo)" className={FIELD} />}
+          {mode === 'signup' && <input aria-label="Display name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" className={FIELD} />}
           <input
             type={mode === 'signin' ? 'text' : 'email'}
             inputMode="email"
@@ -213,8 +241,8 @@ export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseCl
             autoCorrect="off"
             spellCheck={false}
             required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
             aria-label={mode === 'signin' ? 'Email or username' : 'Email'}
             placeholder={mode === 'signin' ? 'Email or username' : 'you@example.com'}
             autoComplete={mode === 'signin' ? 'username' : 'email'}
@@ -243,7 +271,7 @@ export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseCl
           </div>
         )}
         {client && mode === 'signin' && link('forgot', 'Forgot your password?')}
-        {client && (mode === 'signin' ? link('signup', 'New here? Create an account') : link('signin', mode === 'signup' ? 'Have an account? Sign in' : 'Back to sign in'))}
+        {client && mode === 'forgot' && link('signin', 'Back')}
       </div>
       {!client && (
         <details className="mt-4 rounded-2xl bg-cream p-4">
@@ -258,7 +286,7 @@ export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseCl
         </details>
       )}
       <button type="button" className="mt-3 min-h-10 w-full font-display text-sm font-semibold text-ink-soft" onClick={onClose}>
-        Continue as guest
+        Not now
       </button>
     </Sheet>
   )

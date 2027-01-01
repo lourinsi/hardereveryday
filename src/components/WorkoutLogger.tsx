@@ -1,27 +1,32 @@
-import { ChevronDown, Link2, Link2Off, Sparkles } from 'lucide-react'
+import { Check, Link2, Link2Off, Pencil, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cx } from '../lib/cx'
 import * as E from '../lib/harderEveryday'
-import { myDayIn, valuesOfLog } from '../lib/selectors'
-import type { DailyLog, Group } from '../lib/types'
+import { valuesOfLog } from '../lib/selectors'
+import type { DailyLog } from '../lib/types'
 import { useApp } from '../state/appContext'
+import { ExerciseEmoji } from './ExerciseEmoji'
 import { ExerciseIcon } from './ExerciseIcon'
+import { Mascot } from './Mascot'
 import { MissionCard, PathSwitcher } from './MissionCard'
 import { missionOfPath, pathOfMission, type MissionPath } from './missionPath'
 import { Stepper } from './Stepper'
-import { Checkbox, ChunkyButton, Toggle } from './ui'
+import { ChunkyButton, Pill } from './ui'
+import { UndoSheet } from './UndoSheet'
 // PICTURE/VIDEO OFF: import { VideoToggle } from './VideoToggle'
 
 const checkedFrom = (v: E.WorkoutValues) => E.ALL_EXERCISES.filter((d) => v[d.key] > 0).map((d) => d.key)
 const inputModeOf = (key: E.ExerciseKey) => (key === 'distanceTenths' ? 'decimal' : key === 'plankSeconds' ? 'text' : 'numeric')
 
-/** What the button under the day's own exercises adds: the other kind. */
-const MIX_IN: Record<E.DayType, { icon: string; name: string; rate: string }> = {
-  STRENGTH: { icon: '💪', name: 'strength', rate: '1 push-up = 0.1 km' },
-  CARDIO_CORE: { icon: '🏃', name: 'cardio', rate: '0.1 km = 1 push-up' },
+/** Names short enough for a tile, and for the row below it. */
+const TILE: Partial<Record<E.ExerciseKey, string>> = { jumps: 'Rope / Jacks' }
+const ROW: Partial<Record<E.ExerciseKey, { name?: string; unit?: string }>> = {
+  distanceTenths: { unit: 'km' },
+  plankSeconds: { unit: 'min:sec' },
+  jumps: { name: 'Jumps' },
 }
 
-/** Changes to a finished workout that I haven't confirmed, per group and day: they are still there after a look at another page, unless what is saved has changed. */
+/** Changes to a finished workout that I haven't saved, per day: they are still there after a look at another page, unless what is saved has changed. */
 interface Draft {
   path: MissionPath
   values: E.WorkoutValues
@@ -32,29 +37,111 @@ interface Draft {
 }
 const drafts = new Map<string, Draft>()
 
-/** In place of a save button. `next`: what is left to do, since saved isn't finished. */
-function SaveStatus({ state, next }: { state?: 'SAVING' | 'OFFLINE'; next?: string }) {
+/** In place of a save button: how the saving goes, or else `hint`. */
+function SaveStatus({ state, hint }: { state?: 'SAVING' | 'OFFLINE'; hint: string }) {
   const { guest, practice } = useApp()
   if (practice) return null
-  if (guest?.temporary) {
-    return <p role="status" className="mt-3 text-center text-xs font-bold text-sos-ink">Unsaved changes will be lost on reload. {next}</p>
-  }
+  const warning = guest?.temporary
+    ? '⚠️ This browser can’t save: a reload clears it.'
+    : state === 'OFFLINE'
+      ? '📴 No connection, so this isn’t saved yet. Keep the app open.'
+      : null
   return (
-    <p role="status" className={cx('mt-3 text-center text-xs font-bold', state === 'OFFLINE' ? 'text-sos-ink' : 'text-ink-soft')}>
-      {state === 'OFFLINE'
-        ? "📴 No connection, so this isn't saved yet. Keep the app open: it saves once you're back online."
-        : [`💾 ${state === 'SAVING' ? 'Saving…' : 'Changes save by themselves.'}`, next].filter(Boolean).join(' ')}
+    <p role="status" className={cx('mt-3 text-center text-[13px] font-bold', warning ? 'text-sos-ink' : 'text-ink-soft')}>
+      {warning ?? (state === 'SAVING' ? 'Saving…' : hint)}
     </p>
   )
 }
 
+/** A finished day in one card: what was done, and for my own the way to change that or take it back. */
+function DoneCard({
+  info,
+  log,
+  exercises,
+  carry,
+  ownerName,
+  forFun,
+  onEdit,
+  onUndo,
+}: {
+  info: E.DayInfo
+  log: DailyLog
+  /** What was done, each with its number. */
+  exercises: readonly { def: E.ExerciseDef; n: number }[]
+  /** "18 pts": how much of it was a friend's workout. */
+  carry?: string
+  ownerName?: string
+  forFun: boolean
+  /** Left out where nothing can be changed. */
+  onEdit?: () => void
+  onUndo?: () => void
+}) {
+  const special = log.status === 'SPECIAL_CLEARED'
+  const title = special
+    ? 'Special Event cleared!'
+    : ownerName
+      ? `${ownerName} did it!`
+      : forFun
+        ? 'Done, just for fun!'
+        : log.resolved_via === 'grace_self'
+          ? 'Done, a little late!'
+          : `Day ${info.dayOfYear} done!`
+  return (
+    <section
+      data-tour="finish"
+      className={cx(
+        'relative flex flex-col items-center gap-3 overflow-hidden rounded-[1.75rem] border-[3px] border-white bg-gradient-to-b p-5 text-center',
+        special
+          ? 'from-violet-100 to-violet-200 shadow-[0_5px_0_0_#a78bfa,0_18px_30px_-20px_rgba(91,33,182,0.55)]'
+          : 'from-mint-wash to-emerald-100 shadow-[0_5px_0_0_#86efac,0_18px_30px_-20px_rgba(22,101,52,0.5)]',
+      )}
+    >
+      <div className="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full bg-white/40" />
+      <div className="pointer-events-none absolute -bottom-12 -left-12 size-36 rounded-full bg-white/30" />
+      <Mascot mood="party" className="size-28 animate-bob" />
+      <h2 className={cx('sticker relative font-display text-3xl leading-tight font-bold', special ? 'text-violet-500' : 'text-mint-deep')}>{title}</h2>
+      {special && <Pill tone="amber">+{E.SPECIAL_EVENT_BONUS} 🪙</Pill>}
+      {exercises.length > 0 && (
+        <ul className="relative flex flex-wrap justify-center gap-2">
+          {exercises.map(({ def, n }) => (
+            <li key={def.key} className="flex items-center gap-1.5 rounded-full bg-white/85 px-3.5 py-1 font-display text-lg font-semibold">
+              <span aria-hidden="true">
+                <ExerciseEmoji kind={def.key} />
+              </span>
+              {E.exerciseText(def, n)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {carry && <p className="relative text-sm font-bold text-violet-700">🤝 {carry} for a friend</p>}
+      {(log.grace_note || log.note) && (
+        <p className="relative text-sm font-semibold text-ink-soft">{[log.grace_note && `“${log.grace_note}”`, log.note].filter(Boolean).join(' · ')}</p>
+      )}
+      {(onEdit || onUndo) && (
+        <div className="relative flex gap-2">
+          {onEdit && (
+            <ChunkyButton tone="white" size="sm" onClick={onEdit}>
+              <Pencil className="size-4" strokeWidth={3} /> Edit
+            </ChunkyButton>
+          )}
+          {onUndo && (
+            <ChunkyButton tone="white" size="sm" onClick={onUndo}>
+              <Undo2 className="size-4" strokeWidth={3} /> Undo
+            </ChunkyButton>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
 /**
- * Mission card + checkbox auto-balancer + action row. Owns the path and workout values on screen. Until the
- * day is finished every change is saved by itself, so the calendar follows; a finished workout only changes
- * with its Update button. Remount it (via `key`) per date; within a day it adopts stored values only when
+ * Mission card + exercise tiles with the auto-balancer + action row. Owns the path and workout values on screen. Until the
+ * day is finished every change is saved by itself, so the calendar follows. A finished workout is locked and becomes one card: Edit
+ * opens it and Save changes keeps what was changed, and Undo takes the FINISHED back, on any day however long ago. Remount it (via `key`) per date; within a day it adopts stored values only when
  * they change underneath (another device, time-travel autopilot), so nothing here wipes edits.
- * All six exercises count on a Regular day: its own kind is listed first, and the other
- * one opens below it. With `ownerName` it shows a friend's log, read-only (no Finish button).
+ * All six exercises count on a Regular day, its own kind first, which is picked already: tap the ones you do, and each gets a row for its number.
+ * With `ownerName` it shows a friend's log, read-only (no Finish button).
  * `forFun`: I'm out of the game, so finishing only counts for me.
  */
 export function WorkoutLogger({
@@ -87,7 +174,7 @@ export function WorkoutLogger({
   /** Whose log this is, when it isn't yours: shown read-only. */
   ownerName?: string
 }) {
-  const { backend, run, busy, notify, celebrate, today, isLive, snapshot, world, otherGroups, setDayType, saveWorkout, unsavedWorkouts, practice } = useApp()
+  const { backend, run, busy, notify, celebrate, today, isLive, snapshot, setDayType, saveWorkout, unsavedWorkouts, practice } = useApp()
   const keepsDraft = editable && !practice
   const planning = info.date > today && !isLive(info.date)
   const committedLoad = log?.rescue_carry_units ?? 0
@@ -96,36 +183,34 @@ export function WorkoutLogger({
   const saved = valuesOfLog(log)
   const savedPath = pathOfMission(savedMission)
   const savedSig = JSON.stringify(saved)
-  const draftKey = [snapshot.meId, snapshot.groupId, info.date].join('|')
+  const draftKey = [snapshot.meId, info.date].join('|')
   const base = `${savedPath}|${savedSig}`
   const [draft] = useState(() => {
     const kept = keepsDraft ? drafts.get(draftKey) : undefined
     return kept?.base === base ? kept : undefined
   })
   const [path, setPath] = useState<MissionPath>(draft?.path ?? savedPath)
-  const [values, setValues] = useState<E.WorkoutValues>(draft?.values ?? saved)
-  const [checked, setChecked] = useState<E.ExerciseKey[]>(() => draft?.checked ?? checkedFrom(saved))
+  const [entered, setValues] = useState<E.WorkoutValues>(draft?.values ?? saved)
+  const [ticked, setChecked] = useState<E.ExerciseKey[]>(() => draft?.checked ?? checkedFrom(saved))
+  /** I have picked something here, or taken it away. */
+  const [touched, setTouched] = useState(false)
   const [synced, setSynced] = useState({ path: savedPath, sig: savedSig })
   if (savedPath !== synced.path || savedSig !== synced.sig) {
     setSynced({ path: savedPath, sig: savedSig })
     if (savedPath !== synced.path) setPath(savedPath)
-    if (savedSig !== synced.sig && savedSig !== JSON.stringify(E.sanitizeWorkout(missionOfPath(info.date, path), values))) {
+    if (savedSig !== synced.sig && savedSig !== JSON.stringify(E.sanitizeWorkout(missionOfPath(info.date, path), entered))) {
       setValues(saved)
       setChecked(checkedFrom(saved))
+      setTouched(false)
     }
   }
 
-  // Finishing here can count in my other group too, if that day is still open there. On by default,
-  // unless I planned to rest there.
-  const [alsoPicks, setAlsoPicks] = useState<Record<string, boolean>>({})
-  const alsoOptions =
-    canFinish && !finished
-      ? otherGroups.flatMap((group) => {
-          const day = myDayIn(world, group.id, info.date)
-          return day === 'TODO' || day === 'SKIP_PLANNED' ? [{ group, resting: day === 'SKIP_PLANNED', on: alsoPicks[group.id] ?? day === 'TODO' }] : []
-        })
-      : []
-  const named = (g: Group) => `${g.emoji} ${g.name}`
+  /** A finished workout is being changed. */
+  const [editing, setEditing] = useState(!!draft)
+  const [undoing, setUndoing] = useState(false)
+  const changing = editing && finished && editable
+  /** The boxes can be ticked. */
+  const open = editable && (!finished || editing)
 
   const mission = missionOfPath(info.date, path)
   const family = mission.family
@@ -133,24 +218,27 @@ export function WorkoutLogger({
   const [autoSplit, setAutoSplit] = useState(draft?.autoSplit ?? true)
   // Rescue loads ride on the Regular workout only (Special Event can't carry a friend).
   const target = E.finishNeed(mission, special ? 0 : load)
-  const units = E.missionUnits(mission, values)
-  const needToFinish = E.finishNeed(mission, special ? 0 : committedLoad)
-  const canFinishNow = canFinish && editable && !log?.skip_planned && units >= needToFinish
-  const clean = E.sanitizeWorkout(mission, values)
-  const dirty = path !== savedPath || JSON.stringify(clean) !== JSON.stringify(E.sanitizeWorkout(mission, saved))
-  useEffect(() => {
-    if (!keepsDraft) return
-    if (dirty) drafts.set(draftKey, { path, values, checked, autoSplit, base })
-    else drafts.delete(draftKey)
-  }, [keepsDraft, dirty, draftKey, path, values, checked, autoSplit, base])
-  // A Special Event is push-ups only: one row, nothing to split.
+  // A Special Event is push-ups only: one row, nothing to pick or to split.
   const defs = mission.exercises
   const single = defs.length === 1
-  const own = defs.filter((d) => d.family === family)
-  const others = defs.filter((d) => d.family !== family)
-  /** Something of the other kind is in there already, so it can't be folded away. */
-  const mixing = others.some((d) => checked.includes(d.key) || values[d.key] > 0)
-  const [mixOpen, setMixOpen] = useState(false)
+  /**
+   * Until I pick something myself, the day's own exercise is picked for all of it: push-ups, or the run on a cardio day. Only on screen:
+   * nothing is saved before I change it or tap FINISHED, so to friends and in the reminders the day is as open as it really is.
+   */
+  const byDefault = open && !finished && !touched && checkedFrom(saved).length === 0
+  const checked = byDefault ? [defs[0].key] : ticked
+  const values = byDefault ? E.autoFill(defs, checked, target, saved) : entered
+  const units = E.missionUnits(mission, values)
+  const needToFinish = E.finishNeed(mission, special ? 0 : committedLoad)
+  const clean = E.sanitizeWorkout(mission, values)
+  const dirty = !byDefault && (path !== savedPath || JSON.stringify(clean) !== JSON.stringify(E.sanitizeWorkout(mission, saved)))
+  const enough = units >= needToFinish
+  const canFinishNow = enough && (finished ? changing && dirty : canFinish && editable && !log?.skip_planned)
+  useEffect(() => {
+    if (!keepsDraft) return
+    if (dirty) drafts.set(draftKey, { path, values: entered, checked: ticked, autoSplit, base })
+    else drafts.delete(draftKey)
+  }, [keepsDraft, dirty, draftKey, path, entered, ticked, autoSplit, base])
   const counts = (k: E.ExerciseKey) => defs.some((d) => d.key === k)
   const countedBoxes = checked.filter(counts)
 
@@ -166,6 +254,7 @@ export function WorkoutLogger({
   const toggleBox = (key: E.ExerciseKey, on: boolean) => {
     const next = on ? [...checked, key] : checked.filter((k) => k !== key)
     const boxes = next.filter(counts)
+    setTouched(true)
     setChecked(next)
     if (on) change(autoSplit ? E.autoFill(defs, boxes, target, values) : values)
     else change(autoSplit ? E.redistribute(defs, { ...values, [key]: 0 }, boxes, target) : { ...values, [key]: 0 })
@@ -176,6 +265,7 @@ export function WorkoutLogger({
     const next = checked.includes(key) ? checked : [...checked, key]
     const boxes = next.filter(counts)
     if (value === 0 && boxes.length > 1) return toggleBox(key, false)
+    setTouched(true)
     setChecked(next)
     change(autoSplit ? E.rebalance(defs, values, boxes, key, value, target) : { ...values, [key]: value })
   }
@@ -184,19 +274,21 @@ export function WorkoutLogger({
     if (p === path) return
     const next = missionOfPath(info.date, p)
     setPath(p)
-    // Strength or cardio weighs the same, so what's ticked stays as it is. Only the Special Event has a target of its own.
+    // Only what I ticked myself goes along. Without any, the new kind of day comes with its own exercise picked.
+    const boxes = ticked.filter((k) => next.exercises.some((d) => d.key === k))
+    if (boxes.length === 0) setTouched(false)
+    // Strength or cardio weighs the same, so that stays as it is. Only the Special Event has a target of its own.
     if (next.mode === mission.mode) {
-      // A workout still waiting to be saved carries the day's kind with it.
-      if (unsavedWorkouts.has(info.date)) change(values, next)
+      // A workout still waiting to be saved carries the day's kind with it. A finished one waits for Save changes.
+      if (!autosaves || unsavedWorkouts.has(info.date)) change(entered, next)
       else setDayType(info.date, next.family)
     } else {
-      const boxes = checked.filter((k) => next.exercises.some((d) => d.key === k))
       const nextTarget = E.finishNeed(next, next.mode === 'REGULAR' ? load : 0)
-      change(autoSplit && boxes.length ? E.redistribute(next.exercises, values, boxes, nextTarget) : values, next)
+      change(autoSplit && boxes.length ? E.redistribute(next.exercises, entered, boxes, nextTarget) : entered, next)
     }
     if (next.mode === 'SPECIAL_EVENT') {
-      const only = next.exercises.length === 1 ? ` — ${next.exercises[0].label.toLowerCase()} only, no splitting` : ''
-      notify(`Special Event! ${E.missionEquivalents(next)[0]}${only} = +3 reserved skips ⭐`, 'gold')
+      const only = next.exercises.length === 1 ? `, ${next.exercises[0].plural} only` : ''
+      notify(`⭐ Special Event${only}: worth +${E.SPECIAL_EVENT_BONUS} 🪙`, 'gold')
     }
   }
 
@@ -210,7 +302,6 @@ export function WorkoutLogger({
       () =>
         backend.logWorkout({
           groupId: snapshot.groupId,
-          alsoGroupIds: alsoOptions.filter((x) => x.on).map((x) => x.group.id),
           date: info.date,
           type: mission.family,
           mode: mission.mode,
@@ -218,213 +309,191 @@ export function WorkoutLogger({
           markFinished: true,
         }),
       (res) => {
+        if (finished) return 'Changes saved ✅'
         celebrate()
-        const also = otherGroups.filter((g) => res.also?.includes(g.id))
-        const there = also.length ? ` Counted in ${also.map(named).join(' and ')} too` : ''
-        if (res.specialBonus) return `SPECIAL EVENT CLEARED! +${res.specialBonus} reserved skips ⭐⭐⭐${there}`
-        if (res.status === 'SPECIAL_CLEARED') return 'Special Event log updated ⭐'
-        if (finished) return 'Log updated ✅'
-        return forFun ? `Logged, just for fun 💪${there}` : `CLEARED! Great work 🎉${there}`
+        if (res.specialBonus) return `⭐ SPECIAL EVENT CLEARED! +${res.specialBonus} 🪙`
+        return forFun ? 'Logged, just for fun 💪' : 'CLEARED! Great work 🎉'
       },
-    )
+    ).then((res) => res && setEditing(false))
 
-  // On a normal day there is nothing left to choose once it is finished, or on a friend's.
-  const switcher = info.isSpecialEvent || (editable && !finished) ? (
+  /** Back to what is saved. */
+  const discard = () => {
+    setPath(savedPath)
+    setValues(saved)
+    setChecked(checkedFrom(saved))
+    setEditing(false)
+  }
+
+  if (finished && !changing && log) {
+    return (
+      <>
+        <DoneCard
+          info={info}
+          log={log}
+          exercises={savedMission.exercises.filter((d) => saved[d.key] > 0).map((def) => ({ def, n: saved[def.key] }))}
+          carry={committedLoad > 0 ? E.formatLoad(family, committedLoad) : undefined}
+          ownerName={ownerName}
+          forFun={forFun}
+          onEdit={editable ? () => setEditing(true) : undefined}
+          onUndo={editable ? () => setUndoing(true) : undefined}
+        />
+        {/* PICTURE/VIDEO OFF
+        {activeGroup && <VideoToggle date={info.date} log={log} disabled={!canPostVideo} />}
+        */}
+        {undoing && <UndoSheet date={info.date} onClose={() => setUndoing(false)} />}
+      </>
+    )
+  }
+
+  // Changing between a Regular workout and the Special Event takes an Undo first, as that one pays skips.
+  const switcher = (info.isSpecialEvent || open) && (
     <PathSwitcher
       info={info}
       path={path}
       onChange={choosePath}
-      disabled={!editable || finished}
+      disabled={!open || (finished && special)}
       specialBlocked={
-        special || !info.isSpecialEvent
+        special || !info.isSpecialEvent || !open
           ? undefined
-          : forFun
-            ? "You're out of the game, so the Special Event and its +3 skips are off."
-            : load > 0 || helping
-              ? 'Helping a friend uses the Regular workout, so the Special Event is off.'
-              : undefined
-      }
-      note={
-        finished
-          ? `Locked in: ${ownerName ?? 'you'} finished the ${special ? 'Special Event' : 'Regular workout'}${ownerName ? '' : ' today'}.`
-          : ownerName
-            ? `${ownerName}'s pick so far — it locks when they mark the day done.`
-            : undefined
+          : changing
+            ? 'Undo this workout first to do the Special Event.'
+            : forFun
+              ? 'You’re out of the game, so the Special Event is off.'
+              : load > 0 || helping
+                ? 'You’re helping a friend, so the Special Event is off.'
+                : undefined
       }
     />
-  ) : undefined
-
-  const row = (d: E.ExerciseDef) => {
-    const on = checked.includes(d.key)
-    const value = values[d.key]
-    return (
-      <li key={d.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
-        <div className="flex min-w-0 flex-[1_1_13rem] items-center gap-2.5">
-          <Checkbox checked={on} onChange={(next) => toggleBox(d.key, next)} label={d.label} disabled={!editable} />
-          <ExerciseIcon kind={d.key} className={cx(!on && 'opacity-70')} />
-          <div className="min-w-0">
-            <div className="font-display text-lg leading-tight font-semibold uppercase">
-              {d.label}
-              {d.unitHint && <span className="ml-1 text-sm text-ink-soft normal-case">({d.unitHint})</span>}
-            </div>
-            <div className="text-[13px] font-semibold text-ink-soft">({d.rate[family]})</div>
-          </div>
-        </div>
-        <div className="ml-auto flex items-center gap-2.5">
-          <Stepper
-            value={value}
-            step={d.step}
-            label={d.label}
-            dim={!on}
-            disabled={!editable}
-            inputMode={inputModeOf(d.key)}
-            format={(v) => E.formatExerciseValue(d.key, v)}
-            parse={(raw) => E.parseExerciseInput(d.key, raw)}
-            onChange={(v) => setOne(d.key, v)}
-          />
-          <div
-            className={cx(
-              'w-[4.6rem] text-right font-display text-[15px] leading-tight font-semibold tabular-nums sm:w-24 sm:text-lg',
-              !on && 'text-ink-soft',
-            )}
-          >
-            = {E.formatUnits(family, value * d.unitValue)}
-          </div>
-        </div>
-      </li>
-    )
-  }
-  const mix = others.length > 0 && (editable || mixing) ? MIX_IN[others[0].family] : null
-  const showMix = mixing || mixOpen
+  )
+  const left = Math.max(0, needToFinish - units)
+  const toGo = single && family === 'STRENGTH' ? `${E.formatPoints(left)} ${left === E.UNITS_PER_POINT ? defs[0].singular : defs[0].plural} to go` : `${E.formatUnits(family, left)} to go`
+  const rows = defs.filter((d) => values[d.key] > 0 || (open && (single || checked.includes(d.key))))
 
   return (
     <>
-      <MissionCard
-        info={info}
-        mission={mission}
-        units={units}
-        carryUnits={target - mission.requiredUnits}
-        carryNames={carryNames}
-        isToday={info.date === today}
-        switcher={switcher}
-      />
+      {/* The stars count what is logged. A day nobody has touched must not look done. */}
+      <MissionCard mission={mission} units={byDefault ? 0 : units} carryUnits={target - mission.requiredUnits} carryNames={carryNames} switcher={switcher} />
 
       <section className="card p-4 sm:p-5">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 font-display text-lg font-semibold tracking-wide sm:text-xl">
-            <span aria-hidden="true">{ownerName ? '👀' : '👉'}</span>{' '}
-            {ownerName ? `${ownerName.toUpperCase()}'S WORKOUT` : planning ? 'WHAT ARE YOU PLANNING?' : 'WHAT ARE YOU DOING TODAY?'}
+        <div className="mb-3 flex min-h-8 items-center justify-between gap-2">
+          <h2 className="font-display text-lg font-semibold sm:text-xl">
+            {ownerName ? `👀 ${ownerName}’s workout` : changing ? '✏️ What did you do?' : single ? `⭐ ${defs[0].label} only` : open ? '👉 Pick your workout' : '💪 Your workout'}
           </h2>
-          {single ? (
-            <span className="inline-flex shrink-0 items-center rounded-full border-2 border-violet-300 bg-violet-50 px-2.5 py-1 text-[11px] font-extrabold tracking-wide text-violet-700 uppercase">
-              {defs[0].label} only · no split
-            </span>
-          ) : (
-          <button
-            type="button"
-            onClick={() => setAuto(!autoSplit)}
-            disabled={!editable}
-            className={cx(
-              'inline-flex shrink-0 items-center gap-1 rounded-full border-2 px-2.5 py-1 text-[11px] font-extrabold tracking-wide uppercase transition-colors',
-              autoSplit ? 'border-sky-pop/40 bg-sky-wash text-sky-ink' : 'border-line bg-cream text-ink-soft',
-            )}
-            title={autoSplit ? 'Steppers rebalance the other boxes to keep you on target' : 'Manual: each stepper only changes its own row'}
-          >
-            {autoSplit ? <Link2 className="size-3.5" /> : <Link2Off className="size-3.5" />}
-            {autoSplit ? 'Auto-split' : 'Manual'}
-          </button>
+          {open && !single && countedBoxes.length > 1 && (
+            <button
+              type="button"
+              aria-pressed={autoSplit}
+              onClick={() => setAuto(!autoSplit)}
+              className={cx(
+                'inline-flex shrink-0 items-center gap-1 rounded-full border-2 px-2.5 py-1 text-xs font-extrabold transition-colors',
+                autoSplit ? 'border-sky-pop/40 bg-sky-wash text-sky-ink' : 'border-line bg-cream text-ink-soft',
+              )}
+              title={autoSplit ? 'Change one, and the others follow' : 'Each number is on its own'}
+            >
+              {autoSplit ? <Link2 className="size-3.5" /> : <Link2Off className="size-3.5" />}
+              Auto-split {autoSplit ? 'on' : 'off'}
+            </button>
           )}
         </div>
 
         <div data-tour="workout">
-        <ul className="divide-y-2 divide-dashed divide-line">{own.map(row)}</ul>
-        {mix && (
-          <>
-            <button
-              type="button"
-              aria-expanded={showMix}
-              disabled={mixing}
-              onClick={() => setMixOpen(!mixOpen)}
-              className="mt-1 flex w-full items-center gap-2 rounded-2xl border-2 border-dashed border-sky-pop/50 bg-sky-wash px-3 py-2 text-left"
-            >
-              <span aria-hidden="true">{mix.icon}</span>
-              <span className="min-w-0 flex-1">
-                <span className="font-display text-base leading-tight font-semibold text-sky-ink">
-                  {showMix ? `Mixed with ${mix.name}` : `Mix in ${mix.name}`}
-                </span>
-                <span className="block text-xs font-bold text-ink-soft">{mix.rate}</span>
-              </span>
-              {!mixing && <ChevronDown className={cx('size-5 shrink-0 text-sky-ink transition-transform', showMix && 'rotate-180')} />}
-            </button>
-            {showMix && <ul className="divide-y-2 divide-dashed divide-line">{others.map(row)}</ul>}
-          </>
-        )}
+          {open && !single && (
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+              {defs.map((d) => {
+                const on = checked.includes(d.key)
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={on}
+                    aria-label={d.label}
+                    onClick={() => toggleBox(d.key, !on)}
+                    className={cx(
+                      'btn-press relative flex flex-col items-center gap-0.5 rounded-2xl border-[3px] px-0.5 pt-1.5 pb-2 font-display text-sm leading-tight font-semibold transition-colors',
+                      on ? 'border-sky-pop bg-sky-wash text-sky-ink shadow-[0_3px_0_0_#60a5fa]' : 'border-line bg-cream/60 text-ink-soft shadow-[0_3px_0_0_var(--color-line)]',
+                    )}
+                  >
+                    <ExerciseIcon kind={d.key} className="size-14" />
+                    {TILE[d.key] ?? d.label}
+                    {on && (
+                      <span className="absolute -top-2 -right-1.5 grid size-6 animate-pop place-items-center rounded-full border-2 border-white bg-sky-pop text-white shadow-sm">
+                        <Check className="size-3.5" strokeWidth={4} />
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {rows.length > 0 ? (
+            <ul className={cx('space-y-2', open && !single && 'mt-4')}>
+              {rows.map((d) => (
+                <li key={d.key} className="flex items-center gap-2.5">
+                  <span aria-hidden="true">
+                    <ExerciseEmoji kind={d.key} className="text-2xl" />
+                  </span>
+                  {open ? (
+                    <>
+                      <span className="min-w-0 flex-1 font-display text-base leading-tight font-semibold">
+                        {ROW[d.key]?.name ?? d.label}
+                        {ROW[d.key]?.unit && <span className="ml-1 text-sm whitespace-nowrap text-ink-soft">{ROW[d.key]?.unit}</span>}
+                      </span>
+                      <Stepper
+                        value={values[d.key]}
+                        step={d.step}
+                        label={d.label}
+                        inputMode={inputModeOf(d.key)}
+                        format={(v) => E.formatExerciseValue(d.key, v)}
+                        parse={(raw) => E.parseExerciseInput(d.key, raw)}
+                        onChange={(v) => setOne(d.key, v)}
+                      />
+                    </>
+                  ) : (
+                    <span className="font-display text-lg font-semibold">{E.exerciseText(d, values[d.key])}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            !open && <p className="text-sm font-bold text-ink-soft">Nothing yet.</p>
+          )}
         </div>
 
-        {alsoOptions.map(({ group, resting, on }) => (
-          <div key={group.id} className="mt-3 rounded-2xl border-2 border-violet-200 bg-violet-50 px-3 py-2">
-            <Toggle checked={on} onChange={(next) => setAlsoPicks({ ...alsoPicks, [group.id]: next })} label={<>Also count this for {named(group)}</>} />
-            <p className="mt-0.5 text-xs font-bold text-violet-700">
-              {resting
-                ? on
-                  ? 'This replaces your skip there today, so you keep it.'
-                  : `You're skipping today there. At ${E.CUTOFF} this workout counts instead, so you keep the skip either way.`
-                : on
-                  ? 'One workout, done in both groups when you finish.'
-                  : `Today stays open in ${group.name}. At ${E.CUTOFF} this workout counts there by itself.`}
-            </p>
-          </div>
-        ))}
-
-        <div data-tour="finish" className="mt-3 flex flex-col gap-3 empty:hidden sm:flex-row sm:items-center">
-          {!ownerName && (
+        {!ownerName && (canFinish || changing) && (
+          <div data-tour="finish" className="mt-4 flex gap-2">
             <ChunkyButton
               size="lg"
-              tone={special ? 'violet' : 'coral'}
+              tone={!canFinishNow ? 'white' : special ? 'violet' : 'coral'}
               className="relative flex-1 overflow-hidden"
               disabled={busy || !canFinishNow}
               onClick={() => void finish()}
             >
               {canFinishNow && <span className="shine pointer-events-none absolute inset-0" />}
-              <span aria-hidden="true">{special ? '🌟' : '🎉'}</span>
-              {finished ? 'UPDATE MY LOG' : special ? 'FINISHED! CLAIM +3 SKIPS' : forFun ? 'FINISHED! (JUST FOR FUN)' : 'FINISHED! MARK AS DONE'}
+              {!enough
+                ? units > 0 || countedBoxes.length > 0
+                  ? toGo
+                  : '👆 Pick one'
+                : changing
+                  ? '💾 Save changes'
+                  : special
+                    ? `🌟 FINISHED! +${E.SPECIAL_EVENT_BONUS} 🪙`
+                    : '🎉 FINISHED!'}
             </ChunkyButton>
-          )}
-          {/* PICTURE/VIDEO OFF
-          {activeGroup && (
-          <div className={cx('flex justify-center', !ownerName && 'sm:justify-start')}>
-            <VideoToggle date={info.date} log={log} disabled={!canPostVideo} />
+            {changing && (
+              <ChunkyButton tone="white" onClick={discard}>
+                Cancel
+              </ChunkyButton>
+            )}
           </div>
-          )}
-          */}
-        </div>
-
-        {canFinish && editable && !canFinishNow && (
-          <p className="mt-2 text-center text-sm font-bold text-ink-soft">
-            {log?.skip_planned
-              ? 'Untick the skip before finishing this workout.'
-              : `${
-                  single && family === 'STRENGTH'
-                    ? `${E.formatPoints(Math.max(0, needToFinish - units))} ${defs[0].plural}`
-                    : E.formatUnits(family, Math.max(0, needToFinish - units))
-                } more to clear ${special ? 'the Special Event' : 'today'}${committedLoad > 0 && !special ? ' (incl. the friend you carried)' : ''}`}
+        )}
+        {planning && autosaves && (
+          <p className="mt-4 rounded-2xl border-2 border-dashed border-sky-pop/50 bg-sky-wash px-3 py-2.5 text-center text-sm font-bold text-sky-ink">
+            🔭 {!byDefault && countedBoxes.length > 0 ? 'Planned!' : 'Plan ahead.'} Tap FINISHED on {E.formatShortDate(info.date)}.
           </p>
         )}
-
-        {autosaves && (
-          <SaveStatus
-            state={unsavedWorkouts.get(info.date)}
-            next={forFun ? undefined : `${planning ? 'This is only a plan: the' : 'The'} day counts once you ${planning ? 'do it and ' : ''}tap FINISHED${planning ? ' on the day' : ''}.`}
-          />
-        )}
-
-        {special && (
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-white bg-gradient-to-r from-violet-400 to-violet-500 px-4 py-2 font-display text-[15px] font-semibold tracking-wide text-white shadow-[0_4px_0_0_#7c3aed]">
-              <Sparkles className="size-4 text-amber-200" />
-              {log?.status === 'SPECIAL_CLEARED' ? '+3 RESERVED SKIPS EARNED!' : 'SPECIAL EVENT = +3 RESERVED SKIPS'}
-            </span>
-          </div>
+        {autosaves && (unsavedWorkouts.has(info.date) || (byDefault ? canFinishNow && !forFun : units > 0)) && (
+          <SaveStatus state={unsavedWorkouts.get(info.date)} hint={canFinishNow && !forFun ? 'Your day counts once you tap it 👆' : '✓ Saved'} />
         )}
       </section>
     </>

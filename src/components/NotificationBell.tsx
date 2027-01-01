@@ -2,7 +2,7 @@ import { Bell, Settings2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cx } from '../lib/cx'
 import { isEvening } from '../lib/harderEveryday'
-import { bellItems, timeAgo, type BellItem } from '../lib/notifications'
+import { bellItems, itemGroups, timeAgo, type BellItem } from '../lib/notifications'
 import { refreshPush } from '../lib/push'
 import { readSeenReminders, storeSeenReminders, useApp } from '../state/appContext'
 import { useNow } from '../state/clock'
@@ -21,8 +21,7 @@ function BellRow({ item, onOpen }: { item: BellItem; onOpen: () => void }) {
   const { world, groups } = useApp()
   const ago = useNow((nowMs) => item.at && timeAgo(item.at, nowMs))
   const person = world.accounts.find((a) => a.id === item.actorId)
-  const group = groups.length > 1 && groups.find((g) => g.id === item.groupId)
-  const details = [group && `${group.emoji} ${group.name}`, ago].filter(Boolean).join(' · ')
+  const details = [groups.length > 1 && itemGroups(item, groups), ago].filter(Boolean).join(' · ')
   return (
     <li className={cx('rounded-2xl', item.unread ? 'bg-sky-wash' : 'bg-cream')}>
       <button type="button" onClick={onOpen} className="flex w-full items-start gap-3 px-3 py-2 text-left">
@@ -57,12 +56,12 @@ function BellRow({ item, onOpen }: { item: BellItem; onOpen: () => void }) {
 
 /** Header bell, for all my groups: what needs me, what's coming up, and what happened. Closing it marks it as read. */
 export function NotificationBell() {
-  const { world, snapshot, me, today, backend, demo, reload, setActiveGroup, setSelectedDate, setTab } = useApp()
+  const { world, activeGroup, me, today, backend, demo, reload, setActiveGroup, setSelectedDate, setTab } = useApp()
   const [open, setOpen] = useState(false)
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set(demo ? [] : readSeenReminders(me.id)))
   const anchor = useRef<HTMLButtonElement>(null)
   const evening = useNow(isEvening)
-  const items = useMemo(() => bellItems(world, today, snapshot.groupId, seen, evening), [world, today, snapshot.groupId, seen, evening])
+  const items = useMemo(() => bellItems(world, today, seen, evening), [world, today, seen, evening])
   const count = items.filter((x) => x.unread).length
 
   const { pushKey } = world
@@ -81,7 +80,8 @@ export function NotificationBell() {
   }
   const openItem = (x: BellItem) => {
     close()
-    if (x.groupId) setActiveGroup(x.groupId)
+    // Only when what it is about can't be seen in the group on screen.
+    if (x.groupIds.length > 0 && !(activeGroup && x.groupIds.includes(activeGroup.id))) setActiveGroup(x.groupIds[0])
     if (x.date) setSelectedDate(x.date)
     setTab(x.tab)
   }
@@ -118,7 +118,7 @@ export function NotificationBell() {
           <div className="px-2 pt-1.5 pb-2 font-display text-base font-semibold">🔔 Notifications</div>
           {items.length === 0 ? (
             <p className="px-2 pb-2 text-sm font-bold text-ink-soft">
-              Nothing yet. Missed days, friends offering you a hand, Special Events, Boss Days, 9 PM reminders and news from your groups show up here.
+              All quiet 😌 Reminders and news show up here.
             </p>
           ) : (
             <div className="max-h-[60dvh] space-y-3 overflow-y-auto">

@@ -1,24 +1,25 @@
 import { Check, ChevronDown, KeyRound, Plus, Settings2, UserPlus } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { cx } from '../lib/cx'
-import { membersOf, myDayIn, type MyDay } from '../lib/selectors'
+import { groupState, membersOf } from '../lib/selectors'
 import { MAX_GROUPS } from '../lib/types'
 import { useApp, type GroupSheetView } from '../state/appContext'
 import { Mascot } from './Mascot'
 import { ChunkyButton, Popover } from './ui'
 
-const TODAY_LINE: Record<MyDay, string> = {
+const STATE_LINE: Record<ReturnType<typeof groupState>, string> = {
   TODO: '⏳ Not done today',
   SKIP_PLANNED: '😴 Skip today',
   // PICTURE/VIDEO OFF: VIDEO: '📹 No picture/video yet today',
   DONE: '✅ Done today',
   MISSED: '❌ Missed today',
   OUT: "🍕 You're out",
+  RESCUE: '🛟 Missed day to sort out',
 }
 
-/** Top of Today, Calendar and Friends: which group's game is on screen. Tap to switch, + to create or join another. */
+/** Top of Today, Calendar and Friends: which group's members are on screen. Tap to switch, + to create or join another. */
 export function GroupSwitcher() {
-  const { groups, activeGroup, setActiveGroup, openGroupSheet, world, today, isLive, guest } = useApp()
+  const { groups, activeGroup, setActiveGroup, openGroupSheet, world, snapshot, today, isLive, guest } = useApp()
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   if (guest) return null
@@ -48,10 +49,7 @@ export function GroupSwitcher() {
         <span className="grid size-7 shrink-0 place-items-center rounded-full bg-violet-100 text-base" aria-hidden="true">
           {activeGroup?.emoji ?? '🙂'}
         </span>
-        <span className="min-w-0 text-left leading-tight">
-          <span className="block text-[10px] font-extrabold tracking-wide text-ink-soft uppercase">{activeGroup ? 'Viewing group' : 'No group yet'}</span>
-          <span className="block truncate">{activeGroup?.name ?? 'Just me'}</span>
-        </span>
+        <span className="min-w-0 truncate">{activeGroup?.name ?? 'Just me'}</span>
         {activeGroup && <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700 tabular-nums">👥 {count(activeGroup.id)}</span>}
         <ChevronDown className="size-4 shrink-0 text-ink-soft" strokeWidth={3} />
       </button>
@@ -67,9 +65,13 @@ export function GroupSwitcher() {
       )}
       {open && activeGroup && (
         <Popover anchor={anchor} onClose={() => setOpen(false)} label="Switch group">
-          <div className="max-h-60 space-y-1 overflow-y-auto">
+          {groups.length > 1 && (
+            <p className="px-3 pb-1.5 text-xs font-bold text-ink-soft">Same workouts and skips in all of them.</p>
+          )}
+          <div className="max-h-80 space-y-1 overflow-y-auto">
             {groups.map((g) => {
               const active = g.id === activeGroup.id
+              const state = groupState(snapshot, g.id, today)
               return (
                 <button
                   key={g.id}
@@ -84,7 +86,9 @@ export function GroupSwitcher() {
                   <span aria-hidden="true">{g.emoji}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{g.name}</span>
-                    {isLive(today) && <span className="block truncate font-sans text-xs font-bold text-ink-soft">{TODAY_LINE[myDayIn(world, g.id, today)]}</span>}
+                    {(isLive(today) || state === 'OUT' || state === 'RESCUE') && (
+                      <span className={cx('block truncate font-sans text-xs font-bold', state === 'OUT' || state === 'RESCUE' ? 'text-sos-ink' : 'text-ink-soft')}>{STATE_LINE[state]}</span>
+                    )}
                   </span>
                   <span className="shrink-0 text-xs text-ink-soft tabular-nums">👥 {count(g.id)}</span>
                   <Check className={cx('size-4 shrink-0 text-violet-600', !active && 'invisible')} strokeWidth={3} />
@@ -95,7 +99,7 @@ export function GroupSwitcher() {
           <div className="mt-1.5 border-t-2 border-dashed border-line pt-1.5">
             {action('manage', <Settings2 className="size-4 shrink-0 text-violet-500" />, `Invite & manage ${activeGroup.name}`)}
             {full ? (
-              <p className="px-3 py-2 text-xs font-bold text-ink-soft">You&apos;re in {groups.length} groups, the most for now. Leave one to add another.</p>
+              <p className="px-3 py-2 text-xs font-bold text-ink-soft">{MAX_GROUPS} groups is the most. Leave one to add another.</p>
             ) : (
               <>
                 {action('create', <UserPlus className="size-4 shrink-0 text-coral" />, 'Create a group')}
@@ -113,33 +117,27 @@ export function GroupSwitcher() {
 export function NoGroupCard() {
   const { openGroupSheet, guest } = useApp()
   return (
-    <section data-tour="friends" className="rounded-[1.75rem] border-[3px] border-white bg-gradient-to-br from-violet-100 via-rose-50 to-cream-deep p-5 text-center shadow-[0_5px_0_0_#ddd6fe]">
-      <Mascot mood="party" className="mx-auto size-24 animate-bob" />
-      <h2 className="mt-1 font-display text-2xl font-bold">Better with friends!</h2>
-      {guest ? (
-        <>
-          <p className="mx-auto mt-1 max-w-sm text-sm font-bold text-ink-soft">
-            Sign in to start a group or join with a code. See who’s finished and help each other on tough days. Guest workouts stay separate.
-          </p>
-          <ChunkyButton tone="violet" className="mt-4" aria-haspopup="dialog" onClick={() => guest.openAuth('signin')}>
-            <UserPlus className="size-5" /> Sign in for groups
+    <section data-tour="friends" className="relative overflow-hidden rounded-[1.75rem] border-[3px] border-white bg-gradient-to-br from-violet-100 via-rose-50 to-cream-deep p-6 text-center shadow-[0_5px_0_0_#ddd6fe]">
+      <div className="pointer-events-none absolute -top-10 -right-10 size-32 rounded-full bg-white/40" />
+      <Mascot mood="party" className="mx-auto size-28 animate-bob" />
+      <h2 className="sticker relative mt-1 font-display text-2xl font-bold text-violet-600 sm:text-3xl">Better with friends!</h2>
+      <p className="relative mt-1 font-bold text-balance text-ink-soft">See who’s done. Save each other’s days.</p>
+      <div className="relative mt-4 flex flex-col justify-center gap-2.5 min-[400px]:flex-row">
+        {guest ? (
+          <ChunkyButton tone="violet" aria-haspopup="dialog" onClick={() => guest.openAuth('signin')}>
+            <UserPlus className="size-5" /> Sign in / up
           </ChunkyButton>
-        </>
-      ) : (
-        <>
-          <p className="mx-auto mt-1 max-w-sm text-sm font-bold text-ink-soft">
-            Start a group for your barkada or hop into one with an invite code. Until then you&apos;re playing solo: a group starts its own game, with fresh skips.
-          </p>
-          <div className="mt-4 flex flex-col justify-center gap-2 min-[400px]:flex-row">
+        ) : (
+          <>
             <ChunkyButton tone="violet" onClick={() => openGroupSheet('create')}>
-              <UserPlus className="size-5" /> Create a Group
+              <UserPlus className="size-5" /> Create a group
             </ChunkyButton>
             <ChunkyButton tone="white" onClick={() => openGroupSheet('join')}>
-              <KeyRound className="size-5" /> Join with Code
+              <KeyRound className="size-5" /> Join with a code
             </ChunkyButton>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </section>
   )
 }
@@ -149,13 +147,13 @@ export function InviteNudge() {
   const { activeGroup, openGroupSheet } = useApp()
   if (!activeGroup) return null
   return (
-    <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-violet-300 bg-violet-50 p-4 text-center">
-      <p className="text-sm font-bold text-violet-800">
-        It&apos;s just you in {activeGroup.emoji} {activeGroup.name} so far. Send your friends the invite link!
+    <section data-tour="friends" className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-violet-300 bg-violet-50 p-4 text-center">
+      <p className="font-display text-lg font-semibold text-violet-800">
+        Just you in {activeGroup.emoji} {activeGroup.name} so far
       </p>
-      <ChunkyButton tone="violet" size="sm" onClick={() => openGroupSheet('manage')}>
-        <UserPlus className="size-4" /> Invite friends
+      <ChunkyButton tone="violet" onClick={() => openGroupSheet('manage')}>
+        <UserPlus className="size-5" /> Invite friends
       </ChunkyButton>
-    </div>
+    </section>
   )
 }
