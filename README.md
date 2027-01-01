@@ -2,6 +2,10 @@
 
 A mobile-first PWA checklist for a small friend group (3–5 people) doing a 365-day workout challenge in 2027, where every day is a little harder than the last: **1 push-up on Jan 1 → 365 on Dec 31**. Play with one friend group or several. Log your sets, see who's done, spend skips, and help a friend by doing their workout.
 
+**Open the app and start logging.** When signed out, you play solo as a guest. Workout progress saves automatically as you go. Tap **FINISHED** to mark the day done. Your browser stores guest workouts, plans, skips, comments and profile details locally. Anyone using the same browser profile can see them. Clearing site data removes them. If the browser can’t save, the app warns you that changes will be lost on reload. Use **Rules → Export JSON backup** to keep a copy.
+
+Choose **Sign up** or **Sign in** above the workout for account sync and friend groups. If this browser has guest logs, the app asks whether you want to save your progress to your account or keep it separate. A group invite waits for sign-in. Guests can take the optional practice tour from **Rules**.
+
 ## The rules at a glance
 
 | | |
@@ -74,20 +78,24 @@ The 🔔 in the header covers all your groups, on every tab. Tapping a notificat
 
 ## On your phone
 
-There is no app store version: the site installs itself, on Android and iPhone alike, and updates itself too. The Today tab offers it on a phone that doesn't have it yet, and *Rules → App on your phone* always has the steps.
+The site installs on Android and iPhone and updates itself. Find the steps under *Rules → App on your phone*. Signed-in players also see an install prompt on Today. Guest history is local to each browser or installed app.
 
 - **Android:** open the site in Chrome and tap *Install the app*, or **⋮** → *Add to Home screen* → *Install*.
 - **iPhone:** open the site in Safari, tap Share (behind **•••** on newer ones) → *Add to Home Screen* → *Add*. The installed app keeps its own login, so join your group from the invite link first and then sign in once more there.
 - **From Messenger or Instagram:** their built-in browsers can't install anything, and Google refuses to sign people in there. The app notices and says how to open it in a real browser.
 
-## Quick start (Demo Mode)
+## Quick start
 
 ```bash
 npm install
 npm run dev
 ```
 
-The app opens on the live sign-in screen. To try it on sample data instead, sign in with username `demo` and password `demopassword` (this also works with no Supabase keys at all; it isn't a secret, it only opens sample data). **Demo Mode** is a throwaway test: it runs in memory, never touches the database and saves nothing. Refreshing starts over with the same sample data, and closing the tab ends the demo. There are two sample groups: **Barkada** (You, Leo, Mark, Bea, Kiko; you own it, code `BARKADA2`) and **Gym Bros** (You, Mark, Dave, Sam; Mark owns it, code `GYMBUDS7`). Mark is in both. *Sign out* in *My profile* or the Demo Mode pill goes back to the sign-in screen.
+Guest logging works without Supabase keys. For real accounts, follow [Go live with Supabase](#go-live-with-supabase).
+
+### Demo Mode
+
+To try the app with sample data, choose *Sign in* and enter username `demo` and password `demopassword`. This works with or without Supabase keys. The demo runs entirely in memory. Refreshing starts over with the same sample data, and closing the tab ends the demo. You own **Barkada** (You, Leo, Mark, Bea, Kiko, code `BARKADA2`). Mark owns **Gym Bros** (You, Mark, Dave, Sam, code `GYMBUDS7`). *Sign out* in *My profile* or the Demo Mode pill returns to the app with your guest history intact.
 
 The demo always opens on a preview of Feb 10, 2027 so there is something to look at: January is finished, and four friends are in the middle of something. *Preview date* moves it to any other day until the next refresh. Only the demo has it: with a real account, today is always today, and later days can be planned but not logged.
 
@@ -128,7 +136,7 @@ Tap **Preview date** (top right) to make the app act as any 2027 date. The prese
 - The group you're viewing is a dropdown at the top of Today, Calendar and Friends.
 - Reserved skips sit in the header on every tab, next to *Scheduled*, which lists your coming rest days, what each will use, and any you're short for; expiring skips sit with their month (the Calendar's month card, the date bar, each member row).
 - Your avatar (top right on every tab) opens *My profile*: name, avatar, color and *Sign out*.
-- A short **guided tour** (`src/components/Tour.tsx`) opens the first time someone is in the app: once per account on each device, and once per tab in the demo. What a step is about can be tried out right there: tick exercises, tap FINISHED, take a skip, plan a day on the calendar, ask for help or offer it. That is only practice (`src/lib/practice.ts`): it shows on screen, nothing is saved or sent, and it is gone when the tour moves on. *I know what I'm doing* skips it; *Take the tour* at the top of the Rules tab starts it again.
+- A short **guided tour** (`src/components/Tour.tsx`) opens once per account on each device and once per tab in the demo. Guests can opt in. Try ticking exercises, tapping FINISHED, taking a skip, planning a day, or offering help. Practice changes (`src/lib/practice.ts`) disappear when the tour moves on. *I know what I'm doing* skips it. *Take the tour* at the top of the Rules tab starts it again.
 - The **Rules** tab holds the cheat sheet, your skip ledger, admin tools, *Reset Demo Data* and *Export JSON backup*.
 
 ## Go live with Supabase
@@ -214,7 +222,9 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 |---|---|
 | `src/lib/harderEveryday.ts` | Pure 2027 rule engine and checkbox auto-balancer (no React or Supabase) |
 | `src/lib/ruleSelfTest.ts`, `scripts/check-rules.ts` | Rule self-test: spec anchors, year totals, scoring, skips, Manila clock, every balancer split |
-| `src/lib/demoBackend.ts`, `src/lib/demoRules.ts` | Local Demo Mode, mirroring the SQL functions |
+| `src/lib/guestBackend.ts`, `scripts/check-guest.ts` | Browser-only guest storage and regression tests |
+| `src/lib/localBackend.ts`, `src/lib/demoRules.ts` | Shared guest and demo workout rules mirroring the SQL functions |
+| `src/lib/demoBackend.ts` | Sample groups and preview clock for Demo Mode |
 | `src/lib/supabaseBackend.ts`, `src/lib/supabase.ts` | Live mode: RPC calls, realtime, connection config |
 | `src/lib/notifications.ts` | What the 🔔 shows: the wording of events, and the reminders worked out from the date |
 | `src/lib/push.ts`, `public/sw.js` | Phone notifications on the device: signing up, showing them, opening the right day |
@@ -237,6 +247,7 @@ Two switches sit at the top of `src/lib/harderEveryday.ts`, each with a twin fun
 | `npm run preview` | Serve the production build locally |
 | `npm run lint` | Run oxlint |
 | `npm run test:rules` | Check the rule engine against the spec in Node |
+| `npm run test:guest` | Check guest persistence, daily rollover, storage failures and account boundaries |
 | `npm run test:schema` | Scan `supabase/schema.sql` for unpaired `$$` or stray single `$` |
 | `npm run push:keys` | Make a key for phone notifications and print how to set them up |
 | `npm run email:setup` | Print how to set up email notifications |

@@ -7,20 +7,18 @@
  */
 import * as E from './harderEveryday'
 import * as R from './demoRules'
+import { LocalBackend } from './localBackend'
 import { isInvolved, newPlayer } from './selectors'
 import { signOutDemo } from './supabase'
 import {
   BackendError,
   BELL_SECTIONS,
   NOTIFICATION_ROWS,
-  type ActionResult,
   type Account,
   type Backend,
   type BellSection,
   type Group,
   type GroupMember,
-  type LogWorkoutInput,
-  type ProfilePatch,
   type RescueRequest,
   type World,
 } from './types'
@@ -414,7 +412,8 @@ function start(now: number): R.DemoDB {
   return db
 }
 
-export class DemoBackend implements Backend {
+export class DemoBackend extends LocalBackend implements Backend {
+  protected readonly meId = DEMO_ME
   readonly mode = 'demo' as const
   private db: R.DemoDB
   /** How far the demo's clock is from the real one. */
@@ -422,6 +421,7 @@ export class DemoBackend implements Backend {
   private listeners = new Set<() => void>()
 
   constructor(today: E.ISODate = DEMO_START_DATE) {
+    super()
     const now = sameTimeOn(today, Date.now())
     this.shift = now - Date.now()
     this.db = start(now)
@@ -432,7 +432,7 @@ export class DemoBackend implements Backend {
   }
 
   /** Copy-on-write: a failing rule leaves the state untouched. Days that are over by now close first, as on the server. */
-  private mutate<T>(fn: (db: R.DemoDB) => T): Promise<T> {
+  protected mutate<T>(fn: (db: R.DemoDB) => T): Promise<T> {
     const draft = structuredClone(this.db)
     const now = this.now()
     if (E.getEffectiveToday(now) > R.todayIn(draft)) advance(draft, now, false)
@@ -447,20 +447,6 @@ export class DemoBackend implements Backend {
     }
   }
 
-  private assertToday(date: E.ISODate) {
-    const today = this.getToday()
-    if (!E.isInChallenge(today)) throw new BackendError('The challenge starts Jan 1, 2027 — use Preview Date to test now')
-    if (date !== today) throw new BackendError(`You can only log today (${E.formatShortDate(today)})`)
-  }
-
-  private assertOpen(date: E.ISODate) {
-    if (!E.isOpenDay(date, this.now())) this.assertToday(date)
-  }
-
-  private assertPlanDate(date: E.ISODate) {
-    if (!E.isInChallenge(date) || date < this.getToday()) throw new BackendError('Pick today or a later challenge day')
-  }
-
   private rescueDate(id: string) {
     const r = this.db.rescues.find((x) => x.id === id)
     if (!r) throw new BackendError('Request not found')
@@ -473,10 +459,6 @@ export class DemoBackend implements Backend {
   /** The demo's clock. */
   now() {
     return Date.now() + this.shift
-  }
-
-  getToday() {
-    return E.getEffectiveToday(this.now())
   }
 
   private travel(to: number, autopilot: boolean) {
@@ -661,16 +643,6 @@ export class DemoBackend implements Backend {
     return this.mutate(R.catchUp)
   }
 
-  logWorkout(input: LogWorkoutInput): Promise<ActionResult> {
-    return this.mutate((db) => {
-      this.assertPlanDate(input.date)
-      if (input.date > this.getToday() && !E.isOpenDay(input.date, this.now()) && (input.markFinished || input.videoPosted !== undefined)) {
-        throw new BackendError('Future days can only have workout progress planned')
-      }
-      return R.logWorkout(db, DEMO_ME, input)
-    })
-  }
-
   copyWorkout(date: E.ISODate, fromGroupId: string, toGroupId: string) {
     return this.mutate((db) => {
       this.assertOpen(date)
@@ -680,53 +652,8 @@ export class DemoBackend implements Backend {
     })
   }
 
-  spendSkip(groupId: string, date: E.ISODate) {
-    return this.mutate((db) => {
-      this.assertToday(date)
-      return R.takeRest(db, groupId, DEMO_ME, date)
-    })
-  }
-
-  setSkipPlanned(groupId: string, date: E.ISODate, planned: boolean) {
-    return this.mutate((db) => {
-      this.assertPlanDate(date)
-      R.setSkipPlanned(db, groupId, DEMO_ME, date, planned)
-    })
-  }
-
-  setDayType(groupId: string, date: E.ISODate, type: E.DayType) {
-    return this.mutate((db) => {
-      this.assertPlanDate(date)
-      R.setDayType(db, groupId, DEMO_ME, date, type)
-    })
-  }
-
-  setDayPlan(plan: E.DayPlan) {
-    return this.mutate((db) => R.setDayPlan(db, DEMO_ME, plan))
-  }
-
-  setVideoPosted(groupId: string, date: E.ISODate, posted: boolean) {
-    return this.mutate((db) => R.setVideoPosted(db, groupId, DEMO_ME, date, posted))
-  }
-
-  selfClearGraceDay(groupId: string, date: E.ISODate, note: string) {
-    return this.mutate((db) => R.selfClearGraceDay(db, groupId, DEMO_ME, date, note))
-  }
-
-  keepAutoSkip(groupId: string, date: E.ISODate) {
-    return this.mutate((db) => R.keepAutoSkip(db, groupId, DEMO_ME, date))
-  }
-
-  payMissedDay(groupId: string, date: E.ISODate, cancel: readonly E.ISODate[]) {
-    return this.mutate((db) => R.payMissedDay(db, groupId, DEMO_ME, date, cancel))
-  }
-
   askToSave(groupId: string, date: E.ISODate) {
     return this.mutate((db) => R.askToSave(db, groupId, DEMO_ME, date))
-  }
-
-  setDayComment(groupId: string, date: E.ISODate, text: string) {
-    return this.mutate((db) => R.setDayComment(db, groupId, DEMO_ME, date, text))
   }
 
   requestRescue(date: E.ISODate, groupId: string) {
@@ -799,23 +726,6 @@ export class DemoBackend implements Backend {
     return this.mutate((db) => R.confirmThankYou(db, DEMO_ME, requestId, fb, ig))
   }
 
-  markNotificationsRead(upToId: number) {
-    return this.mutate((db) => R.markNotificationsRead(db, DEMO_ME, upToId))
-  }
-
-  updateProfile(patch: ProfilePatch) {
-    return this.mutate((db) => {
-      const me = R.accountOf(db, DEMO_ME)
-      if (patch.display_name !== undefined) {
-        const name = patch.display_name.trim().slice(0, 40)
-        if (!name) throw new BackendError('Name cannot be empty')
-        me.display_name = name
-      }
-      if (patch.avatar_emoji) me.avatar_emoji = patch.avatar_emoji
-      if (patch.avatar_color) me.avatar_color = patch.avatar_color
-    })
-  }
-
   eliminateMember(groupId: string, userId: string) {
     return this.mutate((db) => R.eliminateMember(db, DEMO_ME, groupId, userId))
   }
@@ -861,6 +771,10 @@ export class DemoBackend implements Backend {
     return this.mutate((db) => {
       R.accountOf(db, DEMO_ME).email_sections = sections
     })
+  }
+
+  importGuestHistory() {
+    return Promise.reject(new BackendError('Not available in Demo Mode'))
   }
 
   signOut() {

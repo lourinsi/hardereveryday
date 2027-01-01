@@ -1,12 +1,24 @@
 import { isAuthRetryableFetchError, type Session, type SupabaseClient } from '@supabase/supabase-js'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AuthScreen, NewPasswordScreen } from './components/AuthScreen'
+import { AuthSheet, NewPasswordScreen } from './components/AuthScreen'
 import { Shell } from './components/Shell'
 import { Splash } from './components/Splash'
 import { DemoBackend } from './lib/demoBackend'
+import { guestBackend } from './lib/guestBackend'
 import { isDemoSignedIn, renewLoginAgain, supabase } from './lib/supabase'
 import { SupabaseBackend } from './lib/supabaseBackend'
 import { AppProvider } from './state/AppProvider'
+import type { AuthMode } from './state/appContext'
+
+function GuestRoot() {
+  const [auth, openAuth] = useState<AuthMode | null>(null)
+  return (
+    <AppProvider backend={guestBackend} demo={null} openAuth={openAuth}>
+      <Shell />
+      {auth && <AuthSheet client={supabase} initialMode={auth} onClose={() => openAuth(null)} />}
+    </AppProvider>
+  )
+}
 
 function DemoRoot() {
   const [backend] = useState(() => new DemoBackend())
@@ -44,6 +56,7 @@ function LiveRoot({ client }: { client: SupabaseClient }) {
       // The first one says nothing about why there is no session: check() does.
       if (event === 'INITIAL_SESSION') return
       if (event === 'PASSWORD_RECOVERY') setRecovering(true)
+      if (!next) setRecovering(false)
       setSession(next)
     })
     window.addEventListener('online', retry)
@@ -58,7 +71,7 @@ function LiveRoot({ client }: { client: SupabaseClient }) {
   if (session === undefined) {
     return <Splash message={offline ? "Can't reach the server. Are you online?" : 'Checking your session…'} onRetry={offline ? retry : undefined} />
   }
-  if (!backend) return <AuthScreen client={client} />
+  if (!backend) return <GuestRoot />
   if (recovering) return <NewPasswordScreen client={client} onDone={() => setRecovering(false)} />
   return (
     <AppProvider key={userId} backend={backend} demo={null}>
@@ -69,5 +82,5 @@ function LiveRoot({ client }: { client: SupabaseClient }) {
 
 export default function App() {
   if (isDemoSignedIn) return <DemoRoot />
-  return supabase ? <LiveRoot client={supabase} /> : <AuthScreen client={null} />
+  return supabase ? <LiveRoot client={supabase} /> : <GuestRoot />
 }

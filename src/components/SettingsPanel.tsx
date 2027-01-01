@@ -1,10 +1,14 @@
-import { Cloud, Download, LogOut, RotateCcw, ShieldCheck, Smartphone } from 'lucide-react'
+import { Cloud, Download, HardDriveUpload, LogOut, RotateCcw, ShieldCheck, Smartphone } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { guestBackend } from '../lib/guestBackend'
+import { hasGuestProgress, planGuestImport } from '../lib/guestImport'
 import { clearDeviceSupabaseConfig, supabaseConfig } from '../lib/supabase'
 import * as E from '../lib/harderEveryday'
-import { isOwner } from '../lib/selectors'
+import { isOwner, personalSpace } from '../lib/selectors'
 import { useApp } from '../state/appContext'
 import { Avatar } from './Avatar'
 import { DayPlanSetting } from './DayPlanSetting'
+import { GuestImportSheet } from './GuestImportPrompt'
 import { InstallSetting } from './InstallApp'
 import { NotificationSettings } from './NotificationSettings'
 import { ReinstateButton, StatusPills } from './PlayerBadges'
@@ -53,7 +57,17 @@ function GroupAdmin() {
 }
 
 export function SettingsPanel() {
-  const { backend, demo, today, live, notify } = useApp()
+  const { backend, demo, today, live, notify, guest, world, groups, activeGroup } = useApp()
+  const [importOpen, setImportOpen] = useState(false)
+  const [guestRev, setGuestRev] = useState(0)
+  const canImportGuest = useMemo(() => {
+    void guestRev
+    if (backend.mode !== 'supabase') return false
+    const db = guestBackend.peek()
+    if (!db || !hasGuestProgress(db)) return false
+    const targets = groups.length > 0 ? groups.map((g) => g.id) : [activeGroup?.id ?? personalSpace(world)?.id ?? ''].filter(Boolean)
+    return targets.some((id) => planGuestImport(db, world, id).transferableCount > 0)
+  }, [backend.mode, groups, activeGroup, world, guestRev])
   const resetDemo = () => {
     if (!demo) return
     if (!window.confirm('Reset Demo Data? Your logs, groups, the 6 sample friends (Leo, Mark, Bea, Kiko, Dave, Sam) and every skip start fresh.')) return
@@ -92,7 +106,13 @@ export function SettingsPanel() {
       <GroupAdmin />
       <section className="card space-y-3 p-4">
         <SectionTitle icon="⚙️">Data &amp; mode</SectionTitle>
-        {backend.mode === 'demo' ? (
+        {guest ? (
+          <Notice tone={guest.temporary ? 'sos' : 'sky'} icon={<Smartphone className="size-5" />} title="Guest mode">
+            {guest.temporary
+              ? 'This browser can’t save changes. Export a backup before signing in, refreshing or closing this page.'
+              : 'Anyone using this browser can see your guest workouts. They stay separate from your account. Clearing site data removes them.'}
+          </Notice>
+        ) : backend.mode === 'demo' ? (
           <Notice tone="violet" icon={<Smartphone className="size-5" />} title="Local Demo Mode">
             Just a test: nothing is saved or sent to the database. Refreshing starts over with the same sample data, and closing the tab ends the demo. There are 2 sample groups — Barkada (Leo, Mark, Bea &amp; Kiko) and Gym Bros (Mark, Dave &amp; Sam) — and each is its own game. To
             play for real, sign out and use your own account.
@@ -112,6 +132,11 @@ export function SettingsPanel() {
           <ChunkyButton tone="amber" size="sm" onClick={() => void exportBackup()}>
             <Download className="size-4" /> Export JSON backup
           </ChunkyButton>
+          {canImportGuest && (
+            <ChunkyButton tone="sky" size="sm" onClick={() => setImportOpen(true)}>
+              <HardDriveUpload className="size-4" /> Save guest progress…
+            </ChunkyButton>
+          )}
           {demo && (
             <ChunkyButton tone="white" size="sm" onClick={() => void demo.signOut()}>
               <LogOut className="size-4" /> Sign out of the demo
@@ -143,6 +168,16 @@ export function SettingsPanel() {
           </details>
         )}
       </section>
+      {importOpen && (
+        <GuestImportSheet
+          open
+          onClose={() => setImportOpen(false)}
+          onSaved={() => {
+            setImportOpen(false)
+            setGuestRev((n) => n + 1)
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -16,10 +16,12 @@ export interface ToastMsg {
 
 /** The group sheet: invite + members + settings of the active group, or creating / joining another one. */
 export type GroupSheetView = 'manage' | 'create' | 'join'
+export type AuthMode = 'signin' | 'signup'
 
 export interface AppState {
   backend: Backend
   demo: DemoBackend | null
+  guest: { openAuth: (mode: AuthMode) => void; temporary: boolean } | null
   /** The game on screen: one group's members, logs, skips and rescues (or just mine, in "Just me"). */
   snapshot: Snapshot
   /** Everything loaded from all my groups, for the few places that look beyond the one on screen. */
@@ -65,7 +67,7 @@ export interface AppState {
   stepDateView: (date: ISODate) => void
   /** ← Calendar: back to the exact month and friend the day was opened from. */
   closeDateView: () => void
-  /** True when the signed-in user may finish / skip / post video on `date` right now (date is "today"). */
+  /** True when the player may finish / skip / post video on `date` right now (date is "today"). */
   canLog: (date: ISODate) => boolean
   /** True when `date` is today and open for logging, whether or not I'm still in this group's game. */
   isLive: (date: ISODate) => boolean
@@ -181,6 +183,33 @@ export function readToured(userId: string, demo: boolean): boolean {
 export function storeToured(userId: string, demo: boolean) {
   try {
     tourStorage(demo).setItem(tourKey(userId), '1')
+  } catch {
+    /* ignore */
+  }
+}
+
+const guestImportKey = (userId: string) => `he.guestImportDismissed.${userId}`
+
+/** The fingerprint of guest progress this account chose to keep separate. */
+export function readGuestImportDismissed(userId: string): string | null {
+  try {
+    return localStorage.getItem(guestImportKey(userId))
+  } catch {
+    return null
+  }
+}
+
+export function storeGuestImportDismissed(userId: string, fingerprint: string) {
+  try {
+    localStorage.setItem(guestImportKey(userId), fingerprint)
+  } catch {
+    /* ignore */
+  }
+}
+
+export function clearGuestImportDismissed(userId: string) {
+  try {
+    localStorage.removeItem(guestImportKey(userId))
   } catch {
     /* ignore */
   }

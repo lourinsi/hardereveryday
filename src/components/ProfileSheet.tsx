@@ -1,4 +1,4 @@
-import { LogOut } from 'lucide-react'
+import { LogIn, LogOut } from 'lucide-react'
 import { useState } from 'react'
 import { cx } from '../lib/cx'
 import { useApp } from '../state/appContext'
@@ -31,7 +31,7 @@ function MyGame() {
 }
 
 function ProfileEditor({ onDone }: { onDone: () => void }) {
-  const { me, backend, run, busy, notify } = useApp()
+  const { me, backend, run, busy, notify, guest } = useApp()
   const [name, setName] = useState(me.display_name)
   const [emoji, setEmoji] = useState(me.avatar_emoji)
   const [color, setColor] = useState(me.avatar_color)
@@ -55,7 +55,7 @@ function ProfileEditor({ onDone }: { onDone: () => void }) {
       <div className="flex items-center gap-3">
         <Avatar profile={{ ...me, avatar_emoji: emoji, avatar_color: color }} size="lg" />
         <label className="min-w-0 flex-1">
-          <span className="mb-1 block text-xs font-extrabold text-ink-soft">Name your friends see</span>
+          <span className="mb-1 block text-xs font-extrabold text-ink-soft">{guest ? 'Guest name' : 'Name your friends see'}</span>
           <input
             value={name}
             maxLength={40}
@@ -101,9 +101,23 @@ function ProfileEditor({ onDone }: { onDone: () => void }) {
         {busy ? 'Saving…' : 'Save profile'}
       </ChunkyButton>
       <div className="border-t-2 border-dashed border-line pt-3 text-center">
-        <ChunkyButton tone="white" size="sm" onClick={() => void signOut()}>
-          <LogOut className="size-4" /> {backend.mode === 'demo' ? 'Sign out of the demo' : 'Sign out'}
-        </ChunkyButton>
+        {guest ? (
+          <ChunkyButton
+            tone="white"
+            size="sm"
+            aria-haspopup="dialog"
+            onClick={() => {
+              onDone()
+              guest.openAuth('signin')
+            }}
+          >
+            <LogIn className="size-4" /> Sign in
+          </ChunkyButton>
+        ) : (
+          <ChunkyButton tone="white" size="sm" onClick={() => void signOut()}>
+            <LogOut className="size-4" /> {backend.mode === 'demo' ? 'Sign out of the demo' : 'Sign out'}
+          </ChunkyButton>
+        )}
       </div>
     </form>
   )

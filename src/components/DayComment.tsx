@@ -25,7 +25,7 @@ export function CommentText({ text, className }: { text: string; className?: str
 
 /** The day's free text box: why I skipped, how it felt, a PR, a link. Mine can be edited on any day; a friend's is read-only. */
 export function DayComment({ date, person }: { date: ISODate; person: Profile }) {
-  const { snapshot, me, activeGroup, backend, run, busy } = useApp()
+  const { snapshot, me, activeGroup, backend, run, busy, guest } = useApp()
   const saved = findLogIn(snapshot, person.id, date)?.comment ?? ''
   /** What I'm typing; null while just reading. */
   const [draft, setDraft] = useState<string | null>(null)
@@ -37,7 +37,7 @@ export function DayComment({ date, person }: { date: ISODate; person: Profile })
   const save = async () => {
     const done = await run(
       () => backend.setDayComment(snapshot.groupId, date, text).then(() => true),
-      text ? 'Comment saved 💬' : 'Comment removed',
+      text ? (guest ? 'Comment updated 💬' : 'Comment saved 💬') : 'Comment removed',
     )
     if (done) setDraft(null)
   }
@@ -63,7 +63,7 @@ export function DayComment({ date, person }: { date: ISODate; person: Profile })
           />
           <div className="flex flex-wrap items-center gap-2">
             <span className="mr-auto text-xs font-bold text-ink-soft">
-              {activeGroup ? `Everyone in ${activeGroup.name} can see it.` : 'Only you can see it.'}
+              {guest ? 'Anyone using this browser can see it.' : activeGroup ? `Everyone in ${activeGroup.name} can see it.` : 'Only you can see it.'}
             </span>
             {saved && (
               <ChunkyButton tone="white" size="sm" onClick={() => setDraft(null)}>

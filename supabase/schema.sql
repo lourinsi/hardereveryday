@@ -3061,6 +3061,143 @@ begin
    where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date;
 end $$;
 
+-- Bring earlier solo guest days into "Just me" when someone signs in or signs up on a browser that has guest logs.
+-- Only past days (< he_today()) go here: today and future days go through the normal RPCs. Never overwrites a settled day,
+-- never writes to a friend group, and never back-fills a date from when they were already in any friend group.
+create or replace function public.import_guest_history(p_logs jsonb)
+returns jsonb language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_me       public.profiles;
+  v_personal uuid;
+  v_item     jsonb;
+  v_date     date;
+  v_type     text;
+  v_mode     text;
+  v_status   text;
+  v_via      text;
+  v_pull     int;
+  v_push     int;
+  v_squat    int;
+  v_dist     numeric;
+  v_plank    int;
+  v_jumps    int;
+  v_exp      int;
+  v_bank     int;
+  v_note     text;
+  v_grace    text;
+  v_comment  text;
+  v_family   text;
+  v_units    int;
+  v_req      int;
+  v_existing public.daily_logs;
+  v_imported int := 0;
+  v_skipped  int := 0;
+begin
+  v_me := public.he_me();
+  select g.id into v_personal from public.groups g where g.personal_of = v_me.id;
+  if v_personal is null then raise exception 'Personal space not found'; end if;
+  if p_logs is null or jsonb_typeof(p_logs) <> 'array' then raise exception 'Expected a list of logs'; end if;
+  if jsonb_array_length(p_logs) > 365 then raise exception 'Too many logs to import'; end if;
+
+  for v_item in select value from jsonb_array_elements(p_logs) loop
+    v_date := (v_item ->> 'log_date')::date;
+    if v_date is null or v_date not between date '2027-01-01' and date '2027-12-31' or v_date >= public.he_today() then
+      v_skipped := v_skipped + 1;
+      continue;
+    end if;
+    -- Never back-fill a date that could cover an absence from any friend group they have ever joined.
+    if exists (select 1 from public.group_players gp join public.groups g on g.id = gp.group_id
+                where gp.user_id = v_me.id and g.personal_of is null and public.he_first_day(gp.joined_at) <= v_date) then
+      v_skipped := v_skipped + 1;
+      continue;
+    end if;
+
+    v_type := v_item ->> 'day_type';
+    v_mode := coalesce(v_item ->> 'mode', 'REGULAR');
+    v_status := v_item ->> 'status';
+    if v_type not in ('STRENGTH', 'CARDIO_CORE')
+       or v_mode not in ('REGULAR', 'SPECIAL_EVENT')
+       or (v_mode = 'SPECIAL_EVENT' and not public.he_is_special_event(v_date))
+       or v_status not in ('CLEARED', 'SPECIAL_CLEARED', 'SKIPPED')
+       or (v_status = 'SPECIAL_CLEARED' and v_mode <> 'SPECIAL_EVENT') then
+      v_skipped := v_skipped + 1;
+      continue;
+    end if;
+
+    v_pull := least(99999, greatest(0, coalesce((v_item ->> 'pullups')::int, 0)));
+    v_push := least(99999, greatest(0, coalesce((v_item ->> 'pushups')::int, 0)));
+    v_squat := least(99999, greatest(0, coalesce((v_item ->> 'squats')::int, 0)));
+    v_dist := least(9999.9, greatest(0, round(coalesce((v_item ->> 'distance_km')::numeric, 0), 1)));
+    v_plank := least(99999, greatest(0, coalesce((v_item ->> 'plank_seconds')::int, 0)));
+    v_jumps := least(99999, greatest(0, coalesce((v_item ->> 'jumps')::int, 0)));
+    v_note := nullif(left(btrim(coalesce(v_item ->> 'note', ''), E' \t\r\n'), 280), '');
+    v_grace := nullif(left(btrim(coalesce(v_item ->> 'grace_note', ''), E' \t\r\n'), 280), '');
+    v_comment := nullif(left(btrim(coalesce(v_item ->> 'comment', ''), E' \t\r\n'), 2000), '');
+
+    if v_status in ('CLEARED', 'SPECIAL_CLEARED') then
+      v_via := case when v_item ->> 'resolved_via' = 'grace_self' and v_status = 'CLEARED' then 'grace_self' else 'normal' end;
+      v_family := public.he_mission_family(v_type, v_mode,
+                    public.he_strength_units(v_pull, v_push, v_squat),
+                    public.he_cardio_units(v_dist, v_plank, v_jumps));
+      if v_mode = 'SPECIAL_EVENT' and v_family = 'STRENGTH'
+         and (v_pull > 0 or v_squat > 0 or v_dist > 0 or v_plank > 0 or v_jumps > 0) then
+        v_skipped := v_skipped + 1;
+        continue;
+      end if;
+      v_units := public.he_units(v_pull, v_push, v_squat, v_dist, v_plank, v_jumps);
+      v_req := public.he_mission_units(v_date, v_mode);
+      if v_via = 'grace_self' then
+        if greatest(char_length(v_grace), char_length(v_comment), 0) < 3 then
+          v_skipped := v_skipped + 1;
+          continue;
+        end if;
+      elsif v_units < v_req then
+        v_skipped := v_skipped + 1;
+        continue;
+      end if;
+      v_exp := 0;
+      v_bank := 0;
+    else
+      v_via := 'skip';
+      v_mode := 'REGULAR';
+      v_pull := 0; v_push := 0; v_squat := 0; v_dist := 0; v_plank := 0; v_jumps := 0;
+      v_exp := least(4, greatest(0, coalesce((v_item ->> 'expiring_skips_used')::int, 0)));
+      v_bank := least(3, greatest(0, coalesce((v_item ->> 'banked_skips_used')::int, 0)));
+      v_grace := null;
+    end if;
+
+    select * into v_existing from public.daily_logs
+     where group_id = v_personal and user_id = v_me.id and log_date = v_date for update;
+    if found then
+      if v_existing.status <> 'PENDING' or public.he_log_units(v_existing) > 0 or v_existing.skip_planned then
+        v_skipped := v_skipped + 1;
+        continue;
+      end if;
+      update public.daily_logs
+         set day_type = v_type, mode = v_mode, status = v_status, resolved_via = v_via, skip_planned = false,
+             pullups = v_pull, pushups = v_push, squats = v_squat, distance_km = v_dist, plank_seconds = v_plank, jumps = v_jumps,
+             expiring_skips_used = v_exp, banked_skips_used = v_bank,
+             note = coalesce(note, v_note), grace_note = coalesce(grace_note, v_grace), comment = coalesce(comment, v_comment),
+             finished_at = coalesce(finished_at, now())
+       where group_id = v_personal and user_id = v_me.id and log_date = v_date;
+    else
+      insert into public.daily_logs (
+        group_id, user_id, log_date, day_type, mode, status, resolved_via, skip_planned,
+        pullups, pushups, squats, distance_km, plank_seconds, jumps,
+        expiring_skips_used, banked_skips_used, note, grace_note, comment, finished_at
+      ) values (
+        v_personal, v_me.id, v_date, v_type, v_mode, v_status, v_via, false,
+        v_pull, v_push, v_squat, v_dist, v_plank, v_jumps,
+        v_exp, v_bank, v_note, v_grace, v_comment, now()
+      );
+    end if;
+    v_imported := v_imported + 1;
+  end loop;
+
+  return jsonb_build_object('imported', v_imported, 'skipped', v_skipped);
+end $$;
+
 -- Help a Friend: the helper picks a friend in one of their groups whose day isn't done yet, and the day:
 -- today or any later one, however many skips the friend has left. A friend has at most one live rescue
 -- a day in each group (he_open_rescue finds it, both functions below join it).
@@ -3714,6 +3851,7 @@ begin
     'public.set_day_plan(text)',
     'public.set_video_posted(uuid, date, boolean)',
     'public.set_day_comment(uuid, date, text)',
+    'public.import_guest_history(jsonb)',
     'public.self_clear_grace_day(uuid, date, text, boolean)',
     'public.keep_auto_skip(uuid, date)',
     'public.pay_missed_day(uuid, date, date[])',

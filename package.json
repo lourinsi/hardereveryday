@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test:rules": "node scripts/check-rules.ts",
+    "test:guest": "node --test scripts/check-guest.ts",
     "test:schema": "node scripts/check-schema.ts",
     "push:keys": "node scripts/push-keys.ts",
     "email:build": "node scripts/email-build.ts",

@@ -11,7 +11,7 @@ import type {
   SkipBucket,
   VideoStats,
   WorkoutValues,
-} from './harderEveryday'
+} from './harderEveryday.ts'
 
 /** How many friend groups one person can be in. Twin of he_max_groups() in supabase/schema.sql. */
 export const MAX_GROUPS = 2
@@ -250,6 +250,8 @@ export interface SkipTransaction {
 /** Everything loaded so far, across all my groups. */
 export interface World {
   meId: string
+  /** Guest changes can only be kept for this tab when browser storage is unavailable. */
+  guestTemporary?: boolean
   /** Groups I'm in ("Just me" included), and everyone's memberships in them. */
   groups: Group[]
   groupMembers: GroupMember[]
@@ -313,9 +315,29 @@ export interface ActionResult {
 
 export type ProfilePatch = Partial<Pick<Account, 'display_name' | 'avatar_emoji' | 'avatar_color'>>
 
-/** Everything the UI can ask of a data source. Demo + Supabase both implement it. */
+/** Past guest day imported into a solo "Just me" space on sign-in or sign-up. */
+export interface GuestHistoryEntry {
+  log_date: ISODate
+  day_type: DayType
+  mode: DayMode
+  status: 'CLEARED' | 'SPECIAL_CLEARED' | 'SKIPPED'
+  resolved_via: ResolvedVia | null
+  pullups: number
+  pushups: number
+  squats: number
+  distance_km: number
+  plank_seconds: number
+  jumps: number
+  expiring_skips_used: number
+  banked_skips_used: number
+  note: string | null
+  grace_note: string | null
+  comment: string | null
+}
+
+/** Everything the UI can ask of a data source. Guests can only use the solo game. */
 export interface Backend {
-  readonly mode: 'demo' | 'supabase'
+  readonly mode: 'guest' | 'demo' | 'supabase'
   /** Loads at least these months ("2027-06") of logs and rescues, plus anything new since the last call. Video streaks count up to `today`. */
   load(months: readonly string[], today: ISODate): Promise<World>
   /** The whole year in every group, for a backup file. */
@@ -348,6 +370,8 @@ export interface Backend {
   askToSave(groupId: string, date: ISODate): Promise<void>
   /** My comment on any day; empty removes it. */
   setDayComment(groupId: string, date: ISODate, text: string): Promise<void>
+  /** Import past solo guest logs (< today) into "Just me" without overwriting existing days. */
+  importGuestHistory(entries: readonly GuestHistoryEntry[]): Promise<{ imported: number; skipped: number }>
   /** Ask my group for help with my own day, today or later. */
   requestRescue(date: ISODate, groupId: string): Promise<string>
   /** Offer to do a friend's workout on a day I pick, or join in on it. Until `accepted_at` is set they still have to say yes. */

@@ -1,12 +1,14 @@
 import { isAuthRetryableFetchError, type AuthError, type SupabaseClient } from '@supabase/supabase-js'
 import { Mail } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { isMeaningfulGuestLog } from '../lib/guestImport'
 import { formatInviteCode, pendingInvite } from '../lib/invite'
 import { isDemoUsername, signInDemo } from '../lib/supabase'
+import { useApp, type AuthMode } from '../state/appContext'
 import { InAppBrowserNotice } from './InstallApp'
 import { Mascot } from './Mascot'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
-import { ChunkyButton, Notice } from './ui'
+import { ChunkyButton, Notice, Sheet } from './ui'
 
 const FIELD = 'w-full rounded-xl border-2 border-line-strong bg-white px-3 py-2.5 font-semibold'
 
@@ -78,16 +80,30 @@ export function NewPasswordScreen({ client, onDone }: { client: SupabaseClient; 
 }
 
 const SUBMIT = { signin: 'Sign in', signup: 'Create account', forgot: 'Send me a link' }
+const TITLE = { signin: 'Sign in', signup: 'Sign up', forgot: 'Reset password' }
 
-/** Without a client (no Supabase project connected) only the demo login works. */
-export function AuthScreen({ client }: { client: SupabaseClient | null }) {
-  const [mode, setMode] = useState<keyof typeof SUBMIT>('signin')
+/** Leave the current workout mounted while someone signs in or checks out account options. */
+export function AuthSheet({ client, initialMode, onClose }: { client: SupabaseClient | null; initialMode: AuthMode; onClose: () => void }) {
+  const { guest, world } = useApp()
+  const guestPlan = world.accounts[0]?.day_plan ?? 'STRENGTH'
+  const hasGuestLogs = !!guest && world.logs.some((l) => isMeaningfulGuestLog(l, guestPlan))
+  const [mode, setMode] = useState<keyof typeof SUBMIT>(client ? initialMode : 'signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [invite] = useState(pendingInvite)
   const [msg, setMsg] = useState<{ tone: 'sos' | 'mint'; text: string } | null>(null)
+
+  // Sheet moves focus into its portal first. Unlock the app before it returns focus to the opener.
+  useEffect(() => {
+    const root = document.getElementById('root')
+    if (!root || root.inert) return
+    root.inert = true
+    return () => {
+      root.inert = false
+    }
+  }, [])
 
   const google = async () => {
     if (!client) return
@@ -124,7 +140,8 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
   const link = (to: typeof mode, label: string) => (
     <button
       type="button"
-      className="w-full text-sm font-extrabold text-sky-ink"
+      disabled={busy}
+      className="w-full py-1 text-sm font-extrabold text-sky-ink"
       onClick={() => {
         setMsg(null)
         setMode(to)
@@ -135,18 +152,31 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
   )
 
   return (
-    <Page>
-      <InAppBrowserNotice />
-      {invite && (
-        <Notice tone="violet" icon={<span className="text-2xl">💌</span>} title="You're invited to a group!">
-          Sign in or create an account and you can join with code {formatInviteCode(invite)}.
-        </Notice>
-      )}
-      <section className="card space-y-3 p-5">
+    <Sheet open onClose={onClose} title={TITLE[mode]} className="max-w-md!">
+      <div className="space-y-3">
+        <InAppBrowserNotice />
+        {invite && (
+          <Notice tone="violet" icon={<span className="text-2xl">💌</span>} title="You're invited to a group!">
+            Sign in or create an account and you can join with code <b className="inline-block w-max max-w-full wrap-anywhere">{formatInviteCode(invite)}</b>.
+          </Notice>
+        )}
         {!client && (
           <Notice tone="sky" title="Not connected yet">
-            This copy of the app has no Supabase project, so only the demo login works.
+            Accounts need a Supabase project. You can keep logging as a guest or sign in to the demo.
           </Notice>
+        )}
+        {guest?.temporary ? (
+          <Notice tone="sos">
+            {hasGuestLogs
+              ? 'This browser can’t save guest changes on reload. Sign in with email here to save your progress to an account, or export a backup under Rules before using Google or reloading.'
+              : 'This browser can’t save guest changes. Sign in to sync your workouts to an account.'}
+          </Notice>
+        ) : (
+          <p className="text-sm font-semibold text-ink-soft">
+            {hasGuestLogs
+              ? 'You have guest workouts in this browser. After signing in, you’ll be asked if you want to save your progress to your account.'
+              : 'Sign in to sync across devices and play with friends.'}
+          </p>
         )}
         {mode === 'forgot' ? (
           <p className="text-sm font-bold text-ink-soft">Enter the email address you signed up with, and you get a link to pick a new password.</p>
@@ -175,7 +205,7 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
             void submit()
           }}
         >
-          {mode === 'signup' && <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Display name (e.g. Leo)" className={FIELD} />}
+          {mode === 'signup' && <input aria-label="Display name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Display name (e.g. Leo)" className={FIELD} />}
           <input
             type={mode === 'signin' ? 'text' : 'email'}
             inputMode="email"
@@ -197,6 +227,7 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
               minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              aria-label="Password"
               placeholder="Password"
               autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
               className={FIELD}
@@ -206,12 +237,16 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
             <Mail className="size-5" /> {SUBMIT[mode]}
           </ChunkyButton>
         </form>
-        {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+        {msg && (
+          <div role="status">
+            <Notice tone={msg.tone}>{msg.text}</Notice>
+          </div>
+        )}
         {client && mode === 'signin' && link('forgot', 'Forgot your password?')}
         {client && (mode === 'signin' ? link('signup', 'New here? Create an account') : link('signin', mode === 'signup' ? 'Have an account? Sign in' : 'Back to sign in'))}
-      </section>
+      </div>
       {!client && (
-        <details className="card p-4">
+        <details className="mt-4 rounded-2xl bg-cream p-4">
           <summary className="cursor-pointer font-display font-semibold">Connect Supabase — setup steps</summary>
           <div className="space-y-4 pt-3">
             <SupabaseSetupSteps />
@@ -222,6 +257,9 @@ export function AuthScreen({ client }: { client: SupabaseClient | null }) {
           </div>
         </details>
       )}
-    </Page>
+      <button type="button" className="mt-3 min-h-10 w-full font-display text-sm font-semibold text-ink-soft" onClick={onClose}>
+        Continue as guest
+      </button>
+    </Sheet>
   )
 }

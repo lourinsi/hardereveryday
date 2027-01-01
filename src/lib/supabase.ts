@@ -3,8 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 /**
  * Supabase client. Reads VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY from
  * .env.local; falls back to keys pasted in Settings (stored on this device).
- * When neither is configured `supabase` is null, and the sign-in screen only
- * takes the demo login (below), which runs fully offline on sample data.
+ * Without either, guest logging and the offline demo still work.
  */
 
 const LS_URL = 'he.supabase.url'
@@ -141,7 +140,7 @@ export function signInDemo(username: string, password: string): boolean {
   return true
 }
 
-/** Back to the sign-in screen. Whatever was changed in the demo is gone. */
+/** Back to the app. Whatever was changed in the demo is gone. */
 export function signOutDemo() {
   writeDemoSession(false)
   window.history.replaceState(null, '', window.location.pathname)

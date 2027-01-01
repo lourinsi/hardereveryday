@@ -18,9 +18,10 @@ const TODAY_LINE: Record<MyDay, string> = {
 
 /** Top of Today, Calendar and Friends: which group's game is on screen. Tap to switch, + to create or join another. */
 export function GroupSwitcher() {
-  const { groups, activeGroup, setActiveGroup, openGroupSheet, world, today, isLive } = useApp()
+  const { groups, activeGroup, setActiveGroup, openGroupSheet, world, today, isLive, guest } = useApp()
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
+  if (guest) return null
   const full = groups.length >= MAX_GROUPS
   const count = (id: string) => membersOf(world, id).length
   const go = (view: GroupSheetView) => {
@@ -110,22 +111,35 @@ export function GroupSwitcher() {
 
 /** Shown where friends would be while I'm in no group at all. */
 export function NoGroupCard() {
-  const { openGroupSheet } = useApp()
+  const { openGroupSheet, guest } = useApp()
   return (
     <section data-tour="friends" className="rounded-[1.75rem] border-[3px] border-white bg-gradient-to-br from-violet-100 via-rose-50 to-cream-deep p-5 text-center shadow-[0_5px_0_0_#ddd6fe]">
       <Mascot mood="party" className="mx-auto size-24 animate-bob" />
       <h2 className="mt-1 font-display text-2xl font-bold">Better with friends!</h2>
-      <p className="mx-auto mt-1 max-w-sm text-sm font-bold text-ink-soft">
-        Start a group for your barkada or hop into one with an invite code. Until then you&apos;re playing solo: a group starts its own game, with fresh skips.
-      </p>
-      <div className="mt-4 flex flex-col justify-center gap-2 min-[400px]:flex-row">
-        <ChunkyButton tone="violet" onClick={() => openGroupSheet('create')}>
-          <UserPlus className="size-5" /> Create a Group
-        </ChunkyButton>
-        <ChunkyButton tone="white" onClick={() => openGroupSheet('join')}>
-          <KeyRound className="size-5" /> Join with Code
-        </ChunkyButton>
-      </div>
+      {guest ? (
+        <>
+          <p className="mx-auto mt-1 max-w-sm text-sm font-bold text-ink-soft">
+            Sign in to start a group or join with a code. See who’s finished and help each other on tough days. Guest workouts stay separate.
+          </p>
+          <ChunkyButton tone="violet" className="mt-4" aria-haspopup="dialog" onClick={() => guest.openAuth('signin')}>
+            <UserPlus className="size-5" /> Sign in for groups
+          </ChunkyButton>
+        </>
+      ) : (
+        <>
+          <p className="mx-auto mt-1 max-w-sm text-sm font-bold text-ink-soft">
+            Start a group for your barkada or hop into one with an invite code. Until then you&apos;re playing solo: a group starts its own game, with fresh skips.
+          </p>
+          <div className="mt-4 flex flex-col justify-center gap-2 min-[400px]:flex-row">
+            <ChunkyButton tone="violet" onClick={() => openGroupSheet('create')}>
+              <UserPlus className="size-5" /> Create a Group
+            </ChunkyButton>
+            <ChunkyButton tone="white" onClick={() => openGroupSheet('join')}>
+              <KeyRound className="size-5" /> Join with Code
+            </ChunkyButton>
+          </div>
+        </>
+      )}
     </section>
   )
 }

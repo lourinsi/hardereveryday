@@ -172,7 +172,7 @@ function MyHelpLine({ r }: { r: RescueRequest }) {
 
 /** Use-a-skip / ask-for-help card for a PENDING day. */
 export function SkipCard({ date }: { date: E.ISODate }) {
-  const { snapshot, world, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet, practice } = useApp()
+  const { snapshot, world, me, backend, run, today, canLog, busy, setSkipPlanned, savingSkips, activeGroup, openGroupSheet, practice, guest } = useApp()
   const [confirm, setConfirm] = useState(false)
   const info = E.getDayInfo(date)
   const wallet = walletOf(snapshot, me.id, date)
@@ -357,7 +357,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
       <div className="font-display text-lg font-semibold text-sos-ink">🆘 Not enough skips to rest today</div>
       <p className="text-sm font-bold text-ink">
         You have {wallet.expiringLeft} expiring + {wallet.banked} reserved{info.isBoss ? ` and this Boss Day costs ${E.BOSS_SKIP_COST}` : ''}.
-        {' Clear the mission or ask a friend to carry you.'}
+        {guest ? ` Clear the mission by ${E.CUTOFF} or the day will count as missed.` : ' Clear the mission or ask a friend to carry you.'}
         {activeGroup && ` If it closes unfinished at ${E.CUTOFF}, ${ifMissed}.`}
       </p>
       {!sos && activeGroup && (
@@ -365,7 +365,7 @@ export function SkipCard({ date }: { date: E.ISODate }) {
           Ask {activeGroup.emoji} {activeGroup.name} for help
         </ChunkyButton>
       )}
-      {!sos && !activeGroup && (
+      {!sos && !activeGroup && !guest && (
         <ChunkyButton tone="violet" onClick={() => openGroupSheet('join')}>
           Join a group to ask for help
         </ChunkyButton>
