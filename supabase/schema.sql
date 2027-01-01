@@ -54,7 +54,8 @@
 -- A FINISHED WORKOUT can be changed at any time (log_workout) as long as it still covers its day, or undone (undo_workout). On a day
 -- that is over, undoing costs the skip a rest day would have.
 -- JOINING LATE is fine: everyone starts on the date they join, from 9:00 PM on the next one, with that day's number, and the
--- days before cost nothing (he_first_day). The month they join in brings no reserved skip and no perfect month: those are
+-- days before cost nothing (he_first_day). Those can still be logged, at any time and as the Regular workout: they count for the
+-- winners and earn no skips (he_can_catch_up). The month they join in brings no reserved skip and no perfect month: those are
 -- for whoever is in from the 1st on (he_full_month). It brings one expiring skip less for each full week of it that they
 -- missed (he_expiring_skips).
 -- Leaving a group stops none of this: whoever comes back is charged for the days they didn't work out anywhere.
@@ -93,7 +94,8 @@
 -- UPGRADING from the version with 2 Boss Days a month: re-running this file makes the second-to-last day of a month a normal
 -- one, and open help on it shrinks along. Strength and cardio can be mixed from then on.
 --
--- ONLY OPEN DAYS COUNT: workouts and videos are for a day that is open (he_can_log_date). A rest can be used on the day that
+-- ONLY OPEN DAYS COUNT: workouts and videos are for a day that is open (he_can_log_date), or from before someone joined
+-- (he_can_catch_up). A rest can be used on the day that
 -- closes next; later ones, the one that opened at midnight too, can be planned, also before launch (he_can_plan_date). To try other dates, use the demo login: it runs in the browser, without this database.
 -- Test data from before that was so: wipe it before launch with the RESET snippet at the very bottom.
 --
@@ -179,6 +181,12 @@ $$;
 create or replace function public.he_today()
 returns date language sql stable set search_path = ''
 as $$ select public.he_effective_today(now()) $$;
+
+-- A day from before someone joined: they can still log a workout on it, however long ago it was. Nothing was due then, so leaving it
+-- costs nothing either. Not for a day they were there for. Twin of canCatchUp in src/lib/harderEveryday.ts.
+create or replace function public.he_can_catch_up(p_joined timestamptz, p_date date)
+returns boolean language sql stable set search_path = ''
+as $$ select coalesce(p_date >= date '2027-01-01' and p_date < least(public.he_first_day(p_joined), public.he_today()), false) $$;
 
 -- What a day is on someone's plan, before they switch it: push-ups every day, or every other day by day-of-year
 -- (odd = strength, even = cardio). Twin of planDayType.
@@ -3212,7 +3220,8 @@ end $$;
 -- The Special Event doesn't look at it.
 -- p_is_special_event: Days 100/200/300 only — the day number in push-ups (push-ups only,
 -- no pull-ups or squats) for a flat +3 reserved skips (once). The mode can change while PENDING and locks once the day is
--- finished (undo_workout opens it again). Finishing always needs exactly 1× (plus any friend you carry): no 2× farming.
+-- finished (undo_workout opens it again). Not for a day from before they joined (he_can_catch_up): that one can be logged at any
+-- time, as the Regular workout. Finishing always needs exactly 1× (plus any friend you carry): no 2× farming.
 -- p_also_group_ids does nothing any more: only versions of the app from when every group was a game of its own send it.
 -- Whoever is out can go on logging workouts for fun, without the Special Event's skips.
 create or replace function public.log_workout(
@@ -3250,6 +3259,7 @@ declare
   v_need      int;
   v_finishing boolean := coalesce(p_mark_finished, false);
   v_done      boolean;
+  v_early     boolean; -- from before they joined
   v_result    jsonb;
 begin
   v_me := public.he_my_player(p_group_id, p_date);
@@ -3257,7 +3267,13 @@ begin
   select * into v_log from public.daily_logs where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date;
   v_done := coalesce(v_log.status in ('CLEARED', 'SPECIAL_CLEARED'), false);
   if v_mode = 'SPECIAL_EVENT' and not v_done then perform public.he_require_active(v_me); end if;
-  if not v_done and not coalesce(public.he_can_plan_date(p_date), false) then raise exception 'You can only plan today or a future challenge day'; end if;
+  v_early := public.he_can_catch_up(v_me.joined_at, p_date);
+  if not v_done and not v_early and not coalesce(public.he_can_plan_date(p_date), false) then
+    raise exception 'You can only plan today or a future challenge day';
+  end if;
+  if v_mode = 'SPECIAL_EVENT' and v_early and not v_done then
+    raise exception 'That day was before you joined, so only the Regular workout counts';
+  end if;
   if v_log.resolved_via = 'elsewhere' then raise exception 'You did that day outside your groups, so there is nothing to change'; end if;
   if v_mode = 'SPECIAL_EVENT' and not public.he_is_special_event(p_date) then
     raise exception 'Special Event is only on Days 100, 200 and 300';
@@ -3429,7 +3445,7 @@ begin
   if not found then raise exception 'This day is already settled'; end if;
 end $$;
 
--- Make one of your days, today or later, strength or cardio. What is logged on it stays, so switching back loses nothing. A
+-- Make one of your days, today or later or from before you joined, strength or cardio. What is logged on it stays, so switching back loses nothing. A
 -- day that was on the Special Event is a Regular one again. Whoever is out can do it too, for the workouts they log for fun.
 create or replace function public.set_day_type(p_group_id uuid, p_date date, p_type text)
 returns void language plpgsql security definer set search_path = ''
@@ -3439,7 +3455,9 @@ begin
   v_me := public.he_my_player(p_group_id, p_date);
   p_group_id := v_me.group_id;
   if p_type is null or p_type not in ('STRENGTH', 'CARDIO_CORE') then raise exception 'Pick strength or cardio'; end if;
-  if not public.he_can_plan_date(p_date) then raise exception 'You can only switch today or a future challenge day'; end if;
+  if not public.he_can_plan_date(p_date) and not public.he_can_catch_up(v_me.joined_at, p_date) then
+    raise exception 'You can only switch today or a future challenge day';
+  end if;
   insert into public.daily_logs (group_id, user_id, log_date) values (p_group_id, v_me.user_id, p_date) on conflict do nothing;
   update public.daily_logs set day_type = p_type, mode = 'REGULAR'
    where group_id = p_group_id and user_id = v_me.user_id and log_date = p_date and status = 'PENDING';

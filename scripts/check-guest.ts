@@ -114,6 +114,55 @@ test('a save from before each group had its own in or out still opens', async ()
   assert.equal(world.players[0].counts_from, today)
 })
 
+test('days from before joining can be logged at any time, and earn and cost no skips', async () => {
+  const tab = open()
+  const input = await workout(tab)
+  const skips = async () => {
+    const w = await tab.load()
+    return [w.players[0].banked_skips, w.wallets.map((x) => x.expiring_skips_left), w.transactions.length]
+  }
+  const logOn = async (date: string) => (await tab.load()).logs.find((l) => l.log_date === date)
+  const before = await skips()
+  const old = { ...input, date: '2027-01-31' }
+  await tab.setDayType(input.groupId, old.date, 'CARDIO_CORE')
+  assert.equal((await logOn(old.date))?.day_type, 'CARDIO_CORE')
+  await tab.logWorkout(old)
+  assert.equal((await logOn(old.date))?.status, 'PENDING')
+  await assert.rejects(tab.logWorkout({ ...old, markFinished: true }), /Not enough/)
+  await tab.logWorkout({ ...old, values: { ...old.values, pushups: 31 }, markFinished: true })
+  assert.equal((await logOn(old.date))?.status, 'CLEARED')
+  // It can be undone for free, and done again.
+  await tab.undoWorkout(input.groupId, old.date)
+  assert.equal((await logOn(old.date))?.status, 'PENDING')
+  await tab.logWorkout({ ...old, values: { ...old.values, pushups: 31 }, markFinished: true })
+  // A whole month of them is no perfect one, and there is no rest on them.
+  for (let d = 1; d <= 30; d++) {
+    await tab.logWorkout({ ...old, date: `2027-01-${String(d).padStart(2, '0')}`, values: { ...old.values, pushups: 31 }, markFinished: true })
+  }
+  await assert.rejects(tab.setSkipPlanned(input.groupId, '2027-02-01', true), /Pick today/)
+  await assert.rejects(tab.logWorkout({ ...old, date: '2026-12-31' }))
+  assert.deepEqual(await skips(), before)
+  // Weeks later as well, but not for a day they were there for. Nor is the Special Event still on.
+  now = Date.parse('2027-06-01T10:00:00+08:00')
+  await tab.closeOverdueDays()
+  await tab.logWorkout({ ...old, date: '2027-04-09', values: { ...old.values, pushups: 39 }, markFinished: true })
+  assert.equal((await logOn('2027-04-09'))?.status, 'CLEARED')
+  await assert.rejects(tab.logWorkout({ ...old, date: today, values: { ...old.values, pushups: 100 }, markFinished: true }), /Pick today/)
+  const world = await tab.load()
+  assert.equal(world.logs.filter((l) => l.status === 'CLEARED').length, 32)
+})
+
+test('the Special Event of a day from before joining is over', async () => {
+  now = Date.parse('2027-05-02T10:00:00+08:00')
+  const tab = open()
+  const input = { ...(await workout(tab)), markFinished: true, values: { pushups: 100, pullups: 0, squats: 0, distanceTenths: 0, plankSeconds: 0, jumps: 0 } }
+  await assert.rejects(tab.logWorkout({ ...input, mode: 'SPECIAL_EVENT' }), /before you joined/)
+  await tab.logWorkout(input)
+  const world = await tab.load()
+  assert.equal(world.logs.find((l) => l.log_date === today)?.status, 'CLEARED')
+  assert.equal(world.players[0].banked_skips, 0)
+})
+
 test('midnight opens tomorrow and the 4 AM cutoff closes today only once', async () => {
   const tab = open()
   const input = await workout(tab)

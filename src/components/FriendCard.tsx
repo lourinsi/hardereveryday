@@ -33,7 +33,7 @@ export function FriendCard({ profile: p, date, onHelp }: { profile: Profile; dat
   const helpable = canHelp(snapshot, p, date, today) && canPlan(date)
   /** They haven't said yes or no yet. */
   const offered = helpingOn(snapshot, me.id, date).some((r) => r.target_user_id === p.id)
-  const days = Array.from({ length: 14 }, (_, i) => E.addDays(date, i - 13)).filter((d) => E.isInChallenge(d) && d >= firstDayOf(p))
+  const days = Array.from({ length: 14 }, (_, i) => E.addDays(date, i - 13)).filter((d) => E.isInChallenge(d) && (d >= firstDayOf(p) || E.isWorkoutDone(logIn(snapshot, snapshot.groupId, p.id, d)?.status)))
   return (
     <article className={cx('card relative flex flex-col gap-2.5 p-3', badge === 'SOS' && 'pulse-ring border-sos!')}>
       <div className="flex items-center gap-2">

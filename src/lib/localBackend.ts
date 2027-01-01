@@ -26,10 +26,15 @@ export abstract class LocalBackend {
     if (!E.isInChallenge(date) || date < this.getToday()) throw new BackendError('Pick today or a later challenge day')
   }
 
+  /** Today, a later day, or one from before I joined. */
+  private assertWorkoutDate(db: R.DemoDB, groupId: string, date: E.ISODate) {
+    if (!R.canCatchUp(db, groupId, this.meId, date)) this.assertPlanDate(date)
+  }
+
   logWorkout(input: LogWorkoutInput): Promise<ActionResult> {
     return this.mutate((db) => {
       // A finished day can be changed at any time.
-      if (!E.isWorkoutDone(R.findLog(db, input.groupId, this.meId, input.date)?.status)) this.assertPlanDate(input.date)
+      if (!E.isWorkoutDone(R.findLog(db, input.groupId, this.meId, input.date)?.status)) this.assertWorkoutDate(db, input.groupId, input.date)
       return R.logWorkout(db, this.meId, input)
     })
   }
@@ -54,7 +59,7 @@ export abstract class LocalBackend {
 
   setDayType(groupId: string, date: E.ISODate, type: E.DayType) {
     return this.mutate((db) => {
-      this.assertPlanDate(date)
+      this.assertWorkoutDate(db, groupId, date)
       R.setDayType(db, groupId, this.meId, date, type)
     })
   }

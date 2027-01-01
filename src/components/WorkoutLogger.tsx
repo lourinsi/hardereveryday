@@ -153,6 +153,7 @@ export function WorkoutLogger({
   helping,
   editable,
   canFinish,
+  early = false,
   // PICTURE/VIDEO OFF: canPostVideo,
   forFun = false,
   ownerName,
@@ -170,6 +171,8 @@ export function WorkoutLogger({
   canFinish: boolean
   // PICTURE/VIDEO OFF: it can still be ticked off after the day itself.
   // canPostVideo: boolean
+  /** A day from before I joined: no Special Event, as that pays skips. */
+  early?: boolean
   forFun?: boolean
   /** Whose log this is, when it isn't yours: shown read-only. */
   ownerName?: string
@@ -357,11 +360,13 @@ export function WorkoutLogger({
           ? undefined
           : changing
             ? 'Undo this workout first to do the Special Event.'
-            : forFun
-              ? 'You’re out of the game, so the Special Event is off.'
-              : load > 0 || helping
-                ? 'You’re helping a friend, so the Special Event is off.'
-                : undefined
+            : early
+              ? 'The Special Event was only on the day itself.'
+              : forFun
+                ? 'You’re out of the game, so the Special Event is off.'
+                : load > 0 || helping
+                  ? 'You’re helping a friend, so the Special Event is off.'
+                  : undefined
       }
     />
   )

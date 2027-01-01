@@ -286,6 +286,12 @@ export function getEffectiveToday(nowMs: number = Date.now()): ISODate {
 export const firstDay = (joinedMs: number): ISODate => maxDate(manilaDate(joinedMs + EVENING_MS - ROLLOVER_MS), CHALLENGE_START)
 
 /**
+ * A day from before someone joined: they can still log a workout on it, however long ago it was. Nothing was due then, so leaving it costs nothing either.
+ * Not for a day they were there for. It earns no skips, so it is always the Regular workout. Twin of he_can_catch_up.
+ */
+export const canCatchUp = (first: ISODate, iso: ISODate, today: ISODate): boolean => iso >= CHALLENGE_START && iso < minDate(first, today)
+
+/**
  * In from the 1st of the month `iso` is in, or already before: only then does it bring its reserved skip, and can it be a
  * perfect one. Twin of he_full_month.
  */
