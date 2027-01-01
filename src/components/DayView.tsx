@@ -32,7 +32,7 @@ function statusLine(log: DailyLog | undefined, live: boolean): string {
 
 /** Today (live) / Plan ahead / Past day for your own day, or a read-only label on a friend's. */
 function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Profile; liveBanner: boolean }) {
-  const { snapshot, me, today, canLog, isLive } = useApp()
+  const { snapshot, me, today, canLog, isLive, guest } = useApp()
   const log = findLogIn(snapshot, person.id, date)
   const day = E.formatWeekdayDate(date)
   /** Nothing was due from them that day, unless they worked out anyway. */
@@ -94,7 +94,7 @@ function ModeBanner({ date, person, liveBanner }: { date: E.ISODate; person: Pro
   }
   return (
     <Notice tone="sky" icon={<span className="text-xl">🔭</span>} title={`Plan ahead · ${day}`}>
-      Tick your exercises, which are saved as you go, or schedule a rest day — its skips are set aside until you cancel or the day closes. Finishing
+      Tick your exercises{!guest?.temporary && ', which are saved as you go,'} or schedule a rest day — its skips are set aside until you cancel or the day closes. Finishing
       opens on the day itself.
     </Notice>
   )

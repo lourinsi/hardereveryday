@@ -81,7 +81,7 @@ function SpecialEventDays() {
 }
 
 export function RulesTab() {
-  const { snapshot, activeGroup, groups, today, setTourAgain } = useApp()
+  const { snapshot, activeGroup, groups, today, setTourAgain, guest } = useApp()
   const daily = E.yearTotals('STRENGTH')
   const alternating = E.yearTotals('ALTERNATE')
   // A later month's skips aren't mine yet, even if testing has already handed them out.
@@ -181,8 +181,8 @@ export function RulesTab() {
         <RuleCard emoji="⏰" title={`A day runs from midnight to ${E.CUTOFF}`} tone="bg-cream-deep" className="sm:col-span-2">
           <p>
             Every challenge day opens at <b>midnight</b> (Asia/Manila) and closes at <b>{E.CUTOFF}</b> the next morning. Between the two times both days are open: a
-            workout at 1 AM can still finish yesterday, or already start today.
-            What you tick is saved right away, but the day only counts once you tap <b>FINISHED</b>.
+            workout at 1 AM can still finish yesterday, or already start today.{' '}
+            {guest?.temporary ? 'The' : 'What you tick is saved right away, but the'} day only counts once you tap <b>FINISHED</b>.
           </p>
           <p>
             Skips change over at {E.CUTOFF}: until then on Feb 1, January&apos;s are the ones in use. A rest on a day that has just opened can be scheduled, and is paid when

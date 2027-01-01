@@ -59,20 +59,28 @@ function LaunchHero() {
 }
 
 export function TodayTab() {
-  const { me, today, selectedDate, snapshot, practice } = useApp()
+  const { me, today, selectedDate, snapshot, practice, guest } = useApp()
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-2">
-        <GroupSwitcher />
-        {/* PICTURE/VIDEO OFF: <VideoStreak person={me} mini className="py-1.5!" /> */}
-      </div>
-      <InstallCard />
+      {!guest && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <GroupSwitcher />
+            {/* PICTURE/VIDEO OFF: <VideoStreak person={me} mini className="py-1.5!" /> */}
+          </div>
+          <InstallCard />
+        </>
+      )}
       {today < E.CHALLENGE_START && <LaunchHero />}
       {/* Starts over after the tour, so nothing tried out stays on screen. */}
       <DayView key={`${snapshot.groupId}|${!!practice}`} dateStr={selectedDate} selectedUserId={me.id} liveBanner={false} />
-      <FriendsStrip date={selectedDate} />
-      <HelpFriendButton date={selectedDate} />
-      <UpcomingHelp date={selectedDate} involving={me.id} />
+      {!guest && (
+        <>
+          <FriendsStrip date={selectedDate} />
+          <HelpFriendButton date={selectedDate} />
+          <UpcomingHelp date={selectedDate} involving={me.id} />
+        </>
+      )}
     </div>
   )
 }

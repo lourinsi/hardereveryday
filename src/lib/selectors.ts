@@ -1,5 +1,5 @@
-import * as E from './harderEveryday'
-import type { DailyLog, Group, GroupMember, GroupPlayer, MonthlyWallet, Profile, RescueRequest, Snapshot, World } from './types'
+import * as E from './harderEveryday.ts'
+import type { DailyLog, Group, GroupMember, GroupPlayer, MonthlyWallet, Profile, RescueRequest, Snapshot, World } from './types.ts'
 
 /** A game's days by person and date. Every change comes as a new list, so a list only has to be sorted out once. */
 const logIndexes = new WeakMap<Snapshot['logs'], Map<string, DailyLog>>()

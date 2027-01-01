@@ -22,6 +22,7 @@ import {
   type Group,
   type GroupMember,
   type GroupPlayer,
+  type GuestHistoryEntry,
   type LogWorkoutInput,
   type MonthlyWallet,
   // PICTURE/VIDEO OFF: type PlayerVideos,
@@ -376,6 +377,11 @@ export class SupabaseBackend implements Backend {
 
   async setDayComment(groupId: string, date: E.ISODate, text: string) {
     await this.rpc('set_day_comment', { p_group_id: groupId, p_date: date, p_comment: text })
+  }
+
+  async importGuestHistory(entries: readonly GuestHistoryEntry[]) {
+    const res = await this.rpc<{ imported?: number; skipped?: number }>('import_guest_history', { p_logs: entries })
+    return { imported: Number(res?.imported ?? 0), skipped: Number(res?.skipped ?? 0) }
   }
 
   async requestRescue(date: E.ISODate, groupId: string) {

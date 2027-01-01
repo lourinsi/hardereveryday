@@ -34,6 +34,11 @@ const drafts = new Map<string, Draft>()
 
 /** In place of a save button. `next`: what is left to do, since saved isn't finished. */
 function SaveStatus({ state, next }: { state?: 'SAVING' | 'OFFLINE'; next?: string }) {
+  const { guest, practice } = useApp()
+  if (practice) return null
+  if (guest?.temporary) {
+    return <p role="status" className="mt-3 text-center text-xs font-bold text-sos-ink">Unsaved changes will be lost on reload. {next}</p>
+  }
   return (
     <p role="status" className={cx('mt-3 text-center text-xs font-bold', state === 'OFFLINE' ? 'text-sos-ink' : 'text-ink-soft')}>
       {state === 'OFFLINE'

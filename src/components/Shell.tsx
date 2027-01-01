@@ -5,12 +5,15 @@ import { BottomNav } from './BottomNav'
 import { CalendarTab } from './CalendarTab'
 import { CalendarDateView } from './DayView'
 import { FriendsTab } from './FriendsTab'
-import { GroupSheet, InvitePrompt } from './GroupSheet'
+import { GroupSheet } from './GroupSheet'
+import { GuestBar } from './GuestBar'
+import { GuestImportPrompt } from './GuestImportPrompt'
 import { isSupabaseConfigured } from '../lib/supabase'
 import { Header } from './Header'
 import { RulesTab } from './RulesTab'
 import { ConnectSupabaseForm, SupabaseSetupSteps } from './SupabaseSetup'
 import { TodayTab } from './TodayTab'
+import { FirstVisit } from './Tour'
 import { ChunkyButton, Notice, Sheet } from './ui'
 
 function DemoBanner() {
@@ -98,13 +101,13 @@ function OfflineBanner() {
 }
 
 export function Shell() {
-  const { tab, dateView } = useApp()
+  const { tab, dateView, guest, tourAgain } = useApp()
   return (
     // Room for the bottom nav (~5rem) plus breathing space. The nav also rises by the device's safe-area
     // inset (iPhone home indicator, Android gesture bar), so the last row of any page stays clear of it.
     <div className="min-h-dvh pb-[calc(7rem+env(safe-area-inset-bottom))]">
       <Header />
-      <DemoBanner />
+      {guest ? <GuestBar /> : <DemoBanner />}
       <OfflineBanner />
       <main className="mx-auto max-w-2xl px-4">
         {tab === 'today' && <TodayTab />}
@@ -113,8 +116,14 @@ export function Shell() {
         {tab === 'rules' && <RulesTab />}
       </main>
       <BottomNav />
-      <GroupSheet />
-      <InvitePrompt />
+      {guest ? (
+        tourAgain && <FirstVisit />
+      ) : (
+        <>
+          <GroupSheet />
+          <GuestImportPrompt />
+        </>
+      )}
     </div>
   )
 }

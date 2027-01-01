@@ -1,10 +1,10 @@
 /**
- * In-memory mirror of the supabase/schema.sql RPCs, used by Local Demo Mode.
+ * In-memory mirror of the supabase/schema.sql RPCs, used by guests and Local Demo Mode.
  * Every function mutates a DemoDB in place and enforces the same rules as the
  * SECURITY DEFINER Postgres functions (same names, same error cases).
  */
-import * as E from './harderEveryday'
-import { newInviteCode, normalizeInviteCode } from './invite'
+import * as E from './harderEveryday.ts'
+import { newInviteCode, normalizeInviteCode } from './invite.ts'
 import {
   firstDayOf,
   freeAtClose,
@@ -19,7 +19,7 @@ import {
   plannedRests,
   shareOf,
   workedOut,
-} from './selectors'
+} from './selectors.ts'
 import {
   BackendError,
   type ActionResult,
@@ -38,7 +38,7 @@ import {
   type PlayerVideos,
   type RescueRequest,
   type SkipTransaction,
-} from './types'
+} from './types.ts'
 
 export interface DemoDB {
   accounts: Account[]
