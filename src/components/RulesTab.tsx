@@ -288,7 +288,8 @@ export function RulesTab() {
             <b>9:00 PM</b>, and you start the next day.
           </p>
           <p>
-            <b>The days before don’t count.</b> They aren’t missed, use no skips and can’t put you out.
+            <b>The days before are optional.</b> They aren’t missed, use no skips and can’t put you out. You can still log any of them, whenever you like: open the day in your Calendar. They
+            give points for the 🏆 winners, but no skips, so no ⭐ Special Event either.
           </p>
           <p>
             <b>Skips of that first month:</b> the {E.EXPIRING_SKIPS_PER_MONTH} ⏳, less one for each full week you missed (start on the 8th:{' '}

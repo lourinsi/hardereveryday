@@ -127,8 +127,8 @@ function DayCell({
   helpPlanned: boolean
   // PICTURE/VIDEO OFF: settled days show whether they have their group chat picture/video.
   // hasChat: boolean
-  /** From before they joined, with no workout on it: it doesn't count. */
-  before: boolean
+  /** From before they joined, with no workout on it: it was never due. One of mine still shows its number, as I can log it. */
+  before: 'MINE' | 'THEIRS' | false
   disabled: boolean
   /** What tapping it does. */
   taps: Partial<ComponentProps<'button'>>
@@ -161,7 +161,9 @@ function DayCell({
     `${E.formatWeekdayDate(date)}, Day ${info.dayOfYear}`,
     isToday && 'today',
     isSelected && 'on screen',
-    before ? 'before joining' : !planned && ((!dayMeta(log)?.caption && summary) || E.targetText(mission.family, mission.target)),
+    before && 'before joining',
+    before === 'MINE' && 'optional',
+    before !== 'THEIRS' && !planned && ((!dayMeta(log)?.caption && summary) || E.targetText(mission.family, mission.target)),
     !before && !planned && more > 0 && `${E.formatUnits(mission.family, more)} left to add`,
     !before && log && (dayMeta(log, isLive)?.words ?? 'pending'),
     ...[...right, ...left].map((m) => m.words),
@@ -195,7 +197,7 @@ function DayCell({
       >
         <span className={cx('font-display text-xs leading-none font-semibold @2xs:text-sm @lg:text-lg', !status && 'text-ink')}>{info.dayOfMonth}</span>
         <span className="flex flex-1 items-center font-bold tracking-tight" aria-hidden="true">
-          {before ? '–' : <CellBody mission={mission} log={log} live={isLive} />}
+          {before === 'THEIRS' ? '–' : <CellBody mission={mission} log={log} live={isLive} />}
         </span>
         <Corner marks={left} className="left-0 @2xs:left-px @lg:left-1" />
         <Corner marks={right} className={cx('right-0 @2xs:right-px @lg:right-1', onMenu && 'top-4! @lg:top-6!')} />
@@ -278,6 +280,7 @@ export function MonthCalendar({
       {start > first && (
         <p className="mb-2 text-center text-xs font-extrabold text-sky-ink">
           👋 {friend ? `${friend.display_name}’s` : 'Your'} first day: {E.formatShortDate(start)}
+          {!friend && '. The days before are optional'}
         </p>
       )}
       {start <= last && <MonthSkipsStrip userId={personId} month={month} />}
@@ -324,7 +327,7 @@ export function MonthCalendar({
               isSelected={date === selected || date === menu}
               helpPlanned={helpDays.has(date)}
               // PICTURE/VIDEO OFF: hasChat={!!activeGroup}
-              before={date < start && !E.isSettledStatus(findLogIn(snapshot, personId, date)?.status)}
+              before={date < start && !E.isSettledStatus(findLogIn(snapshot, personId, date)?.status) && (friend ? 'THEIRS' : 'MINE')}
               disabled={!!pickFrom && date < pickFrom}
               taps={shortcuts ? tapsOf(date) : { onClick: () => onOpenDay(date) }}
               onMenu={shortcuts ? (day) => openMenu(date, day) : undefined}

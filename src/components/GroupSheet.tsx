@@ -103,7 +103,7 @@ function StartNote() {
   return (
     <>
       👋 You start {first <= calendarDay ? 'today' : `on ${E.formatShortDate(first)}`} with <span className="whitespace-nowrap">{target}</span>.
-      {first > E.CHALLENGE_START && " The days before don't count."}
+      {first > E.CHALLENGE_START && ' The days before are optional.'}
       {!E.isFullMonth(first, first) && <span className="block">You get {expiring || 'none'} of {month}&apos;s {E.EXPIRING_SKIPS_PER_MONTH} ⏳{next}.</span>}
       <span className="block pt-1">{COMING_BACK}</span>
     </>

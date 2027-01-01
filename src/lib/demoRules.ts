@@ -377,6 +377,10 @@ function finishLog(db: DemoDB, p: GroupPlayer, log: DailyLog, mission: E.Mission
   return { status: log.status, specialBonus: E.SPECIAL_EVENT_BONUS }
 }
 
+/** he_can_catch_up — a day from before they joined: it can still be logged, at any time. */
+export const canCatchUp = (db: DemoDB, groupId: string, userId: string, date: E.ISODate) =>
+  E.canCatchUp(firstDayOf(playerOf(db, groupId, userId)), date, todayIn(db))
+
 /**
  * log_workout(p_group_id, p_date, p_day_type, …, p_jumps, p_is_special_event, …, p_mark_finished) — it counts in all their groups, also where a friend has
  * saved the day. A finished day can be changed at any time, as long as it still covers the day and any friend's done on top of it. It stays finished, and what
@@ -391,7 +395,9 @@ export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): 
   const done = E.isWorkoutDone(before?.status)
   // Whoever is out can go on logging workouts for fun, without the Special Event's skips.
   if (mode === 'SPECIAL_EVENT' && !done) assertActive(db, p)
-  if (!done && (!E.isInChallenge(date) || date < todayIn(db))) throw new BackendError('You can only plan today or a later challenge day')
+  const early = canCatchUp(db, groupId, userId, date)
+  if (!done && !early && (!E.isInChallenge(date) || date < todayIn(db))) throw new BackendError('You can only plan today or a later challenge day')
+  if (mode === 'SPECIAL_EVENT' && early && !done) throw new BackendError('That day was before you joined, so only the Regular workout counts')
   if (before?.resolved_via === 'elsewhere') throw new BackendError('You did that day outside your groups, so there is nothing to change')
   if (mode === 'SPECIAL_EVENT' && !info.isSpecialEvent) {
     throw new BackendError('Special Event is only on Days 100, 200 and 300')
@@ -403,7 +409,7 @@ export function logWorkout(db: DemoDB, userId: string, input: LogWorkoutInput): 
     throw new BackendError(`You finished this day with the ${log.mode === 'SPECIAL_EVENT' ? 'Special Event' : 'Regular workout'}. Undo it first to switch`)
   }
   if (input.markFinished && log.skip_planned) throw new BackendError('Untick your skip before finishing this workout')
-  if (!done && !E.isOpenDay(date, db.now) && (input.markFinished || input.videoPosted !== undefined)) {
+  if (!done && !early && !E.isOpenDay(date, db.now) && (input.markFinished || input.videoPosted !== undefined)) {
     throw new BackendError('Future days can only have workout progress planned')
   }
   if (mode === 'SPECIAL_EVENT' && (log.rescue_carry_units > 0 || isHelping(db, userId, date))) {

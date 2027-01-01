@@ -332,6 +332,20 @@ export function runRuleSelfTest(): { checks: number; failures: string[] } {
   ] as const) {
     eq(`whoever joins on ${date} ${time} starts`, E.firstDay(at(date, time)), first)
   }
+  // --- Days from before they joined can be logged at any time, and no others --------
+  for (const [first, iso, today, can] of [
+    ['2027-03-10', '2027-01-01', '2027-03-10', true],
+    ['2027-03-10', '2027-03-09', '2027-03-10', true],
+    ['2027-03-10', '2027-02-28', '2027-11-30', true], // months later too
+    ['2027-03-10', '2027-03-10', '2027-03-12', false], // their first day: late logging has its own rules
+    ['2027-03-10', '2027-03-11', '2027-03-12', false],
+    ['2027-03-11', '2027-03-10', '2027-03-10', false], // joined at 9 PM: still open, so a normal day to log
+    ['2027-03-11', '2027-03-10', '2027-03-11', true],
+    ['2027-03-10', '2026-12-31', '2027-03-10', false],
+    ['2027-01-01', '2027-01-01', '2027-01-05', false],
+  ] as const) {
+    eq(`in from ${first}: ${iso} can be caught up on, on ${today}`, E.canCatchUp(first, iso, today), can)
+  }
   for (const [first, iso, full] of [
     ['2027-01-01', '2027-01-31', true],
     ['2027-03-01', '2027-03-20', true],

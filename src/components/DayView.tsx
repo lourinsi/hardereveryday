@@ -41,7 +41,7 @@ function ModeBanner({ date, person }: { date: E.ISODate; person: Profile }) {
   if (before) {
     return (
       <Notice tone="sky" icon={<span className="text-xl">👋</span>} title={`You start${firstDayOf(me) > today ? '' : 'ed'} on ${start}`}>
-        {date < today ? 'This day doesn’t count for you.' : 'This one is optional.'}
+        This one is optional{date < today ? ', but you can still log it' : ''}.
       </Notice>
     )
   }
